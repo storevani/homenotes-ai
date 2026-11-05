@@ -40,6 +40,7 @@ import { TableHeader } from '@tiptap/extension-table-header';
 import { TableCell } from '@tiptap/extension-table-cell';
 import { TaskList } from '@tiptap/extension-task-list';
 import { TaskItem } from '@tiptap/extension-task-item';
+import { History } from '@tiptap/extension-history';
 import { Markdown, MarkdownManager } from '@tiptap/markdown';
 import { Marked } from 'marked';
 
@@ -235,6 +236,7 @@ const BASE_EXTENSIONS = [
   TableCell,
   TaskList,
   TaskItem.configure({ nested: true }),
+  History.configure({ depth: 100 }),
   Callout,
   Toggle,
 ];

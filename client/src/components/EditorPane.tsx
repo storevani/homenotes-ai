@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, lazy, Suspense } from 'react';
 import {
   Star, Pin, Trash2, RotateCcw, Paperclip, History, Download, Clock, Link2, PenLine,
   Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff, Sparkles,
@@ -16,11 +16,16 @@ import { PageIcon } from './PageIcon';
 
 import { isImageMime } from '../lib/types';
 
+// Block Editor is lazy-loaded: Tiptap stays out of the initial bundle and
+// only loads when a note is opened in block mode.
+const BlockEditor = lazy(() => import('./BlockEditor'));
+
 export default function EditorPane({ note, draft, setDraft, setDirty, saveState, lastSaved, onSave, notebooks,
   onChangeNotebook, onToggleFav, onTogglePin, onTrash, onRestore, onRequestDelete, view, setView,
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
   onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI,
-  ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate }: {
+  ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate,
+  editorMode, onSetEditorMode, blockKey }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
   setDirty: (b: boolean) => void; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
@@ -33,6 +38,8 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   onRestoreLocalDraft: () => void; onDiscardLocalDraft: () => void; onToggleTask: (index: number) => void; onOpenAI: () => void;
   ancestors: Ancestor[]; onChangeIcon: (icon: string | null) => void;
   onSetCover: (f: File) => void; onClearCover: () => void; onSaveAsTemplate: () => void;
+  editorMode: 'source' | 'block'; onSetEditorMode: (m: 'source' | 'block') => void;
+  blockKey: number;
 }) {
   const editorRef = useRef<EditorHandle | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -170,6 +177,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
             <SegmentedControl value={view} onChange={setView} ariaLabel="Chế độ xem"
               options={[{ value: 'edit', label: 'Soạn thảo' }, { value: 'preview', label: 'Xem trước' }, { value: 'split', label: 'Chia đôi' }]} />
           )}
+          {showEditor && (
+            <SegmentedControl value={editorMode} onChange={onSetEditorMode} ariaLabel="Chế độ soạn thảo"
+              options={[{ value: 'source', label: 'Markdown' }, { value: 'block', label: 'Khối' }]} />
+          )}
         </div>
         {!isDesktop && view === 'split' && (
           <div className="mt-2">
@@ -179,8 +190,8 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
         )}
       </div>
 
-      {/* Toolbar (editor only) */}
-      {showEditor && <MarkdownToolbar editorRef={editorRef} onPickImage={() => fileRef.current?.click()} />}
+      {/* Toolbar (source-mode editor only; block mode has its own toolbar) */}
+      {showEditor && editorMode === 'source' && <MarkdownToolbar editorRef={editorRef} onPickImage={() => fileRef.current?.click()} />}
       <input ref={fileRef} type="file" className="hidden" accept="image/*,.pdf,.txt,.md" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} />
 
       {/* Local draft restore (offline/interrupted-edit safety net) */}
@@ -197,13 +208,22 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
       <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
         <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
           {showEditor && (
-            <div className={`${view === 'split' && isDesktop ? 'w-1/2 border-r border-line' : 'flex-1'} h-full min-w-0`}>
-              <Editor ref={editorRef} value={draft.content} dark={dark} onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
+            <div className={`${view === 'split' && isDesktop ? 'w-1/2 border-r border-line' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
+              {editorMode === 'block' ? (
+                <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted py-10">Đang mở Block Editor…</div>}>
+                  <BlockEditor key={`${note.id}:${blockKey}`} markdown={draft.content} noteId={note.id}
+                    onChange={md => { setDraft({ ...draft, content: md }); setDirty(true); }}
+                    onUploadImage={onUploadAttachment} />
+                </Suspense>
+              ) : (
+                <Editor ref={editorRef} value={draft.content} dark={dark} onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
+              )}
             </div>
           )}
           {showPreview && (
             <div className={`${view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
-              <MarkdownPreview html={html} dark={dark} attachments={attachments} onToggleTask={onToggleTask} />
+              {/* In block mode, task checkboxes toggle inside the editor itself. */}
+              <MarkdownPreview html={html} dark={dark} attachments={attachments} onToggleTask={editorMode === 'block' ? () => {} : onToggleTask} />
               {backlinks.length > 0 && (
                 <div className="border-t border-line bg-surface px-5 py-3 shrink-0">
                   <h3 className="font-semibold text-sm flex gap-1.5 items-center"><Link2 size={15} /> Backlinks</h3>
