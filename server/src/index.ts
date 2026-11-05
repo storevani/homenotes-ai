@@ -91,7 +91,7 @@ function serializeNote(n: any) {
 function cleanTitle(t: unknown): string { return String(t ?? '').trim().slice(0, 200) || 'Untitled'; }
 
 // ---- public ----
-app.get('/api/health', (_req, res) => res.json({ ok: true, version: '0.3.0', db: 'sqlite' }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, version: '0.4.0', db: 'sqlite' }));
 app.get('/api/setup-status', (_req, res) => {
   const c = row<{ n: number }>('SELECT COUNT(*) n FROM users')!;
   res.json({ needsSetup: c.n === 0 });
@@ -492,7 +492,7 @@ app.get('/api/notes/:id/export', requireAuth, (req, res) => {
 app.get('/api/export/all', requireAuth, (req, res) => {
   const notes = all<any>('SELECT * FROM notes WHERE deleted_at IS NULL').map(serializeNote);
   res.setHeader('Content-Disposition', 'attachment; filename="homenotes-export.json"');
-  res.json({ app: 'homenotes-ai', version: '0.3.0', exportedAt: new Date().toISOString(), notes });
+  res.json({ app: 'homenotes-ai', version: '0.4.0', exportedAt: new Date().toISOString(), notes });
 });
 app.get('/api/export/zip', requireAuth, (req, res) => {
   const notes = all<any>('SELECT * FROM notes WHERE deleted_at IS NULL');
