@@ -37,7 +37,7 @@ export const CURRENT_SCHEMA_VERSION = 6;
 export const BACKUP_MAGIC = 'HNB1';
 export const BACKUP_EXT = '.hnbak';
 export const BACKUP_DIR = path.join(DATA_DIR, 'backups');
-export const APP_VERSION = '0.8.3';
+export const APP_VERSION = '0.8.4';
 
 export function sha256Hex(data: string | Buffer): string {
   return crypto.createHash('sha256').update(data).digest('hex');

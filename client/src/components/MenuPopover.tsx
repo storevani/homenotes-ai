@@ -51,7 +51,12 @@ export default function MenuPopover({ open, anchorEl, onClose, align = 'left', w
     anchorRectRef.current = rect;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    let w = width ?? rect.width;
+    // A menu must never be a sliver: when no explicit width is given, the
+    // anchor's width is only a fallback — a narrow anchor (e.g. the 44px
+    // wrapper of the "New" button row in a collapsed 68px sidebar) used to
+    // produce a ~44px-wide menu with text wrapped syllable by syllable.
+    // Enforce a readable minimum; the viewport cap below still applies.
+    let w = width ?? Math.max(rect.width, 200);
     if (w > vw - MARGIN * 2) w = vw - MARGIN * 2;
     let left = align === 'right' ? rect.right - w : rect.left;
     left = Math.min(Math.max(left, MARGIN), Math.max(MARGIN, vw - w - MARGIN));

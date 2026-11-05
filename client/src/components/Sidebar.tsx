@@ -11,11 +11,7 @@ import MenuPopover from './MenuPopover';
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 
-export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, newNotebook, setNewNotebook, onCreateNotebook,
-  filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenSecurity, onImport, user, onLogout,
-  mobileOpen, onCloseMobile, collapsed, width, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI, onOpenHomelab, mainView, onGoNotes,
-  treeNotes, selectedNoteId, onSelectNote, onMoveNote, onCreateChildNote, onOpenMoveMenu,
-  templates, onCreateFromTemplate, onOpenTemplates }: {
+type SidebarProps = {
   notebooks: Notebook[]; notebookFilter: number | null; onSelectNotebook: (id: number | null) => void;
   newNotebook: string; setNewNotebook: (v: string) => void; onCreateNotebook: () => void;
   filter: Filter; setFilter: (f: Filter) => void; tags: TagCount[]; tagFilter: string; setTagFilter: (t: string) => void;
@@ -27,11 +23,31 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
   onMoveNote: (dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null, notebookId?: number | null) => void;
   onCreateChildNote: (parentId: number) => void; onOpenMoveMenu: (n: TreeNote) => void;
   templates: Template[]; onCreateFromTemplate: (t: Template) => void; onOpenTemplates: () => void;
-}) {
+};
+
+// SidebarBody: the sidebar's actual content (buttons, nav, notebook tree,
+// tools, user row). It is rendered TWICE — once in the mobile drawer, once
+// in the desktop aside — so it must be a real component with its OWN state:
+// sharing one rendered `content` element (and one anchor ref) between the
+// two shells meant the "New" menu's anchor ref pointed at whichever shell
+// mounted last. On mobile that is the HIDDEN desktop aside (rect 0,0,0,0),
+// so the menu rendered zero-width at the top-left corner. Each instance
+// now owns its menu/drag/collapse state; only one instance is visible and
+// interactive at a time, so the states never fight.
+function SidebarBody(props: SidebarProps) {
+  const { notebooks, notebookFilter, onSelectNotebook, newNotebook, setNewNotebook, onCreateNotebook,
+    filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenSecurity, onImport, user, onLogout,
+    onCloseMobile, collapsed, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI, onOpenHomelab, mainView, onGoNotes,
+    treeNotes, selectedNoteId, onSelectNote, onMoveNote, onCreateChildNote, onOpenMoveMenu,
+    templates, onCreateFromTemplate, onOpenTemplates } = props;
   const [collapsedNodes, setCollapsedNodes] = useState<Set<number>>(new Set());
   const [menuFor, setMenuFor] = useState<number | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
+  // Anchor of the "New" menu, taken from the trigger that was actually
+  // clicked (see the chevron onClick below): an event-derived anchor always
+  // belongs to the visible instance. The ref is only a fallback.
+  const [newMenuAnchor, setNewMenuAnchor] = useState<HTMLElement | null>(null);
   // Shared drag state for every PageTree below: a note dragged from one
   // notebook's tree must still be droppable in another notebook's tree.
   const [dragId, setDragId] = useState<number | null>(null);
@@ -97,28 +113,28 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
     );
   });
 
-  const content = (
+  return (
     <div className="flex flex-col h-full overflow-y-auto px-3 py-3">
       {!collapsed && (
         <div className="flex items-center gap-2 px-1 pb-3">
           <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
           <span className="font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8.3</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8.4</span>
         </div>
       )}
-      <div className="relative" ref={newMenuAnchorRef}>
+      <div className="relative" ref={newMenuAnchorRef} data-new-menu-anchor>
         <div className="flex gap-1.5">
           <button type="button" onClick={onCreateNote} title="Ghi chú mới"
             className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-2 rounded-[10px] bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-medium">
             <Plus size={16} />{!collapsed && 'Ghi chú mới'}
           </button>
           <button type="button" aria-label="Thêm lựa chọn tạo mới" title="Tạo từ mẫu / trang con" aria-haspopup="menu" aria-expanded={newMenuOpen}
-            onClick={() => setNewMenuOpen(o => !o)}
+            onClick={e => { setNewMenuAnchor(e.currentTarget.closest('[data-new-menu-anchor]') as HTMLElement | null); setNewMenuOpen(o => !o); }}
             className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-[10px] bg-accent hover:brightness-110 text-white">
             <ChevronDown size={16} />
           </button>
         </div>
-        <MenuPopover open={newMenuOpen} anchorEl={newMenuAnchorRef.current} onClose={() => setNewMenuOpen(false)} align="left" label="Tạo mới">
+        <MenuPopover open={newMenuOpen} anchorEl={newMenuAnchor ?? newMenuAnchorRef.current} onClose={() => setNewMenuOpen(false)} align="left" width={240} label="Tạo mới">
           <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateNote(); }}><FileText size={14} /> Ghi chú mới</button>
           {selectedNoteId !== null && (
             <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateChildNote(selectedNoteId); }}><FilePlus2 size={14} /> Trang con của ghi chú đang chọn</button>
@@ -197,7 +213,10 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
       </div>
     </div>
   );
+}
 
+export default function Sidebar(props: SidebarProps) {
+  const { mobileOpen, onCloseMobile, collapsed, width } = props;
   return (
     <>
       {/* Mobile drawer */}
@@ -208,13 +227,13 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
             <div className="flex justify-end p-2">
               <button type="button" aria-label="Đóng menu" onClick={onCloseMobile} className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] hover:bg-hover"><X size={18} /></button>
             </div>
-            <div className="h-[calc(100%-52px)]">{content}</div>
+            <div className="h-[calc(100%-52px)]"><SidebarBody {...props} /></div>
           </aside>
         </div>
       )}
       {/* Desktop */}
       <aside className="hidden lg:flex shrink-0 flex-col bg-sidebar border-r border-line overflow-hidden" style={{ width: collapsed ? 68 : width }}>
-        {content}
+        <SidebarBody {...props} />
       </aside>
     </>
   );

@@ -1,5 +1,13 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.8.4] — 2026-11-05 — Fix: menu "Mới" bị bẹp khi sidebar thu gọn / trong drawer mobile
+> Không migration mới (DB vẫn `user_version` 6). Xem docs/TEST-REPORT-v0.8.4.md.
+### Fixed — Menu "Mới" bị cắt thành dải hẹp
+- Nguyên nhân 1 (đúng ảnh Robert gửi): menu "Mới" là MenuPopover duy nhất không truyền `width`, nên lấy chiều rộng từ anchor — wrapper hàng nút "Mới" chỉ rộng ~44px khi sidebar thu gọn 68px → menu rộng 43px, chữ ngắt vụn từng âm tiết. Đo được trước sửa: 43×523.5px, nhiều mục template bị cắt ngang.
+- Nguyên nhân 2 (drawer mobile): cùng một `content` render hai lần (drawer + aside desktop) và chia sẻ một anchor ref — ref trỏ vào aside desktop đang ẩn (rect 0,0,0,0) nên menu trong drawer render rộng 0px ở góc trái, lại có 2 menu trùng nhau trong DOM.
+- Sửa: menu "Mới" có `width={240}` tường minh; `MenuPopover` kẹp chiều rộng mặc định tối thiểu 200px khi không có `width`; anchor lấy từ sự kiện click (luôn thuộc instance đang hiển thị); tách `SidebarBody` thành component riêng có state của chính nó cho drawer và aside.
+- Kiểm chứng: Playwright 10/10 PASS (desktop 1440 thu gọn/mở rộng, Light + Dark; mobile 360/390/430 trong drawer — menu 240px, không cắt chữ, không tràn ngang, đúng 1 instance; bấm "Ghi chú mới" tạo được note; "Quản lý mẫu…" mở modal) + 2/2 PASS bổ sung (IconPicker 300px; kéo-thả note vào notebook sau khi tách component vẫn đúng).
+
 ## [0.8.3] — 2026-11-05 — Fix: di chuyển note vào notebook (dropdown + kéo-thả)
 > Không migration mới (DB vẫn `user_version` 6). Cả hai đường di chuyển note sang notebook khác đều im lặng không làm gì trên v0.8.2 (xem docs/TEST-REPORT-v0.8.3.md).
 ### Fixed — Di chuyển note vào notebook
