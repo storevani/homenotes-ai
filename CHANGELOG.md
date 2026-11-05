@@ -1,5 +1,24 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.6.0] — 2026-11-05 — Phase D: Encrypted Backup Engine (local, chưa push, chưa merge, chưa deploy)
+### Added
+- Backup engine (`server/src/backup.ts`): snapshot nhất quán bằng `VACUUM INTO` (backup API của `node:sqlite` không khả dụng trên Node 24.22); mã hóa AES-256-GCM + scrypt KDF (N=32768, r=8, p=1, maxmem 64 MiB); file `.hnbak` gồm header plaintext tối thiểu + payload mã hóa + GCM tag; manifest (schema version, counts, SHA-256 từng note/file đính kèm/toàn bộ payload); verify recompute checksum trước restore; recovery key 8 nhóm × 4 ký tự hiển thị một lần; khóa server at-rest (`HOMENOTES_SERVER_KEY` hoặc `DATA_DIR/.server-key` tự sinh 0600) mã hóa khóa auto-backup và token Drive. Backup gồm users (password hash, TOTP secret, recovery-code hash), notebooks, notes, tags, versions, attachments (cả bytes), settings trừ key `drive_*`; sessions KHÔNG restore — sau restore toàn bộ session bị vô hiệu, user đăng nhập lại.
+- Google Drive adapter (`server/src/drive.ts`): interface `StorageProvider` + `LocalProvider` + `FakeDriveProvider` (test) + `GoogleDriveProvider` (OAuth2, scope least-privilege `drive.file`, thư mục "HomeNotes AI Backups", refresh token). Code đầy đủ nhưng CHƯA test với tài khoản Google thật — UI hiển thị "Chưa kết nối".
+- API backup/Drive (`server/src/index.ts`, admin-only): status, list, recovery-key, create, download, verify, restore (revokes sessions, trả `loggedOut: true`), delete (từ chối xóa bản cuối), settings (schedule off/6h/daily/weekly/custom 15–43200 phút, retention 3–100), setup-auto, auto-key/clear, drive status/setup/auth-url/callback/disconnect. Scheduler trong tiến trình server, catch-up sau ~60 giây khi lỡ lịch; retention mặc định 7, tối thiểu 3, không bao giờ xóa hết.
+- Migration 004 (`server/src/db.ts`, schema change duy nhất của phase): bảng `backups` mới + seed key settings backup; `user_version` 3 → 4; đã test migrate DB v0.5 thật, dữ liệu còn nguyên.
+- UI Backup & Restore (`client/src/components/BackupPanel.tsx`, thay stub trong `SecurityPanel.tsx`): status cards, Backup Now (passphrase + tạo recovery key hiển thị một lần), lịch + retention, khóa auto-backup, history (Download/Verify/Restore/Delete), modal verify/restore, Drive setup. Sidebar mục Backup & Restore nay mở panel thật (không còn disabled).
+- CLI restore (`scripts/restore-backup.mjs` + npm script `restore`): chạy độc lập không cần server, prompt passphrase ẩn (stdin/env `HN_BACKUP_PASSPHRASE`), `--dry-run` (chỉ verify) và `--force` (gõ RESTORE để xác nhận); restore vào thư mục tạm, verify xong mới swap, thất bại giữ nguyên DB cũ + bản sao an toàn.
+- ErrorBoundary tối thiểu (`client/src/main.tsx`): lỗi render hiện màn hình khôi phục + nút tải lại thay vì trắng trang.
+### Fixed
+- Bug thật (nghiêm trọng): sau khi verify backup thành công, đóng modal Verify làm cả panel biến mất và app trắng trang — do `verifyFor.created_at` không có `?.` trong khi React vẫn evaluate children của Modal đã đóng; sửa bằng guard + clear `verifyResult` khi đóng modal.
+- `fmtDateTime` cộng thêm `'Z'` vào chuỗi ISO đã có `'Z'` nên hiển thị ISO thô ở card "Lần backup thành công"; nay nhận cả datetime SQLite lẫn ISO.
+- 3 bug tìm trong lúc test: scrypt cần `maxmem` 64 MiB; `sqlite_sequence` không có UNIQUE nên `ON CONFLICT` lỗi (đổi sang UPDATE rồi INSERT); CLI import `backup.js` trước khi đặt `DATA_DIR` nên mở nhầm DB (đặt env trước import đầu tiên).
+### Test (xem docs/TEST-REPORT-phase-d.md)
+- API 52/52 PASS; CLI restore 18/18 PASS — restore thật A → B: counts giống hệt (4 notes, 2 notebooks, 4 tags, 2 versions, 3 attachments), checksum note 100%, fingerprint B khớp A (`542cfd2e…f6d833a`), login sau restore cần 2FA và TOTP hoạt động, attachment txt nguyên vẹn, session A không dùng được trên B.
+- Migration v0.5 → v0.6 PASS; scheduler catch-up PASS; FakeDrive roundtrip PASS; smoke PASS; Phase C suite PASS trên v0.6.0; Playwright UI 18/18 PASS (Backup Now → download → verify → restore qua UI, schedule daily, dark mode, mobile 390 không tràn ngang, header 56px, không tràn 360/768/1024).
+### Chưa làm (không tuyên bố xong)
+- Drive CHƯA test với tài khoản Google thật (cần OAuth client ID/secret khi Robert phê duyệt); TOTP secret vẫn chưa mã hóa trong SQLite (backup mã hóa chỉ bảo vệ file backup lúc xuất); rate limit in-memory reset khi restart; Docker build chưa test (Muse VM không có Docker), image tag 0.6.0; deploy docker220 chưa làm, cần phê duyệt riêng.
+
 ## [0.5.0] — 2026-11-05 — UI/UX Polish, Bug Fix & Security Hardening (local, chưa push, chưa deploy)
 ### Security (P0 — 2FA)
 - Code review + test thật chứng minh: tái tạo recovery codes vô hiệu hóa TOÀN BỘ mã cũ (DELETE trước khi INSERT, trong transaction); mã mới chỉ hiển thị một lần, lưu chỉ dạng hash SHA-256 có salt; mã cũ dùng đăng nhập không được nữa sau tái tạo, mã mới dùng được.

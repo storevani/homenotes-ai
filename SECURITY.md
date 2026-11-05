@@ -47,20 +47,32 @@
   recovery codes. Log chỉ ghi dạng JSON có timestamp + message, không ghi
   nội dung note nhạy cảm.
 
+- ✅ Backup mã hóa (Phase D, v0.6.0): AES-256-GCM + scrypt KDF, file
+  `.hnbak` có manifest + SHA-256 từng note/file đính kèm/payload; verify
+  checksum trước restore; restore thu hồi toàn bộ session (user phải
+  đăng nhập lại, 2FA còn nguyên); CLI restore độc lập có `--dry-run` và
+  rollback (restore vào thư mục tạm rồi swap). Chi tiết:
+  `docs/TEST-REPORT-phase-d.md`.
+- ✅ Google Drive adapter viết xong (OAuth2, scope least-privilege
+  `drive.file`); token lưu trong DB settings đã mã hóa bằng khóa server
+  (`HOMENOTES_SERVER_KEY` hoặc `DATA_DIR/.server-key` tự sinh, 0600).
+  CHƯA test với tài khoản Google thật — UI hiển thị "Chưa kết nối".
+
 ## Giới hạn còn tồn tại (đọc trước khi dùng production)
 - ⚠️ TOTP secret lưu trong file SQLite (`totp_secret`, `totp_pending_secret`).
   Ai đọc được file DB sẽ lấy được secret và qua mặt 2FA. Vì vậy: bảo vệ
   file DB bằng quyền hệ thống (chỉ user chạy app đọc được), không đưa DB
   lên GitHub hay nơi công khai, và backup ngoài máy phải là backup mã hóa
-  (Phase D). Phase C chưa có mã hóa secret tại chỗ (at-rest encryption);
-  đây là hạng mục hardening cho phase sau, không phải lỗi che giấu.
+  (Phase D — file `.hnbak` đã mã hóa; TOTP secret trong DB đang chạy vẫn
+  chưa mã hóa tại chỗ, đây là hạng mục hardening cho phase sau, không
+  phải lỗi che giấu).
 - ⚠️ Rate limit lưu trong bộ nhớ: restart server sẽ xóa bộ đếm. Với app
   single-user sau reverse proxy, rủi ro chấp nhận được ở Phase C; nếu cần
   bền vững, chuyển sang store trong SQLite.
 - ⚠️ Chưa có WebAuthn/passkeys (chỉ là hướng mở rộng tương lai, không phải
   tính năng Phase C). Chưa có cảnh báo đăng nhập lạ qua email.
-- ❌ CHƯA CÓ backup mã hóa lên Google Drive (Phase D). Export JSON/ZIP hiện tại
-  KHÔNG mã hóa, KHÔNG thay thế disaster recovery.
+- ⚠️ Export JSON/ZIP thủ công KHÔNG mã hóa — không thay thế disaster
+  recovery; dùng backup `.hnbak` (Phase D) cho mục đích đó.
 
 ## Quy tắc repo
 - Không commit `.env`, mật khẩu, private key, OAuth token, TOTP secret,
@@ -68,8 +80,11 @@
 - Không log secret, token, password, TOTP seed. Log chỉ ghi dạng JSON có
   timestamp + message, không ghi nội dung note nhạy cảm.
 - Khi chạy sau Traefik/HTTPS: bật Secure cookie (production) và HSTS ở proxy.
-- Khi restore backup (Phase D): OAuth token và secrets môi trường phải cấu hình
-  lại — backup không chứa chúng (xem docs/backup-restore.md).
+- Khi restore backup (Phase D): toàn bộ session bị thu hồi (đăng nhập
+  lại, 2FA còn nguyên); OAuth token Drive và secrets môi trường phải cấu
+  hình lại — backup không chứa chúng (xem docs/backup-restore.md).
+  Passphrase/recovery key của backup KHÔNG nằm trong backup và không lưu
+  trên server — mất thì không khôi phục được.
 
 ## Báo cáo lỗ hổng
 - Chưa có quy trình công khai; báo cho chủ repo (storevani) qua kênh riêng,
