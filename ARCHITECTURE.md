@@ -86,6 +86,67 @@ thành tiến trình riêng nếu cần, giữ nguyên API.
 - Import/Export: `POST /api/import` (.md/.txt -> note mới),
   `GET /api/notes/:id/export` (.md), `GET /api/export/all` (JSON),
   `GET /api/export/zip` (ZIP các file .md).
+- AI (Phase E, v0.7.0 — xem docs/ai-homelab.md): `GET/POST /api/ai/config`
+  (admin-only), `POST /api/ai/test` (admin-only), `POST /api/ai/run` (6 action,
+  rate limit 20 lần/10 phút/user), `POST /api/ai/chat` (RAG FTS5 + SSE khi
+  `stream:true`), `GET/POST /api/ai/chats`, `GET/DELETE /api/ai/chats/:id`.
+- Homelab (Phase E, v0.7.0 — admin-only): `GET/POST /api/homelab/servers`,
+  `PUT/DELETE /api/homelab/servers/:id`,
+  `POST /api/homelab/servers/:id/collect`, `GET /api/homelab/overview`,
+  incidents CRUD (`/api/homelab/incidents`), checklists + items CRUD
+  (`/api/homelab/checklists`, `/api/homelab/checklists/:id/items`).
+
+## Schema (migration 005, `PRAGMA user_version=5` — Phase E)
+Nhánh `feature/phase-e-ai-homelab` tạo từ `feature/phase-d-backup` (v0.6.0)
+nên chứa cả migration 004 (Phase D: bảng `backups` + settings backup).
+- AI chat (lưu DB theo user, để xem lại): `ai_chats(id, user_id FK, title,
+  mode, note_ids, created_at, updated_at)`, `ai_messages(id, chat_id FK,
+  role, content, sources, created_at)` — `sources` là JSON `[{id, title}]`.
+- Homelab: `hl_servers(id, name, role, host, port, ssh_user, identity_file,
+  proxy_command, services, notes, created_at, updated_at)` — `services` là
+  chuỗi tên service phân tách dấu phẩy; `hl_incidents(id, server_id FK NULL,
+  title, description, status, created_at, resolved_at)`; `hl_checklists(id,
+  server_id FK NULL, title, created_at, updated_at)`,
+  `hl_checklist_items(id, checklist_id FK, title, done, created_at)`;
+  `hl_status(server_id PK FK, ok, uptime, load_avg, mem_total_mb,
+  mem_used_mb, disk_used_pct, docker, services, error, collected_at)` —
+  cache kết quả thu thập gần nhất, kèm timestamp (UI hiển thị tuổi số liệu).
+- Backup `.hnbak` gồm thêm các bảng Phase E; verify bỏ qua counts Phase E
+  thiếu trong backup cũ (tương thích ngược với backup v0.6.0 trở xuống).
+
+## AI (Phase E)
+- Adapter `AIProvider` (`server/src/ai.ts`): `chat(messages, options)` +
+  `chatStream()` (async generator). `OllamaProvider` gọi `/api/chat` (NDJSON
+  stream), mặc định `http://127.0.0.1:11434`, model cấu hình được, không
+  hardcode. `OpenAICompatibleProvider` gọi `/chat/completions` (SSE stream).
+  `FakeProvider` chỉ dùng cho test (trả lời canned theo marker
+  `[ACTION:...]`). **9router KHÔNG triển khai** (chưa được phép riêng) —
+  cấu hình provider `9router` bị từ chối 400. `checkOllama`/`checkOpenAI`
+  kiểm tra kết nối qua `/api/tags` / `/models`.
+- RAG: `ragSearch` dùng FTS5 ngữ nghĩa OR, top 5 theo rank, context dạng
+  `[SOURCES]…[/SOURCES]` kèm tiêu đề note; response chat luôn trả `sources`.
+  `/api/notes?q=` giữ ngữ nghĩa AND. Prompts/responses KHÔNG ghi log server.
+- Quy tắc không auto-send: AI chỉ chạy khi user bấm nút cho từng thao tác;
+  UI hiển thị hộp consent (nội dung nào → provider nào, số ký tự) trước khi
+  gửi; provider remote hiện cảnh báo; kết quả không tự ghi đè note (nút
+  Chèn/Sao chép/Bỏ qua). Xem SECURITY.md.
+
+## Homelab (Phase E)
+- Collector SSH chỉ đọc (`server/src/homelab.ts`): `execFile ssh` với
+  BatchMode, StrictHostKeyChecking=yes, `UserKnownHostsFile` từ env
+  `HOMENOTES_SSH_KNOWN_HOSTS` hoặc `~/.ssh/known_hosts`, ConnectTimeout 10s,
+  timeout 20s. Script kết hợp `uptime` + `free -m` + `df -h /` + `docker ps`
+  (luôn exit 0) và `systemctl is-active` cho từng service trong `services`
+  (fallback tên container Docker). Không sudo, không mount Docker socket,
+  không đặt private key vào container; identity file và ProxyCommand lấy từ
+  cấu hình từng server trong DB.
+- KHÔNG BAO GIỜ fake số liệu: chưa cấu hình hoặc collector lỗi → UI hiển thị
+  "Chưa thu thập"/"Không lấy được số liệu" + lý do ngắn gọn (lỗi SSH được
+  sanitize, không lộ dòng lệnh/đường dẫn). `hl_status` cache kết quả cuối,
+  UI hiển thị tuổi số liệu ("Vừa xong", "5 phút trước"…).
+- Proxmox/K3s: chưa có collector riêng trong phase này. Traefik/CrowdSec:
+  chỉ theo dõi qua `systemctl is-active` trên proxy210 khi có transport SSH
+  tới đó (chưa cấu hình trong phase này).
 
 ## Bảo mật (Phase C — xem SECURITY.md cho giới hạn)
 - Mật khẩu: Argon2id (m=19456, t=2, p=1); row scrypt cũ rehash khi đăng nhập
@@ -101,10 +162,10 @@ thành tiến trình riêng nếu cần, giữ nguyên API.
   chấp nhận ở Phase C).
 - Upload/Markdown: allowlist MIME, giới hạn 10MB, sanitize tên file, DOMPurify.
 
-## Chưa làm (Phase D/E)
-- Phase D: backup engine (SQLite backup API / snapshot nhất quán), manifest +
-  checksum, mã hóa age/AES-256-GCM, Google Drive OAuth (quyền tối thiểu),
-  lịch + retention, CLI restore, rollback khi restore lỗi.
-- Phase E: AI provider adapter (Ollama / OpenAI-compatible / 9router khi được
-  phép), RAG trên FTS5, Homelab inventory read-only (không mount Docker socket
-  root, không đưa SSH root key vào container).
+## Chưa làm (Phase F trở đi)
+- Phase D: đã xong (v0.6.0). Phase E: đã xong (v0.7.0) — xem CHANGELOG.
+  9router chưa triển khai (chưa được phép riêng); Proxmox/K3s chưa có
+  collector riêng; Traefik/CrowdSec chỉ qua `systemctl is-active` trên
+  proxy210 khi có transport SSH tới đó (chưa cấu hình).
+- Phase F (chưa bắt đầu): deploy docker220 (cần phê duyệt riêng), Traefik
+  routing, hardening TOTP secret at-rest, rate limit bền vững trong SQLite.
