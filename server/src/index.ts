@@ -1,0 +1,289 @@
+import express from 'express';
+import path from 'node:path';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import archiver from 'archiver';
+import multer from 'multer';
+import { db, row, all, ATTACH_DIR, DATA_DIR } from './db.js';
+import { hashPassword, verifyPassword, createSession, getSession, parseCookies, sha256 } from './auth.js';
+
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '127.0.0.1';
+const app = express();
+app.disable('x-powered-by');
+app.use(express.json({ limit: '5mb' }));
+app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
+
+// ---- helpers ----
+function log(msg: string, extra: Record<string, unknown> = {}) {
+  console.log(JSON.stringify({ ts: new Date().toISOString(), msg, ...extra }));
+}
+function cookies(res: any, name: string, value: string, maxAge: number) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${name}=${encodeURIComponent(value)}; HttpOnly; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`);
+}
+function clearCookie(res: any, name: string) { res.setHeader('Set-Cookie', `${name}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`); }
+type Authed = { user: { id: number; username: string; email: string | null }; session: any };
+function requireAuth(req: any, res: any, next: any) {
+  const auth = getSession(parseCookies(req.headers.cookie).hn_session);
+  if (!auth) return res.status(401).json({ error: 'unauthorized' });
+  (req as any).auth = auth as Authed;
+  next();
+}
+function requireCsrf(req: any, res: any, next: any) {
+  const token = req.headers['x-csrf-token'];
+  if (!token || token !== (req as any).auth.session.csrf_token) return res.status(403).json({ error: 'csrf' });
+  next();
+}
+// login rate limit: 5 failed attempts / 5 min per key
+const loginFails = new Map<string, { count: number; until: number }>();
+function loginBlocked(key: string): boolean {
+  const e = loginFails.get(key);
+  return !!e && e.count >= 5 && Date.now() < e.until;
+}
+function noteTags(noteId: number): string[] {
+  return all<{ name: string }>('SELECT t.name FROM tags t JOIN note_tags nt ON nt.tag_id=t.id WHERE nt.note_id=? ORDER BY t.name', noteId).map(r => r.name);
+}
+function setTags(noteId: number, tags: string[]) {
+  db.prepare('DELETE FROM note_tags WHERE note_id=?').run(noteId);
+  for (const raw of tags) {
+    const name = String(raw).trim().slice(0, 50);
+    if (!name) continue;
+    db.prepare('INSERT OR IGNORE INTO tags (name) VALUES (?)').run(name);
+    const t = row<{ id: number }>('SELECT id FROM tags WHERE name=?', name)!;
+    db.prepare('INSERT OR IGNORE INTO note_tags (note_id, tag_id) VALUES (?,?)').run(noteId, t.id);
+  }
+}
+function refreshBacklinks(noteId: number, content: string) {
+  db.prepare('DELETE FROM backlinks WHERE source_note_id=?').run(noteId);
+  const names = [...new Set([...content.matchAll(/\[\[([^\]]+)\]\]/g)].map(m => m[1].trim()))];
+  for (const name of names) {
+    const target = row<{ id: number }>('SELECT id FROM notes WHERE title=? AND deleted_at IS NULL', name);
+    if (target && target.id !== noteId) db.prepare('INSERT OR IGNORE INTO backlinks VALUES (?,?)').run(noteId, target.id);
+  }
+}
+function serializeNote(n: any) {
+  return { ...n, is_pinned: !!n.is_pinned, is_favorite: !!n.is_favorite, tags: noteTags(n.id) };
+}
+function cleanTitle(t: unknown): string { return String(t ?? '').trim().slice(0, 200) || 'Untitled'; }
+
+// ---- public ----
+app.get('/api/health', (_req, res) => res.json({ ok: true, version: '0.2.0', db: 'sqlite' }));
+app.get('/api/setup-status', (_req, res) => {
+  const c = row<{ n: number }>('SELECT COUNT(*) n FROM users')!;
+  res.json({ needsSetup: c.n === 0 });
+});
+app.post('/api/setup', (req, res) => {
+  const c = row<{ n: number }>('SELECT COUNT(*) n FROM users')!;
+  if (c.n !== 0) return res.status(409).json({ error: 'setup already done' });
+  const { username, password } = req.body || {};
+  if (typeof username !== 'string' || username.trim().length < 3 || typeof password !== 'string' || password.length < 8)
+    return res.status(400).json({ error: 'username >=3 chars, password >=8 chars required' });
+  const r = db.prepare('INSERT INTO users (username, password_hash) VALUES (?,?)').run(username.trim(), hashPassword(password));
+  log('admin setup created', { userId: Number(r.lastInsertRowid) });
+  res.json({ ok: true });
+});
+app.post('/api/login', (req, res) => {
+  const { username, password } = req.body || {};
+  const key = `${req.ip}:${String(username || '')}`;
+  if (loginBlocked(key)) return res.status(429).json({ error: 'too many attempts, try again in 5 minutes' });
+  const u = row<any>('SELECT * FROM users WHERE username=?', String(username || ''));
+  if (!u || !verifyPassword(String(password || ''), u.password_hash)) {
+    const e = loginFails.get(key) || { count: 0, until: Date.now() + 5 * 60 * 1000 };
+    e.count += 1; e.until = Date.now() + 5 * 60 * 1000; loginFails.set(key, e);
+    return res.status(401).json({ error: 'invalid credentials' });
+  }
+  loginFails.delete(key);
+  const s = createSession(u.id, req.headers['user-agent']);
+  cookies(res, 'hn_session', s.token, 7 * 24 * 3600);
+  res.json({ ok: true, user: { id: u.id, username: u.username }, csrfToken: s.csrf });
+});
+app.get('/api/me', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  res.json({ user: a.user, csrfToken: a.session.csrf_token });
+});
+app.post('/api/logout', requireAuth, requireCsrf, (req, res) => {
+  db.prepare('DELETE FROM sessions WHERE id=?').run((req as any).auth.session.id);
+  clearCookie(res, 'hn_session'); res.json({ ok: true });
+});
+app.post('/api/logout-all', requireAuth, requireCsrf, (req, res) => {
+  db.prepare('DELETE FROM sessions WHERE user_id=?').run((req as any).auth.user.id);
+  clearCookie(res, 'hn_session'); res.json({ ok: true });
+});
+app.get('/api/sessions', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  res.json(all('SELECT id, created_at, expires_at, user_agent FROM sessions WHERE user_id=? ORDER BY created_at DESC', a.user.id));
+});
+
+// ---- notebooks ----
+app.get('/api/notebooks', requireAuth, (_req, res) => res.json(all('SELECT * FROM notebooks ORDER BY title')));
+app.post('/api/notebooks', requireAuth, requireCsrf, (req, res) => {
+  const title = cleanTitle(req.body?.title);
+  const parentId = req.body?.parent_id ?? null;
+  if (parentId !== null && !row('SELECT id FROM notebooks WHERE id=?', parentId)) return res.status(400).json({ error: 'parent not found' });
+  const r = db.prepare('INSERT INTO notebooks (title, parent_id) VALUES (?,?)').run(title, parentId);
+  res.status(201).json(row('SELECT * FROM notebooks WHERE id=?', Number(r.lastInsertRowid)));
+});
+app.put('/api/notebooks/:id', requireAuth, requireCsrf, (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('UPDATE notebooks SET title=?, updated_at=datetime(\'now\') WHERE id=?').run(cleanTitle(req.body?.title), id);
+  const n = row('SELECT * FROM notebooks WHERE id=?', id); if (!n) return res.status(404).json({ error: 'not found' });
+  res.json(n);
+});
+app.delete('/api/notebooks/:id', requireAuth, requireCsrf, (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('UPDATE notes SET notebook_id=NULL WHERE notebook_id=?').run(id);
+  db.prepare('UPDATE notebooks SET parent_id=NULL WHERE parent_id=?').run(id);
+  db.prepare('DELETE FROM notebooks WHERE id=?').run(id);
+  res.json({ ok: true });
+});
+
+// ---- notes ----
+app.get('/api/notes', requireAuth, (req, res) => {
+  const q = String(req.query.q || '').trim();
+  const tag = String(req.query.tag || '');
+  const notebook = req.query.notebook_id ? Number(req.query.notebook_id) : null;
+  const filter = String(req.query.filter || ''); // favorites | pinned | trash | recent
+  let notes: any[];
+  if (q) {
+    const safe = q.replace(/["*]/g, ' ').split(/\s+/).filter(Boolean).map(t => `"${t}"`).join(' ');
+    notes = all(`SELECT n.* FROM notes n JOIN notes_fts f ON f.rowid=n.id WHERE notes_fts MATCH ? AND n.deleted_at IS NULL ORDER BY n.updated_at DESC LIMIT 100`, safe);
+  } else if (filter === 'trash') {
+    notes = all('SELECT * FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC');
+  } else {
+    let sql = 'SELECT * FROM notes WHERE deleted_at IS NULL';
+    const params: any[] = [];
+    if (notebook !== null) { sql += ' AND notebook_id=?'; params.push(notebook); }
+    if (filter === 'favorites') sql += ' AND is_favorite=1';
+    if (filter === 'pinned') sql += ' AND is_pinned=1';
+    sql += ' ORDER BY is_pinned DESC, updated_at DESC LIMIT 200';
+    notes = all(sql, ...params);
+  }
+  let out = notes.map(serializeNote);
+  if (tag) out = out.filter(n => n.tags.includes(tag));
+  res.json(out);
+});
+app.get('/api/tags', requireAuth, (_req, res) => res.json(all('SELECT t.name, COUNT(nt.note_id) count FROM tags t LEFT JOIN note_tags nt ON nt.tag_id=t.id GROUP BY t.id ORDER BY t.name')));
+app.post('/api/notes', requireAuth, requireCsrf, (req, res) => {
+  const r = db.prepare('INSERT INTO notes (notebook_id, title, content) VALUES (?,?,?)').run(req.body?.notebook_id ?? null, cleanTitle(req.body?.title), String(req.body?.content || ''));
+  const id = Number(r.lastInsertRowid);
+  setTags(id, Array.isArray(req.body?.tags) ? req.body.tags : []);
+  refreshBacklinks(id, String(req.body?.content || ''));
+  res.status(201).json(serializeNote(row('SELECT * FROM notes WHERE id=?', id)));
+});
+app.get('/api/notes/:id', requireAuth, (req, res) => {
+  const n = row<any>('SELECT * FROM notes WHERE id=?', Number(req.params.id));
+  if (!n) return res.status(404).json({ error: 'not found' });
+  res.json(serializeNote(n));
+});
+app.put('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
+  const id = Number(req.params.id);
+  const old = row<any>('SELECT * FROM notes WHERE id=?', id);
+  if (!old) return res.status(404).json({ error: 'not found' });
+  const title = req.body?.title !== undefined ? cleanTitle(req.body.title) : old.title;
+  const content = req.body?.content !== undefined ? String(req.body.content) : old.content;
+  db.exec('BEGIN');
+  try {
+    if (content !== old.content || title !== old.title) db.prepare('INSERT INTO note_versions (note_id, title, content) VALUES (?,?,?)').run(id, old.title, old.content);
+    db.prepare(`UPDATE notes SET notebook_id=?, title=?, content=?, is_pinned=?, is_favorite=?, updated_at=datetime('now') WHERE id=?`)
+      .run(req.body?.notebook_id !== undefined ? req.body.notebook_id : old.notebook_id, title, content,
+        req.body?.is_pinned !== undefined ? (req.body.is_pinned ? 1 : 0) : old.is_pinned,
+        req.body?.is_favorite !== undefined ? (req.body.is_favorite ? 1 : 0) : old.is_favorite, id);
+    if (Array.isArray(req.body?.tags)) setTags(id, req.body.tags);
+    if (content !== old.content) refreshBacklinks(id, content);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  res.json(serializeNote(row('SELECT * FROM notes WHERE id=?', id)));
+});
+app.post('/api/notes/:id/trash', requireAuth, requireCsrf, (req, res) => {
+  db.prepare(`UPDATE notes SET deleted_at=datetime('now') WHERE id=?`).run(Number(req.params.id)); res.json({ ok: true });
+});
+app.post('/api/notes/:id/restore', requireAuth, requireCsrf, (req, res) => {
+  db.prepare('UPDATE notes SET deleted_at=NULL WHERE id=?').run(Number(req.params.id)); res.json({ ok: true });
+});
+app.delete('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
+  const id = Number(req.params.id);
+  const atts = all<any>('SELECT stored_name FROM attachments WHERE note_id=?', id);
+  db.prepare('DELETE FROM notes WHERE id=? AND deleted_at IS NOT NULL').run(id);
+  for (const a of atts) { try { fs.unlinkSync(path.join(ATTACH_DIR, a.stored_name)); } catch {} }
+  res.json({ ok: true });
+});
+app.get('/api/notes/:id/versions', requireAuth, (req, res) => res.json(all('SELECT id, title, content, created_at FROM note_versions WHERE note_id=? ORDER BY id DESC LIMIT 50', Number(req.params.id))));
+app.post('/api/notes/:id/versions/:vid/restore', requireAuth, requireCsrf, (req, res) => {
+  const v = row<any>('SELECT * FROM note_versions WHERE id=? AND note_id=?', Number(req.params.vid), Number(req.params.id));
+  if (!v) return res.status(404).json({ error: 'not found' });
+  const old = row<any>('SELECT * FROM notes WHERE id=?', Number(req.params.id))!;
+  db.prepare('INSERT INTO note_versions (note_id, title, content) VALUES (?,?,?)').run(old.id, old.title, old.content);
+  db.prepare(`UPDATE notes SET title=?, content=?, updated_at=datetime('now') WHERE id=?`).run(v.title, v.content, old.id);
+  refreshBacklinks(old.id, v.content);
+  res.json(serializeNote(row('SELECT * FROM notes WHERE id=?', old.id)));
+});
+app.get('/api/notes/:id/backlinks', requireAuth, (req, res) => {
+  res.json(all('SELECT n.id, n.title, n.updated_at FROM backlinks b JOIN notes n ON n.id=b.source_note_id WHERE b.target_note_id=? AND n.deleted_at IS NULL', Number(req.params.id)).map(serializeNote));
+});
+
+// ---- attachments ----
+const ALLOWED = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain', 'text/markdown']);
+const upload = multer({ storage: multer.diskStorage({ destination: ATTACH_DIR, filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}-${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`) }), limits: { fileSize: 10 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, ALLOWED.has(file.mimetype)) });
+app.post('/api/notes/:id/attachments', requireAuth, requireCsrf, upload.single('file'), (req, res) => {
+  const noteId = Number(req.params.id);
+  if (!row('SELECT id FROM notes WHERE id=?', noteId)) return res.status(404).json({ error: 'note not found' });
+  const f = (req as any).file; if (!f) return res.status(400).json({ error: 'file type not allowed (png/jpg/gif/webp/pdf/txt/md, max 10MB)' });
+  const r = db.prepare('INSERT INTO attachments (note_id, stored_name, original_name, mime, size) VALUES (?,?,?,?,?)').run(noteId, f.filename, f.originalname, f.mimetype, f.size);
+  res.status(201).json(row('SELECT * FROM attachments WHERE id=?', Number(r.lastInsertRowid)));
+});
+app.get('/api/notes/:id/attachments', requireAuth, (req, res) => res.json(all('SELECT * FROM attachments WHERE note_id=? ORDER BY created_at DESC', Number(req.params.id))));
+app.get('/api/attachments/:id/download', requireAuth, (req, res) => {
+  const a = row<any>('SELECT * FROM attachments WHERE id=?', Number(req.params.id));
+  if (!a) return res.status(404).json({ error: 'not found' });
+  const full = path.join(ATTACH_DIR, path.basename(a.stored_name));
+  if (!full.startsWith(ATTACH_DIR)) return res.status(400).json({ error: 'bad path' });
+  res.download(full, a.original_name);
+});
+app.delete('/api/attachments/:id', requireAuth, requireCsrf, (req, res) => {
+  const a = row<any>('SELECT * FROM attachments WHERE id=?', Number(req.params.id));
+  if (a) { db.prepare('DELETE FROM attachments WHERE id=?').run(a.id); try { fs.unlinkSync(path.join(ATTACH_DIR, path.basename(a.stored_name))); } catch {} }
+  res.json({ ok: true });
+});
+
+// ---- import / export ----
+app.post('/api/import', requireAuth, requireCsrf, upload.single('file'), (req, res) => {
+  const f = (req as any).file; if (!f) return res.status(400).json({ error: 'only .md/.txt files' });
+  const content = fs.readFileSync(f.path, 'utf8'); fs.unlinkSync(f.path);
+  const title = path.basename(f.originalname).replace(/\.(md|txt)$/i, '') || 'Imported';
+  const r = db.prepare('INSERT INTO notes (title, content) VALUES (?,?)').run(title.slice(0, 200), content);
+  const id = Number(r.lastInsertRowid); refreshBacklinks(id, content);
+  res.status(201).json(serializeNote(row('SELECT * FROM notes WHERE id=?', id)));
+});
+app.get('/api/notes/:id/export', requireAuth, (req, res) => {
+  const n = row<any>('SELECT * FROM notes WHERE id=?', Number(req.params.id));
+  if (!n) return res.status(404).json({ error: 'not found' });
+  res.setHeader('Content-Disposition', `attachment; filename="${n.id}.md"`);
+  res.type('text/markdown').send(`# ${n.title}\n\n${n.content}\n`);
+});
+app.get('/api/export/all', requireAuth, (req, res) => {
+  const notes = all<any>('SELECT * FROM notes WHERE deleted_at IS NULL').map(serializeNote);
+  res.setHeader('Content-Disposition', 'attachment; filename="homenotes-export.json"');
+  res.json({ app: 'homenotes-ai', version: '0.2.0', exportedAt: new Date().toISOString(), notes });
+});
+app.get('/api/export/zip', requireAuth, (req, res) => {
+  const notes = all<any>('SELECT * FROM notes WHERE deleted_at IS NULL');
+  res.setHeader('Content-Disposition', 'attachment; filename="homenotes-export.zip"');
+  const archive = archiver('zip', { zlib: { level: 9 } });
+  archive.pipe(res);
+  for (const n of notes) archive.append(`# ${n.title}\n\n${n.content}\n`, { name: `${n.id}-${String(n.title).replace(/[^a-zA-Z0-9-_]+/g, '_').slice(0, 60)}.md` });
+  archive.finalize();
+});
+
+// ---- static frontend (production build) ----
+const CLIENT = path.resolve(process.cwd(), 'dist-client');
+if (fs.existsSync(CLIENT)) {
+  app.use(express.static(CLIENT));
+  app.get('*', (_req, res) => res.sendFile(path.join(CLIENT, 'index.html')));
+}
+app.use((err: any, _req: any, res: any, _next: any) => {
+  log('error', { message: String(err?.message || err) });
+  res.status(err?.status || 500).json({ error: err?.message || 'server error' });
+});
+
+app.listen(PORT, HOST, () => { log('listening', { host: HOST, port: PORT, dataDir: DATA_DIR }); });
