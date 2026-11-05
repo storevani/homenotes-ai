@@ -1,5 +1,15 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.8.3] — 2026-11-05 — Fix: di chuyển note vào notebook (dropdown + kéo-thả)
+> Không migration mới (DB vẫn `user_version` 6). Cả hai đường di chuyển note sang notebook khác đều im lặng không làm gì trên v0.8.2 (xem docs/TEST-REPORT-v0.8.3.md).
+### Fixed — Di chuyển note vào notebook
+- Nguyên nhân chung ở server: PUT `/api/notes/:id` ép `notebook_id` theo parent nên note con không đổi notebook được bằng dropdown; POST `/api/notes/:id/move` không có tham số `notebook_id` nên không thể chuyển về gốc notebook khác (modal "Gốc của notebook B" gọi endpoint này nên toast báo thành công nhưng DB không đổi); đổi notebook của parent không cascade xuống con/cháu. Nghi vấn race auto-save đã kiểm tra và bác bỏ (`saveNote` chỉ gửi title/content/tags).
+- Sửa server: PUT chỉ ép notebook theo parent khi client đổi parent; khi chỉ đổi `notebook_id` thì tôn trọng nó (note con được tách về gốc notebook mới, cả subtree theo cùng). `/move` nhận thêm `notebook_id` (`null` = về "Không notebook", không gửi = giữ notebook cũ); đổi notebook thì cả subtree theo cùng, `sort_order` tính lại ở vị trí mới.
+- Sửa client: `moveNote` truyền `notebook_id`; modal truyền đúng notebook đích; `dragId` của PageTree chuyển lên Sidebar dùng chung để kéo xuyên notebook; hàng thư mục notebook thành drop target (có highlight); thả trước/trong một hàng thì truyền notebook của cây đích.
+- Kiểm chứng: API 13/13 PASS, UI Playwright 6/6 PASS (dropdown note gốc + note con, modal, kéo xuyên notebook + xếp đúng vị trí, thả lên thư mục notebook, gõ xong đổi notebook ngay). Chống vòng lặp vẫn 400 (PUT + /move), notebook không tồn tại → 400, vòng A→B→A đúng.
+### Note
+- `locator.dragTo()` của Playwright thất bại giả khi sidebar phải cuộn giữa lúc kéo; kéo bằng chuột thủ công từng bước thì PASS — giới hạn của công cụ test, không phải lỗi app.
+
 ## [0.8.2] — 2026-11-05 — Hotfix: cookie Secure làm mất phiên đăng nhập qua HTTP LAN
 > Không migration mới (DB vẫn `user_version` 6). Fix lỗi production: sau khi deploy v0.8.1 lên docker220, đăng nhập xong vẫn báo "Không tạo được ghi chú: unauthorized".
 ### Fixed — Cookie `Secure` qua HTTP thuần

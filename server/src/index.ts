@@ -600,15 +600,21 @@ app.put('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
   if (!old) return res.status(404).json({ error: 'not found' });
   let nbId = req.body?.notebook_id !== undefined ? req.body.notebook_id : old.notebook_id;
   if (nbId !== null && nbId !== undefined && !notebookOf(a.user.id, nbId)) return res.status(400).json({ error: 'notebook not found' });
-  // Nested pages: re-parenting. Cycle-safe, parent must exist and not be
-  // trashed; the note follows its new parent's notebook.
-  let parentId = req.body?.parent_note_id !== undefined ? req.body.parent_note_id : old.parent_note_id;
+  // Nested pages: re-parenting is cycle-safe, the parent must exist and not
+  // be trashed; when the client explicitly changes the parent, the note
+  // follows its new parent's notebook. But an explicit notebook_id on its
+  // own must be respected: a nested note moved to another notebook is
+  // detached to that notebook's root (a child cannot live in a different
+  // notebook than its parent, or it would vanish from the sidebar tree).
+  const parentChanged = req.body?.parent_note_id !== undefined;
+  let parentId = parentChanged ? req.body.parent_note_id : old.parent_note_id;
   if (parentId !== null && parentId !== undefined) {
     const parent = noteOf(a.user.id, Number(parentId));
     if (!parent || parent.deleted_at) return res.status(400).json({ error: 'parent note not found' });
     if (wouldCycle(a.user.id, id, Number(parentId))) return res.status(400).json({ error: 'cannot move a page into itself or its own descendant' });
     parentId = Number(parentId);
-    nbId = parent.notebook_id;
+    if (parentChanged) nbId = parent.notebook_id;
+    else if (nbId !== parent.notebook_id) parentId = null;
   } else parentId = null;
   // Cover must be one of this note's own attachments (or null to remove).
   let coverId = req.body?.cover_attachment_id !== undefined ? req.body.cover_attachment_id : old.cover_attachment_id;
@@ -620,7 +626,10 @@ app.put('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
   const title = req.body?.title !== undefined ? cleanTitle(req.body.title) : old.title;
   const content = req.body?.content !== undefined ? String(req.body.content) : old.content;
   const icon = req.body?.icon !== undefined ? cleanIcon(req.body.icon) : (old.icon ?? null);
-  const sortOrder = Number.isInteger(req.body?.sort_order) ? req.body.sort_order : old.sort_order;
+  // A move to a new notebook/parent lands at the end of its new siblings.
+  const locationChanged = nbId !== old.notebook_id || parentId !== old.parent_note_id;
+  const sortOrder = locationChanged ? nextSortOrder(a.user.id, nbId, parentId)
+    : (Number.isInteger(req.body?.sort_order) ? req.body.sort_order : old.sort_order);
   const propsJson = req.body?.properties_json !== undefined ? cleanProperties(req.body.properties_json) : (old.properties_json ?? '{}');
   db.exec('BEGIN');
   try {
@@ -629,6 +638,12 @@ app.put('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
       .run(nbId, parentId, title, content, icon, coverId, sortOrder, propsJson,
         req.body?.is_pinned !== undefined ? (req.body.is_pinned ? 1 : 0) : old.is_pinned,
         req.body?.is_favorite !== undefined ? (req.body.is_favorite ? 1 : 0) : old.is_favorite, id);
+    // Moving a page to another notebook moves its whole subtree with it,
+    // so children do not stay orphaned in the old notebook.
+    if (nbId !== old.notebook_id) {
+      const sub = subtreeIds(a.user.id, id).filter(x => x !== id);
+      if (sub.length) db.prepare(`UPDATE notes SET notebook_id=? WHERE id IN (${sub.map(() => '?').join(',')})`).run(nbId, ...sub);
+    }
     if (Array.isArray(req.body?.tags)) setTags(id, req.body.tags);
     if (content !== old.content) refreshBacklinks(id, content, a.user.id);
     db.exec('COMMIT');
@@ -649,7 +664,13 @@ app.post('/api/notes/:id/move', requireAuth, requireCsrf, (req, res) => {
     const parent = noteOf(a.user.id, Number(parentId));
     if (!parent || parent.deleted_at) return res.status(400).json({ error: 'parent note not found' });
     if (wouldCycle(a.user.id, id, Number(parentId))) return res.status(400).json({ error: 'cannot move a page into itself or its own descendant' });
-    nbId = parent.notebook_id;
+    nbId = parent.notebook_id; // re-parenting: follow the new parent
+  } else if (req.body?.notebook_id !== undefined) {
+    // Move to the root of an explicit notebook (or to no-notebook when null).
+    // Without notebook_id, a root move stays in the current notebook.
+    const target = req.body.notebook_id;
+    if (target !== null && !notebookOf(a.user.id, target)) return res.status(400).json({ error: 'notebook not found' });
+    nbId = target === null ? null : Number(target);
   }
   const beforeId = req.body?.before_id ?? null;
   const afterId = req.body?.after_id ?? null;
@@ -678,6 +699,11 @@ app.post('/api/notes/:id/move', requireAuth, requireCsrf, (req, res) => {
     else newOrder = (siblings.length ? Math.max(...siblings.map(s => s.sort_order)) : -1024) + 1024;
     db.prepare('UPDATE notes SET parent_note_id=?, notebook_id=?, sort_order=?, updated_at=datetime(\'now\') WHERE id=?')
       .run(parentId ?? null, nbId, newOrder, id);
+    // Moving a page to another notebook moves its whole subtree with it.
+    if (nbId !== n.notebook_id) {
+      const sub = subtreeIds(a.user.id, id).filter(x => x !== id);
+      if (sub.length) db.prepare(`UPDATE notes SET notebook_id=? WHERE id IN (${sub.map(() => '?').join(',')})`).run(nbId, ...sub);
+    }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   res.json(serializeNote(row('SELECT * FROM notes WHERE id=?', id)));

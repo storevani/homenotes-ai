@@ -24,7 +24,7 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
   onRenameNotebook: (nb: Notebook) => void; onDeleteNotebook: (nb: Notebook) => void; onOpenBackup: () => void;
   onOpenAI: () => void; onOpenHomelab: () => void; mainView: 'notes' | 'homelab'; onGoNotes: () => void;
   treeNotes: TreeNote[]; selectedNoteId: number | null; onSelectNote: (n: TreeNote) => void;
-  onMoveNote: (dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null) => void;
+  onMoveNote: (dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null, notebookId?: number | null) => void;
   onCreateChildNote: (parentId: number) => void; onOpenMoveMenu: (n: TreeNote) => void;
   templates: Template[]; onCreateFromTemplate: (t: Template) => void; onOpenTemplates: () => void;
 }) {
@@ -32,6 +32,10 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
   const [menuFor, setMenuFor] = useState<number | null>(null);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
+  // Shared drag state for every PageTree below: a note dragged from one
+  // notebook's tree must still be droppable in another notebook's tree.
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [dropNb, setDropNb] = useState<number | null>(null);
   const newMenuAnchorRef = useRef<HTMLDivElement>(null);
   const toggleNode = (id: number) => setCollapsedNodes(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
@@ -42,7 +46,16 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
     const pages = treeNotes.filter(t => t.notebook_id === n.id);
     return (
       <div key={n.id}>
-        <div className={`group flex items-center gap-0.5 rounded-[10px] pr-1 ${notebookFilter === n.id ? 'bg-selected' : 'hover:bg-hover'}`}>
+        <div className={`group flex items-center gap-0.5 rounded-[10px] pr-1 ${notebookFilter === n.id ? 'bg-selected' : 'hover:bg-hover'} ${dropNb === n.id ? 'bg-accentsoft' : ''}`}
+          onDragOver={e => { if (dragId !== null) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropNb !== n.id) setDropNb(n.id); } }}
+          onDragLeave={() => { if (dropNb === n.id) setDropNb(null); }}
+          onDrop={e => {
+            // Drop a note onto a notebook folder = move it to that notebook's root.
+            e.preventDefault();
+            if (dragId === null) return;
+            const d = dragId; setDragId(null); setDropNb(null);
+            onMoveNote(d, null, null, null, n.id);
+          }}>
           {(kids.length > 0 || pages.length > 0) ? (
             <button type="button" aria-label={isCollapsed ? 'Mở rộng' : 'Thu gọn'} onClick={() => toggleNode(n.id)} className="min-w-[24px] min-h-[28px] inline-flex items-center justify-center text-muted">
               {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
@@ -74,7 +87,8 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
             {pages.length > 0 && (
               <div className="ml-1">
                 <PageTree notes={pages} selectedId={selectedNoteId} onSelect={n2 => { onSelectNote(n2); onCloseMobile(); }}
-                  onMove={onMoveNote} onCreateChild={onCreateChildNote} onOpenMoveMenu={onOpenMoveMenu} />
+                  onMove={onMoveNote} onCreateChild={onCreateChildNote} onOpenMoveMenu={onOpenMoveMenu}
+                  dragId={dragId} onDragIdChange={setDragId} />
               </div>
             )}
           </>
@@ -89,7 +103,7 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
         <div className="flex items-center gap-2 px-1 pb-3">
           <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
           <span className="font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8.1</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8.3</span>
         </div>
       )}
       <div className="relative" ref={newMenuAnchorRef}>
@@ -144,7 +158,8 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
               <SectionLabel>Không notebook</SectionLabel>
               <PageTree notes={treeNotes.filter(t => t.notebook_id === null)} selectedId={selectedNoteId}
                 onSelect={n2 => { onSelectNote(n2); onCloseMobile(); }}
-                onMove={onMoveNote} onCreateChild={onCreateChildNote} onOpenMoveMenu={onOpenMoveMenu} />
+                onMove={onMoveNote} onCreateChild={onCreateChildNote} onOpenMoveMenu={onOpenMoveMenu}
+                dragId={dragId} onDragIdChange={setDragId} />
             </>
           )}
           <SectionLabel>Tags</SectionLabel>

@@ -377,9 +377,9 @@ export default function App() {
       await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo trang con');
     } catch (err: any) { toastMsg('Không tạo được trang con: ' + err.message, 'err'); }
   }
-  async function moveNote(dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null) {
+  async function moveNote(dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null, notebookId?: number | null) {
     try {
-      await apiPost(`/api/notes/${dragId}/move`, { parent_note_id: parentId, before_id: beforeId, after_id: afterId });
+      await apiPost(`/api/notes/${dragId}/move`, { parent_note_id: parentId, before_id: beforeId, after_id: afterId, ...(notebookId !== undefined ? { notebook_id: notebookId } : {}) });
       loadTree(); loadNotes(); toastMsg('Đã di chuyển trang');
     } catch (err: any) { toastMsg('Không di chuyển được: ' + err.message, 'err'); }
   }
@@ -673,7 +673,7 @@ export default function App() {
           {notebooks.map(nb => (
             <div key={nb.id}>
               <button type="button" className="w-full text-left px-2.5 py-2 rounded-lg text-sm font-medium hover:bg-hover"
-                onClick={async () => { if (!moveTarget) return; const t = moveTarget; setMoveTarget(null); await moveNote(t.id, null, null, null); }}>
+                onClick={async () => { if (!moveTarget) return; const t = moveTarget; setMoveTarget(null); await moveNote(t.id, null, null, null, nb.id); }}>
                 ⤴ Gốc của notebook “{nb.title}”
               </button>
               {treeNotes.filter(t => t.notebook_id === nb.id).map(t => (
@@ -683,7 +683,7 @@ export default function App() {
             </div>
           ))}
           <button type="button" className="w-full text-left px-2.5 py-2 rounded-lg text-sm font-medium hover:bg-hover"
-            onClick={async () => { if (!moveTarget) return; const t = moveTarget; setMoveTarget(null); await moveNote(t.id, null, null, null); }}>
+            onClick={async () => { if (!moveTarget) return; const t = moveTarget; setMoveTarget(null); await moveNote(t.id, null, null, null, null); }}>
             ⤴ Không notebook (gốc)
           </button>
         </div>
