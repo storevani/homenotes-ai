@@ -1,5 +1,40 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.8.1] — 2026-11-05 — Polish đợt 1 trên nền v0.8.0 (chưa merge, chưa deploy)
+> Nhánh `feature/appflowy-workspace`. Không migration mới (DB vẫn `user_version` 6). Sửa lỗi UI thấy rõ (dropdown Templates trong suốt, render Toggle/Callout, Slash Commands, Mobile UX), thêm gate round-trip nhiều vòng + corpus bảo toàn dữ liệu, và sửa lỗi mất nội dung khi chuyển note (xem docs/TEST-REPORT-v0.8.1.md).
+### Fixed — Templates dropdown trong suốt (mục 1)
+- Nguyên nhân thật: menu `absolute` trong sidebar cuộn (`overflow-y-auto`) + animation fade-in opacity 200ms (bắt đầu ở opacity 0) — ảnh chụp test v0.8 bắt đúng lúc fade đang chạy nên chữ sidebar lộ qua. Trạng thái ổn định vốn đã đặc.
+- `client/src/components/MenuPopover.tsx` (mới): portal ra `document.body`, `position: fixed`, nền `bg-surface` đặc + border + shadow ngay từ frame đầu; lật lên trên khi không đủ chỗ bên dưới, kẹp trong viewport, cuộn nội bộ khi cao; đóng khi click ngoài, Esc, resize, hoặc scroll làm anchor dịch chuyển (>2px). Animation vào chỉ dùng `translate` (`.anim-menu-in`) để không đè `transform` của các class Tailwind khác.
+- Chuyển sang MenuPopover: menu "Mới" ở Sidebar, menu "…" của notebook / PageTree / EditorPane, IconPicker. Cùng animation mới cho bubble menu và toast (fade cũ từng làm lệch `-translate-x-1/2` của chúng).
+- Kiểm chứng: opacity 1 ở t=50ms; nền đặc Light `rgb(255,255,255)` / Dark `rgb(29,31,36)` + border; đóng khi click ngoài / Esc / cuộn thật; desktop + mobile, cả hai theme.
+### Fixed — Block Editor: Toggle + Callout (mục 2)
+- Preview: `transformAlerts()` (`client/src/lib/markdown.ts`) render `> [!NOTE]`… thành thẻ callout có icon SVG + màu theo loại (NOTE/TIP/IMPORTANT/WARNING/CAUTION); `[!TYPE]` thô không còn hiện. `<details>` mở/đóng được bằng click, giữ nguyên nội dung.
+- Block Editor: header callout (icon + nhãn loại + tiêu đề, không sửa được) trên phần thân; Toggle có NodeView riêng (nút mở/đóng + ô sửa summary, mở mặc định để đọc/sửa được — trước đây `<details>` gốc không mở được bằng click trong ProseMirror nên nội dung toggle vừa ẩn vừa không sửa được). Sửa crash `Content hole must be the only child` bằng cách bọc hole trong `.hn-callout-body` riêng.
+- `detectUnsupported` không còn cảnh báo toggle/callout (giờ là node hạng nhất; chỉ tiêu đề callout vẫn sửa ở source mode). Note-list preview lược bỏ marker `[!TYPE]` và thẻ `<details>`/`<summary>`.
+### Fixed — Slash Commands (mục 3)
+- `/todo` nay có alias (`todo`, `checklist`) nên gõ `/todo` hiện "Checklist" (trước đây không khớp gì). Thêm alias: `bullet: list`, `ordered: list/numbered`, `quote: blockquote`, `code: codeblock/fence`, `callout: note/alert`, `toggle: details/collapse`, `image: img`, `divider: hr`.
+- Menu Slash không mở trong code fence và inline code (đã có check paragraph; thêm guard `code` mark qua `$from.marks()`).
+- Menu lật lên trên caret khi không đủ chỗ bên dưới (đo chiều cao thật sau mount), kẹp viewport, cuộn nội bộ tối đa 480px. Chọn bằng Enter / mũi tên / chuột, đóng bằng Esc; lệnh thay CHÍNH XÁC chuỗi slash đã nhập.
+- Kiểm chứng: `/h1 /h2 /h3 /todo /table /code /quote /callout /toggle` đều tạo đúng block, không sót ký tự slash; `/h2` trong code block và inline code không mở menu; menu lật lên trên ở cuối note 25 đoạn.
+### Fixed — Mobile UX (mục 4)
+- Banner cảnh báo bảo toàn Markdown thu gọn còn 1 dòng (đo được cao 34px ở 390px) + nút "Chi tiết" / "Thu gọn" mở rộng khi cần (trước đây chiếm nửa màn hình).
+- Toolbar Block Editor có `scrollbar-none` + nút `shrink-0` (khớp MarkdownToolbar): cuộn ngang mượt, không gãy hàng, không tràn trang (390px: toolbar block 695px nội dung, toolbar source 508px, cả hai cuộn được tới 200px).
+- Bàn phím ảo: `visualViewport` resize → editor đang focus tự cuộn caret vào tầm nhìn (CodeMirror `scrollIntoView`, ProseMirror `tr.scrollIntoView`). Viewport meta đã có `interactive-widget=resizes-content`.
+- Kiểm chứng 360/390/430px: `scrollWidth == innerWidth` (không tràn ngang); chuyển Markdown → Block → Preview → Markdown giữ nguyên nội dung, server byte-identical; caret thấy được sau khi thu viewport xuống 390×400.
+### Added — Gate round-trip nhiều vòng + corpus bảo toàn dữ liệu (mục 5)
+- `scripts/roundtrip-test.ts`: thêm `--cycles N` (mặc định 2) — output mỗi vòng làm input vòng sau, so sánh output CUỐI với gốc bằng cùng gate words+structure; báo vòng đầu tiên FAIL của từng pipeline. Fixture mới `v081-corpus`: heading + paragraph, bold/italic/inline code, checklist tick/chưa tick, bảng GFM, code fence có language, Toggle details/summary, Alert NOTE + WARNING, link/ảnh/attachment, Unicode tiếng Việt — tất cả trong một note.
+- PASS nay vẫn báo các khác biệt chỉ-cú-pháp còn lại kèm ví dụ dòng đầu tiên khác nhau (dòng trống thêm/bớt được ghi rõ số dòng).
+- Kết quả: 2 vòng 24/24 fixture PASS cả hai pipeline; 5 vòng 24/24 PASS (độ trôi hội tụ sau vòng 1 — nhân đôi backslash KaTeX và escape ngoặc wiki-link KHÔNG tăng thêm ở các vòng sau); 2 vòng trên bản sao dữ liệu thật (12 note) 36/36 PASS.
+- Test UI mở note ở Block mà KHÔNG sửa gì: server byte-identical (967 ký tự), pill "Đã lưu"; banner hiện đúng 1 cảnh báo wiki-link ở chế độ Block.
+### Fixed — Lưu dữ liệu: flush khi rời note (mục 6)
+- Lỗi thật: chuyển note hủy timer auto-save 1200ms (cleanup của effect), và bản sao localStorage 500ms có thể chưa kịp chạy — nội dung gõ ngay trước khi chuyển bị mất lặng. `selectNoteById` đã có flush, nhưng `NoteList.onSelect` gọi `setSelected(n)` trực tiếp, bypass hoàn toàn — và đó mới là đường click chính. `CommandPalette` cũng có shortcut tương tự.
+- `flushPendingSave()` (`client/src/App.tsx`): ghi đồng bộ draft vào localStorage TRƯỚC, hủy timer, rồi `await saveNote()`. Gọi ở mọi đường rời note: `selectNoteById`, `createNote`, `createChildNote`, `createFromTemplate`, `doImportMd`, `doLogout`, logout-all / disable-2FA, `trashNote`, trash + restore-from-trash trong editor, nút "Danh sách" mobile; `NoteList.onSelect` và `CommandPalette.onSelect` nay đi qua `selectNoteById`.
+- Kiểm chứng: (A) gõ rồi chuyển note sau 38ms — server vẫn có dòng; (B) auto-save + reload — nội dung còn nguyên; (C) lịch sử phiên bản 3 → 4, khôi phục qua UI đúng bản cũ; (D) offline — pill "Ngoại tuyến — chưa đồng bộ", server chưa có dòng khi offline, tự lưu lại khi có mạng; (E) gõ rồi bấm "+" tạo note mới ngay — server vẫn có dòng.
+- Nested Pages: tạo cha/con/cháu, ancestors `Cha > Con > Cháu`, move cháu về dưới cha (200, ancestors `Cha > Cháu`), chống vòng lặp qua move / PUT / tự làm cha đều 400; breadcrumb ở header editor hiện đúng chuỗi cha.
+- Backup restore với nội dung Block: backup mã hóa của DB test (18 notes, 14 versions) restore bằng CLI vào thư mục mới, chạy server riêng — 18/18 note byte-identical (title + content + parent_note_id); note callout/toggle giữ `[!NOTE]` + `<details>`, note corpus giữ bảng GFM.
+### Chưa làm (không tuyên bố xong)
+- Chưa merge vào default, chưa deploy docker220. Tiêu đề callout vẫn chỉ sửa được ở Markdown source mode. Bubble menu vẫn có thể chạy khỏi mép trên viewport khi ở gần mép trên (ngoài phạm vi đợt này). KaTeX nhân đôi backslash 1 lần ở vòng round-trip đầu (`\frac` → `\\frac`) và wiki-link bị escape ngoặc (`[[` → `\[\[`) — hội tụ, không tăng thêm, gate chấp nhận vì từ + cấu trúc không đổi, nhưng source sẽ khác bản gốc sau lần mở Block đầu tiên.
+
 ## [0.8.0] — 2026-11-05 — AppFlowy workspace: Templates + Nested Pages + Icon/Cover + Block Editor (rebased lên default v0.7.0, chưa merge, chưa deploy)
 > Nhánh `feature/appflowy-workspace` base Phase D v0.6.0, rebase lên default `e10a9ff` (v0.7.0, đã merge Phase D+E) sau khi A–G xong. Rebase giữ cả hai phía ở mọi conflict (xem docs/TEST-REPORT-appflowy.md §Rebase). AI trong Block Editor nay nối endpoint Phase E thật (trước rebase hiển thị "AI chưa khả dụng").
 ### Added — Templates + Nested Pages + Icon/Cover (migration 006, `user_version` → 6)
