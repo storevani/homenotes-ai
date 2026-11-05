@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Star, Pin, Trash2, RotateCcw, Paperclip, History, Download, Clock, Link2, PenLine,
-  Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft,
+  Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff,
 } from 'lucide-react';
 import type { Note, Notebook, ViewMode, SaveState } from '../lib/types';
 import { fmtDateTime, countWords } from '../lib/types';
@@ -11,10 +11,12 @@ import MarkdownPreview from './MarkdownPreview';
 import { renderMarkdown } from '../lib/markdown';
 import { IconButton, SegmentedControl, EmptyState } from './ui';
 
+import { isImageMime } from '../lib/types';
+
 export default function EditorPane({ note, draft, setDraft, setDirty, saveState, lastSaved, onSave, notebooks,
   onChangeNotebook, onToggleFav, onTogglePin, onTrash, onRestore, onRequestDelete, view, setView,
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
-  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html }: {
+  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
   setDirty: (b: boolean) => void; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
@@ -22,7 +24,9 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   focusMode: boolean; onToggleFocus: () => void; dark: boolean; versions: any[]; backlinks: any[]; attachments: any[];
   showVersions: boolean; setShowVersions: (b: boolean) => void; onRestoreVersion: (vid: number) => void;
   onUploadAttachment: (f: File) => Promise<any>; onDeleteAttachment: (id: number) => void; onSelectNote: (n: any) => void;
-  onCreateNote: () => void; html: string;
+  onCreateNote: () => void; html: string; online: boolean;
+  localDraft: { title: string; content: string; tags: string; savedAt: number } | null;
+  onRestoreLocalDraft: () => void; onDiscardLocalDraft: () => void; onToggleTask: (index: number) => void;
 }) {
   const editorRef = useRef<EditorHandle | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -57,7 +61,9 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   const counts = countWords(draft.content);
   const showEditor = view === 'edit' || (view === 'split' && (isDesktop || mobilePane === 'edit'));
   const showPreview = view === 'preview' || (view === 'split' && (isDesktop || mobilePane === 'preview'));
-  const savePill = saveState === 'saving'
+  const savePill = !online
+    ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến — chưa đồng bộ</span>
+    : saveState === 'saving'
     ? <span className="inline-flex items-center gap-1.5 text-xs text-muted"><Loader2 size={13} className="animate-spin" /> Đang lưu…</span>
     : saveState === 'error'
       ? <button type="button" onClick={onSave} className="inline-flex items-center gap-1.5 text-xs text-danger font-medium"><AlertTriangle size={13} /> Lưu lỗi — Thử lại</button>
@@ -68,7 +74,13 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   const handleFiles = async (files: FileList | File[]) => {
     for (const f of Array.from(files)) {
       const att = await onUploadAttachment(f);
-      if (att) editorRef.current?.insertAtCursor(`\n![${att.original_name}](/api/attachments/${att.id}/download)\n`);
+      if (!att) continue;
+      // Images embed as Markdown images; every other file becomes a plain
+      // link so the preview can render an attachment card (never a broken <img>).
+      const syntax = isImageMime(att.mime) || isImageMime(f.type)
+        ? `\n![${att.original_name}](/api/attachments/${att.id}/download)\n`
+        : `\n[${att.original_name}](/api/attachments/${att.id}/download)\n`;
+      editorRef.current?.insertAtCursor(syntax);
     }
   };
   const onPaste = (e: React.ClipboardEvent) => { const files = e.clipboardData?.files; if (files && files.length > 0) { e.preventDefault(); void handleFiles(files); } };
@@ -130,6 +142,16 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
       {showEditor && <MarkdownToolbar editorRef={editorRef} onPickImage={() => fileRef.current?.click()} />}
       <input ref={fileRef} type="file" className="hidden" accept="image/*,.pdf,.txt,.md" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} />
 
+      {/* Local draft restore (offline/interrupted-edit safety net) */}
+      {localDraft && (
+        <div className="shrink-0 flex items-center gap-2 flex-wrap px-3 sm:px-5 py-2 bg-warningsoft text-sm border-b border-line">
+          <AlertTriangle size={15} className="text-warning shrink-0" />
+          <span className="flex-1 min-w-[180px]">Có bản nháp chưa đồng bộ lên server (lưu lúc {new Date(localDraft.savedAt).toLocaleTimeString('vi-VN')}). Server vẫn giữ bản mới nhất của nó.</span>
+          <button type="button" onClick={onRestoreLocalDraft} className="min-h-[32px] px-3 rounded-lg bg-accent text-white text-xs font-medium">Khôi phục nháp</button>
+          <button type="button" onClick={onDiscardLocalDraft} className="min-h-[32px] px-3 rounded-lg bg-surface border border-line text-xs font-medium">Bỏ qua</button>
+        </div>
+      )}
+
       {/* Body */}
       <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
         <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
@@ -140,7 +162,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
           )}
           {showPreview && (
             <div className={`${view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
-              <MarkdownPreview html={html} dark={dark} />
+              <MarkdownPreview html={html} dark={dark} attachments={attachments} onToggleTask={onToggleTask} />
               {backlinks.length > 0 && (
                 <div className="border-t border-line bg-surface px-5 py-3 shrink-0">
                   <h3 className="font-semibold text-sm flex gap-1.5 items-center"><Link2 size={15} /> Backlinks</h3>

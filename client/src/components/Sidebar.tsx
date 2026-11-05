@@ -9,13 +9,13 @@ import { SectionLabel } from './ui';
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 
 export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, newNotebook, setNewNotebook, onCreateNotebook,
-  filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenPalette, onOpenSecurity, onImport, user, onLogout,
-  mobileOpen, onCloseMobile, collapsed, onRenameNotebook, onDeleteNotebook, onOpenBackup }: {
+  filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenSecurity, onImport, user, onLogout,
+  mobileOpen, onCloseMobile, collapsed, width, onRenameNotebook, onDeleteNotebook, onOpenBackup }: {
   notebooks: Notebook[]; notebookFilter: number | null; onSelectNotebook: (id: number | null) => void;
   newNotebook: string; setNewNotebook: (v: string) => void; onCreateNotebook: () => void;
   filter: Filter; setFilter: (f: Filter) => void; tags: TagCount[]; tagFilter: string; setTagFilter: (t: string) => void;
-  onCreateNote: () => void; onOpenPalette: () => void; onOpenSecurity: () => void; onImport: (f: File) => void;
-  user: any; onLogout: () => void; mobileOpen: boolean; onCloseMobile: () => void; collapsed: boolean;
+  onCreateNote: () => void; onOpenSecurity: () => void; onImport: (f: File) => void;
+  user: any; onLogout: () => void; mobileOpen: boolean; onCloseMobile: () => void; collapsed: boolean; width: number;
   onRenameNotebook: (nb: Notebook) => void; onDeleteNotebook: (nb: Notebook) => void; onOpenBackup: () => void;
 }) {
   const [collapsedNodes, setCollapsedNodes] = useState<Set<number>>(new Set());
@@ -66,10 +66,10 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
         <div className="flex items-center gap-2 px-1 pb-3">
           <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
           <span className="font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.4</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.5</span>
         </div>
       )}
-      <PrimaryRow onCreateNote={onCreateNote} onOpenPalette={onOpenPalette} collapsed={collapsed} />
+      <PrimaryRow onCreateNote={onCreateNote} collapsed={collapsed} />
       <nav aria-label="Điều hướng chính">
         <SectionLabel>Điều hướng</SectionLabel>
         <button type="button" className={navItem(notebookFilter === null && filter === '')} onClick={() => { onSelectNotebook(null); setFilter(''); onCloseMobile(); }}><FileText size={16} className="shrink-0 text-muted" />{!collapsed && 'Tất cả ghi chú'}</button>
@@ -137,24 +137,18 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
         </div>
       )}
       {/* Desktop */}
-      <aside className={`hidden lg:flex shrink-0 flex-col bg-sidebar border-r border-line overflow-hidden ${collapsed ? 'w-[68px]' : 'w-[252px]'}`}>
+      <aside className="hidden lg:flex shrink-0 flex-col bg-sidebar border-r border-line overflow-hidden" style={{ width: collapsed ? 68 : width }}>
         {content}
       </aside>
     </>
   );
 }
 
-function PrimaryRow({ onCreateNote, onOpenPalette, collapsed }: { onCreateNote: () => void; onOpenPalette: () => void; collapsed: boolean }) {
+function PrimaryRow({ onCreateNote, collapsed }: { onCreateNote: () => void; collapsed: boolean }) {
   return (
-    <div className="flex gap-2">
-      <button type="button" onClick={onCreateNote} title="Ghi chú mới (Ctrl+N)"
-        className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-2 rounded-[10px] bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-medium">
-        <Plus size={16} />{!collapsed && 'Ghi chú mới'}
-      </button>
-      <button type="button" onClick={onOpenPalette} title="Tìm kiếm / Command Palette (Ctrl+K)" aria-label="Mở Command Palette"
-        className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-[10px] bg-surface border border-line text-muted hover:bg-hover">
-        <Search size={16} />
-      </button>
-    </div>
+    <button type="button" onClick={onCreateNote} title="Ghi chú mới"
+      className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-[10px] bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-medium">
+      <Plus size={16} />{!collapsed && 'Ghi chú mới'}
+    </button>
   );
 }

@@ -26,8 +26,31 @@ export function fmtDateTime(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN');
 }
 export function plainPreview(content: string, max = 110): string {
-  const t = content.replace(/```[\s\S]*?```/g, ' ').replace(/[#>*`\[\]()!]/g, ' ').replace(/\s+/g, ' ').trim();
+  // Strip markdown so the list shows clean text — never a raw API path.
+  let t = content
+    .replace(/```[\s\S]*?```/g, ' ') // code blocks
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ') // images (incl. attachment images)
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // links -> keep only the text
+    .replace(/\[\[([^\]]+)\]\]/g, '$1') // wiki links -> title
+    .replace(/https?:\/\/\S+/g, ' ') // bare URLs
+    .replace(/\/api\/\S+/g, ' ') // stray API paths (defense in depth)
+    .replace(/^[|:\- ]+$/gm, ' ') // table separator lines (|---|---|)
+    .replace(/[#>*`~_|]/g, ' ')
+    .replace(/^\s*[-+]\s+\[[ xX]\]\s*/gm, ' ')
+    .replace(/\s+/g, ' ').trim();
   return t ? t.slice(0, max) : '— trống —';
+}
+export function fmtFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+export function isImageMime(mime: string): boolean {
+  return String(mime || '').toLowerCase().startsWith('image/');
+}
+export function isImageName(name: string): boolean {
+  return /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(String(name || ''));
 }
 export function countWords(text: string): { words: number; chars: number } {
   const chars = text.length;

@@ -10,7 +10,7 @@ import CommandPalette from './components/CommandPalette';
 import LoginView from './components/LoginView';
 import SecurityPanel, { BackupPanel } from './components/SecurityPanel';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
-import { NotebookPen, Menu, Plus, Search, Moon, Sun, Monitor, PanelLeft, LogOut } from 'lucide-react';
+import { Menu, Plus, Search, Moon, Sun, Monitor, PanelLeft, LogOut } from 'lucide-react';
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 type ConfirmKind = { type: 'delete-note' } | { type: 'delete-notebook'; nb: Notebook } | { type: 'disable-2fa' } | { type: 'logout-all' } | null;
@@ -29,6 +29,23 @@ function useTheme() {
     return () => mq.removeEventListener('change', apply);
   }, [theme]);
   return { theme, setTheme, dark };
+}
+
+// Thin drag handle between two resizable panels.
+function ResizeHandle({ onResize }: { onResize: (dx: number) => void }) {
+  return (
+    <div role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Kéo để đổi chiều rộng"
+      className="hidden lg:block w-[3px] shrink-0 cursor-col-resize hover:bg-accent/60 active:bg-accent transition-colors touch-none"
+      onPointerDown={e => {
+        e.preventDefault();
+        let lastX = e.clientX;
+        const move = (ev: PointerEvent) => { onResize(ev.clientX - lastX); lastX = ev.clientX; };
+        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+      }}
+    />
+  );
 }
 
 export default function App() {
@@ -79,11 +96,42 @@ export default function App() {
   const [pwForm, setPwForm] = useState({ current: '', next: '', code: '' });
   const [confirm, setConfirm] = useState<ConfirmKind>(null);
   const [renameNb, setRenameNb] = useState<{ nb: Notebook; title: string } | null>(null);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
+  const [localDraft, setLocalDraft] = useState<{ title: string; content: string; tags: string; savedAt: number } | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem('hn-sidebar-w') || 252));
+  const [noteListWidth, setNoteListWidth] = useState(() => Number(localStorage.getItem('hn-notelist-w') || 320));
+  const [noteListCollapsed, setNoteListCollapsed] = useState(false);
   const saveTimer = useRef<any>(null);
+  const toastTimer = useRef<any>(null);
+  const saveSeq = useRef(0);
+  const draftBackupTimer = useRef<any>(null);
 
-  const toastMsg = useCallback((m: string, kind: 'ok' | 'err' = 'ok') => {
-    setToast({ msg: m, kind }); setTimeout(() => setToast({ msg: '', kind: 'ok' }), 3500);
+  const clearToast = useCallback(() => {
+    clearTimeout(toastTimer.current);
+    setToast({ msg: '', kind: 'ok' });
   }, []);
+  const toastMsg = useCallback((m: string, kind: 'ok' | 'err' = 'ok') => {
+    clearTimeout(toastTimer.current);
+    setToast({ msg: m, kind });
+    toastTimer.current = setTimeout(() => setToast({ msg: '', kind: 'ok' }), 3500);
+  }, []);
+  // A toast belongs to the auth step that produced it: never let the
+  // "admin account created" toast linger onto the 2FA screen.
+  useEffect(() => { clearToast(); }, [loginStep, clearToast]);
+
+  // Offline indicator + retry the pending save when the network returns.
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+  useEffect(() => {
+    if (online && dirty && selected) saveNote();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [online]);
 
   const loadAll = useCallback(async () => {
     try {
@@ -114,7 +162,25 @@ export default function App() {
   }, []);
   useEffect(() => { if (user) loadAll(); }, [user, loadAll]);
   useEffect(() => { if (user) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [user, loadNotes]);
-  useEffect(() => { if (selected) { setDraft({ title: selected.title, content: selected.content, tags: selected.tags.join(', ') }); setDirty(false); setSaveState('idle'); loadMeta(selected.id); } }, [selected?.id]); // eslint-disable-line
+  useEffect(() => {
+    if (selected) {
+      setDraft({ title: selected.title, content: selected.content, tags: selected.tags.join(', ') });
+      setDirty(false); setSaveState('idle'); loadMeta(selected.id);
+      // Local draft backup (offline safety net): if a newer unsynced draft
+      // exists for this note, offer to restore it — server stays the source
+      // of truth, the backup is only offered, never applied silently.
+      try {
+        const raw = localStorage.getItem(`hn-draft-${selected.id}`);
+        if (raw) {
+          const b = JSON.parse(raw);
+          const serverTs = new Date(selected.updated_at + 'Z').getTime();
+          if (b && b.savedAt > serverTs && (b.content !== selected.content || b.title !== selected.title)) {
+            setLocalDraft(b);
+          } else { setLocalDraft(null); localStorage.removeItem(`hn-draft-${selected.id}`); }
+        } else setLocalDraft(null);
+      } catch { setLocalDraft(null); }
+    } else setLocalDraft(null);
+  }, [selected?.id]); // eslint-disable-line
 
   async function loadMeta(id: number) {
     try {
@@ -129,14 +195,35 @@ export default function App() {
 
   const saveNote = useCallback(async (d = draft) => {
     if (!selected) return;
+    // Sequence guard: overlapping saves can finish out of order (slow
+    // network, retry). Only the newest save may update UI state.
+    const seq = ++saveSeq.current;
     setSaveState('saving');
     try {
       const tagsArr = d.tags.split(',').map(s => s.trim()).filter(Boolean);
       const updated = await apiPut(`/api/notes/${selected.id}`, { title: d.title, content: d.content, tags: tagsArr });
+      if (seq !== saveSeq.current) return; // a newer save superseded this one
       setSelected(updated); setDirty(false); setSaveState('saved'); setLastSaved(new Date().toLocaleTimeString('vi-VN'));
+      try { localStorage.removeItem(`hn-draft-${selected.id}`); } catch {}
+      setLocalDraft(null);
       loadNotes(); loadAll();
-    } catch (e: any) { setSaveState('error'); toastMsg('Lưu thất bại: ' + e.message, 'err'); }
+    } catch (e: any) {
+      if (seq !== saveSeq.current) return;
+      setSaveState('error'); toastMsg('Lưu thất bại: ' + e.message, 'err');
+    }
   }, [selected, draft, loadNotes, loadAll, toastMsg]);
+
+  // Local draft backup: debounce 500ms after each edit; cleared on success.
+  useEffect(() => {
+    if (!dirty || !selected) return;
+    clearTimeout(draftBackupTimer.current);
+    draftBackupTimer.current = setTimeout(() => {
+      try {
+        localStorage.setItem(`hn-draft-${selected.id}`, JSON.stringify({ ...draft, savedAt: Date.now() }));
+      } catch {}
+    }, 500);
+    return () => clearTimeout(draftBackupTimer.current);
+  }, [draft, dirty, selected?.id]); // eslint-disable-line
 
   useEffect(() => {
     if (!dirty || !selected) return;
@@ -155,20 +242,27 @@ export default function App() {
     window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
   }, [selected, saveNote, focusMode, sidebarOpen]);
 
-  async function doSetup(e: React.FormEvent) { e.preventDefault(); setAuthErr(''); try { await apiPost('/api/setup', setupForm); setNeedsSetup(false); toastMsg('Đã tạo tài khoản admin. Hãy đăng nhập.'); } catch (err: any) { setAuthErr(err.message); } }
+  async function doSetup(e: React.FormEvent) {
+    e.preventDefault(); setAuthErr(''); setAuthBusy(true);
+    try { await apiPost('/api/setup', setupForm); setNeedsSetup(false); toastMsg('Đã tạo tài khoản admin. Hãy đăng nhập.'); }
+    catch (err: any) { setAuthErr(err.message); }
+    finally { setAuthBusy(false); }
+  }
   async function doLogin(e: React.FormEvent) {
-    e.preventDefault(); setAuthErr('');
+    e.preventDefault(); setAuthErr(''); setAuthBusy(true);
     try {
       const r = await apiPost('/api/login', loginForm);
       if (r.needs2fa) { setLoginChallenge(r.challenge); setLoginStep('2fa'); return; }
       if (r.needsSetup2fa) { setLoginChallenge(r.challenge); setLoginStep('setup2fa'); return; }
       setUser(r.user); setCsrf(r.csrfToken);
     } catch (err: any) { setAuthErr(err.message); }
+    finally { setAuthBusy(false); }
   }
   async function doLogin2fa(e: React.FormEvent) {
-    e.preventDefault(); setAuthErr('');
+    e.preventDefault(); setAuthErr(''); setAuthBusy(true);
     try { const r = await apiPost('/api/login/2fa', { challenge: loginChallenge, code: loginCode }); setUser(r.user); setCsrf(r.csrfToken); setLoginStep('password'); setLoginCode(''); }
     catch (err: any) { setAuthErr(err.message); }
+    finally { setAuthBusy(false); }
   }
   async function openSecurity() {
     setSecurityOpen(true); setSecErr(''); setSecMsg(''); setRecoveryCodes(null); setSetupData(null);
@@ -187,14 +281,21 @@ export default function App() {
     } catch (err: any) { setSecErr(err.message); }
   }
   async function verifySetup() {
-    setSecErr('');
+    setSecErr(''); setAuthBusy(true);
     try {
       const headers = loginChallenge ? { 'X-Setup-Challenge': loginChallenge } : undefined;
       const r = await api('/api/2fa/setup/verify', { method: 'POST', headers, body: JSON.stringify({ code: setupCode }) });
       setRecoveryCodes(r.recoveryCodes); setSetupData(null); setSetupCode('');
-      if (r.user) { setUser(r.user); setCsrf(r.csrfToken); setLoginStep('password'); setLoginChallenge(''); toastMsg('Đã bật 2FA. Hãy lưu recovery codes.'); }
+      if (r.user) {
+        setUser(r.user); setCsrf(r.csrfToken); setLoginStep('password'); setLoginChallenge('');
+        // The login screen unmounts once the user is set, so the fresh
+        // recovery codes would never be seen — open Security to show them.
+        setSecurityOpen(true);
+        toastMsg('Đã bật 2FA. Hãy lưu recovery codes.');
+      }
       else { const st = await apiGet('/api/2fa/status'); setSecStatus(st); setSecMsg('Đã bật 2FA. Hãy lưu 10 recovery codes bên dưới — chúng chỉ hiện một lần.'); }
     } catch (err: any) { setSecErr(err.message); }
+    finally { setAuthBusy(false); }
   }
   async function doLogout() { try { await apiPost('/api/logout', {}); } catch {} setUser(null); setSelected(null); }
   async function createNote() {
@@ -225,6 +326,31 @@ export default function App() {
       if (selected?.id === n.id) setSelected(u); loadNotes();
     } catch (err: any) { toastMsg('Không cập nhật được: ' + err.message, 'err'); }
   }
+  // Toggle the Nth task-list item (`- [ ]` <-> `- [x]`) from a preview click.
+  function toggleTask(index: number) {
+    if (!selected) return;
+    const lines = draft.content.split('\n');
+    let seen = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^(\s*(?:[-*+]|\d+\.)\s+)\[([ xX])\](.*)$/);
+      if (!m) continue;
+      seen++;
+      if (seen === index) { lines[i] = `${m[1]}[${m[2] === ' ' ? 'x' : ' '}]${m[3]}`; break; }
+    }
+    if (seen < index) return;
+    setDraft({ ...draft, content: lines.join('\n') });
+    setDirty(true);
+  }
+  function restoreLocalDraft() {
+    if (!localDraft) return;
+    setDraft({ title: localDraft.title, content: localDraft.content, tags: localDraft.tags });
+    setDirty(true); setLocalDraft(null);
+    toastMsg('Đã khôi phục bản nháp chưa đồng bộ');
+  }
+  function discardLocalDraft() {
+    if (selected) { try { localStorage.removeItem(`hn-draft-${selected.id}`); } catch {} }
+    setLocalDraft(null);
+  }
   async function trashNote(n: Note) {
     if (selected?.id === n.id && dirty) { try { await saveNote(); } catch {} }
     try { await apiPost(`/api/notes/${n.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); if (selected?.id === n.id) setSelected(null); loadNotes(); }
@@ -241,7 +367,7 @@ export default function App() {
         <LoginView needsSetup={needsSetup} loginStep={loginStep} setLoginStep={setLoginStep}
           setupForm={setupForm} setSetupForm={setSetupForm} loginForm={loginForm} setLoginForm={setLoginForm}
           loginCode={loginCode} setLoginCode={setLoginCode} setupData={setupData} setupCode={setupCode} setSetupCode={setSetupCode}
-          recoveryCodes={recoveryCodes} authErr={authErr} secErr={secErr} theme={theme} setTheme={setTheme}
+          recoveryCodes={recoveryCodes} authErr={authErr} secErr={secErr} theme={theme} setTheme={setTheme} authBusy={authBusy}
           onSetup={doSetup} onLogin={doLogin} onLogin2fa={doLogin2fa} onStartSetup={startSetup} onVerifySetup={verifySetup}
           onCopied={() => toastMsg('Đã copy recovery codes')} />
         <Toast msg={toast.msg} kind={toast.kind} />
@@ -255,10 +381,6 @@ export default function App() {
       <header className="h-14 shrink-0 flex items-center gap-1.5 px-2 sm:px-3 border-b border-line bg-surface">
         <button type="button" className="lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover" onClick={() => setSidebarOpen(true)} aria-label="Mở menu"><Menu size={20} /></button>
         <button type="button" className="hidden lg:inline-flex min-w-[40px] min-h-[40px] items-center justify-center rounded-[10px] text-muted hover:bg-hover" onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label="Thu gọn sidebar"><PanelLeft size={18} /></button>
-        <span className="flex items-center gap-2 font-semibold tracking-tight truncate shrink-0 max-w-[150px] sm:max-w-none">
-          <span className="w-7 h-7 rounded-lg bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={15} /></span>
-          <span className="truncate">HomeNotes AI</span>
-        </span>
         <div className="flex-1" />
         <button type="button" onClick={() => setPaletteOpen(true)} title="Tìm kiếm / Command Palette (Ctrl+K)" aria-label="Tìm kiếm"
           className="min-h-[40px] hidden sm:flex items-center gap-2 px-3 rounded-[10px] bg-hover text-sm text-muted hover:text-ink">
@@ -277,21 +399,50 @@ export default function App() {
 
       <div className="flex-1 flex overflow-hidden">
         {!focusMode && (
-          <Sidebar notebooks={notebooks} notebookFilter={notebookFilter} onSelectNotebook={setNotebookFilter}
-            newNotebook={newNotebook} setNewNotebook={setNewNotebook} onCreateNotebook={createNotebook}
-            filter={filter} setFilter={setFilter} tags={tags} tagFilter={tagFilter} setTagFilter={setTagFilter}
-            onCreateNote={createNote} onOpenPalette={() => setPaletteOpen(true)} onOpenSecurity={openSecurity} onImport={importMd}
-            user={user} onLogout={doLogout} mobileOpen={sidebarOpen} onCloseMobile={() => setSidebarOpen(false)} collapsed={sidebarCollapsed}
-            onRenameNotebook={nb => setRenameNb({ nb, title: nb.title })}
-            onDeleteNotebook={nb => setConfirm({ type: 'delete-notebook', nb })}
-            onOpenBackup={() => setBackupOpen(true)} />
+          <>
+            <Sidebar notebooks={notebooks} notebookFilter={notebookFilter} onSelectNotebook={setNotebookFilter}
+              newNotebook={newNotebook} setNewNotebook={setNewNotebook} onCreateNotebook={createNotebook}
+              filter={filter} setFilter={setFilter} tags={tags} tagFilter={tagFilter} setTagFilter={setTagFilter}
+              onCreateNote={createNote} onOpenSecurity={openSecurity} onImport={importMd}
+              user={user} onLogout={doLogout} mobileOpen={sidebarOpen} onCloseMobile={() => setSidebarOpen(false)} collapsed={sidebarCollapsed}
+              width={sidebarCollapsed ? 68 : sidebarWidth}
+              onRenameNotebook={nb => setRenameNb({ nb, title: nb.title })}
+              onDeleteNotebook={nb => setConfirm({ type: 'delete-notebook', nb })}
+              onOpenBackup={() => setBackupOpen(true)} />
+            <ResizeHandle onResize={dx => {
+              if (sidebarCollapsed) return;
+              setSidebarWidth(prev => {
+                const w = Math.min(360, Math.max(200, prev + dx));
+                localStorage.setItem('hn-sidebar-w', String(w));
+                return w;
+              });
+            }} />
+          </>
         )}
-        {!focusMode && (
-          <div className={selected ? 'hidden lg:contents' : 'contents'}>
-            <NoteList notes={notes} loading={notesLoading} selectedId={selected?.id ?? null}
-              onSelect={n => { setSelected(n); setSidebarOpen(false); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
-              onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
-              onTrash={n => trashNote(n)} />
+        {!focusMode && !noteListCollapsed && (
+          <>
+            <div className={selected ? 'hidden lg:contents' : 'contents'}>
+              <NoteList notes={notes} loading={notesLoading} selectedId={selected?.id ?? null} width={noteListWidth}
+                onSelect={n => { setSelected(n); setSidebarOpen(false); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
+                onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
+                onTrash={n => trashNote(n)} onCollapse={() => setNoteListCollapsed(true)} />
+            </div>
+            <ResizeHandle onResize={dx => {
+              setNoteListWidth(prev => {
+                const w = Math.min(480, Math.max(240, prev + dx));
+                localStorage.setItem('hn-notelist-w', String(w));
+                return w;
+              });
+            }} />
+          </>
+        )}
+        {!focusMode && noteListCollapsed && (
+          <div className="hidden lg:flex w-10 shrink-0 flex-col items-center pt-3 border-r border-line bg-surface">
+            <button type="button" title="Mở lại danh sách ghi chú" aria-label="Mở lại danh sách ghi chú"
+              onClick={() => setNoteListCollapsed(false)}
+              className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover">
+              <PanelLeft size={18} />
+            </button>
           </div>
         )}
         <div className={selected || focusMode ? 'contents' : 'hidden lg:contents'}>
@@ -308,7 +459,8 @@ export default function App() {
             onRestoreVersion={async vid => { if (!selected) return; const u = await apiPost(`/api/notes/${selected.id}/versions/${vid}/restore`, {}); setSelected(u); setDraft({ title: u.title, content: u.content, tags: u.tags.join(', ') }); loadMeta(selected.id); toastMsg('Đã khôi phục phiên bản'); }}
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
-            onSelectNote={n => setSelected(n)} onCreateNote={createNote} html={html} />
+            onSelectNote={n => setSelected(n)} onCreateNote={createNote} html={html} online={online}
+            localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} />
         </div>
       </div>
 
@@ -318,7 +470,8 @@ export default function App() {
         onGoNotebook={id => { setNotebookFilter(id); setFilter(''); }}
         onSetTheme={setTheme} onOpenSecurity={openSecurity} notebooks={notebooks} />
 
-      <SecurityPanel open={securityOpen} onClose={() => setSecurityOpen(false)} secStatus={secStatus} secSessions={secSessions}
+      <SecurityPanel open={securityOpen} onClose={() => { setSecurityOpen(false); setRecoveryCodes(null); setSetupData(null); setSetupCode(''); }} secStatus={secStatus} secSessions={secSessions}
+        authBusy={authBusy} onClearRecoveryCodes={() => setRecoveryCodes(null)}
         setupData={setupData} setupCode={setupCode} setSetupCode={setSetupCode} recoveryCodes={recoveryCodes} secErr={secErr} secMsg={secMsg}
         disableForm={disableForm} setDisableForm={setDisableForm} regenForm={regenForm} setRegenForm={setRegenForm} pwForm={pwForm} setPwForm={setPwForm}
         onStartSetup={startSetup} onVerifySetup={verifySetup}

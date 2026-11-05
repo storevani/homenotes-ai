@@ -1,7 +1,7 @@
 services:
   homenotes:
     build: .
-    image: homenotes-ai:0.2.0
+    image: homenotes-ai:0.5.0
     container_name: homenotes-ai
     restart: unless-stopped
     env_file:

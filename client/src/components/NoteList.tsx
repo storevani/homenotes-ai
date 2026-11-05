@@ -1,24 +1,29 @@
-import { Pin, Star, SearchX, Trash2 } from 'lucide-react';
+import { Pin, Star, SearchX, Trash2, PanelLeftClose } from 'lucide-react';
 import type { Note } from '../lib/types';
 import { fmtRelative, plainPreview } from '../lib/types';
 import { SkeletonList, EmptyState } from './ui';
 
-export default function NoteList({ notes, loading, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash }: {
+export default function NoteList({ notes, loading, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse }: {
   notes: Note[]; loading: boolean; selectedId: number | null; onSelect: (n: Note) => void; filterLabel: string;
   sort: 'updated' | 'created' | 'title'; setSort: (s: 'updated' | 'created' | 'title') => void;
   onCreateNote: () => void; onTogglePin: (n: Note) => void; onToggleFav: (n: Note) => void; onTrash: (n: Note) => void;
+  width: number; onCollapse: () => void;
 }) {
   return (
-    <section className="w-full lg:w-[320px] shrink-0 flex flex-col bg-surface border-r border-line overflow-hidden">
+    <section className="w-full lg:w-[var(--nl-w)] shrink-0 flex flex-col bg-surface border-r border-line overflow-hidden" style={{ ['--nl-w' as any]: `${width}px` }}>
       <div className="px-3 pt-3 pb-2 border-b border-line shrink-0">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold truncate">{filterLabel}</h2>
-          <select value={sort} onChange={e => setSort(e.target.value as any)} aria-label="Sắp xếp ghi chú"
-            className="min-h-[32px] rounded-lg border border-line bg-surface px-2 text-xs text-muted focus:border-accent focus:outline-none">
-            <option value="updated">Mới sửa nhất</option>
-            <option value="created">Mới tạo nhất</option>
-            <option value="title">Tiêu đề A–Z</option>
-          </select>
+          <div className="flex items-center gap-1 shrink-0">
+            <select value={sort} onChange={e => setSort(e.target.value as any)} aria-label="Sắp xếp ghi chú"
+              className="min-h-[32px] rounded-lg border border-line bg-surface px-2 text-xs text-muted focus:border-accent focus:outline-none">
+              <option value="updated">Mới sửa nhất</option>
+              <option value="created">Mới tạo nhất</option>
+              <option value="title">Tiêu đề A–Z</option>
+            </select>
+            <button type="button" title="Thu gọn danh sách (tập trung viết)" aria-label="Thu gọn danh sách ghi chú" onClick={onCollapse}
+              className="hidden lg:inline-flex min-w-[32px] min-h-[32px] items-center justify-center rounded-lg text-muted hover:bg-hover"><PanelLeftClose size={15} /></button>
+          </div>
         </div>
         <p className="text-xs text-muted mt-1">{loading ? 'Đang tải…' : `${notes.length} ghi chú`}</p>
       </div>

@@ -313,11 +313,14 @@ console.log('--- Flow C: migration from Phase B DB ---');
     }
     const db2 = new DatabaseSync(path.join(migDir, 'homenotes.db'));
     const ver = db2.prepare('PRAGMA user_version').get();
-    assert(ver.user_version === 2, 'old DB upgraded to user_version=2');
+    // v0.5 adds migration 003 (per-user ownership), so a Phase B DB now
+    // upgrades to user_version 3, not 2.
+    assert(ver.user_version === 3, 'old DB upgraded to user_version=3');
     const cols = db2.prepare('PRAGMA table_info(users)').all().map(c => c.name);
     assert(cols.includes('totp_secret') && cols.includes('totp_enabled'), 'totp columns exist after migration');
-    const noteRow = db2.prepare('SELECT title FROM notes WHERE title=?').get('Old Note');
+    const noteRow = db2.prepare('SELECT title, user_id FROM notes WHERE title=?').get('Old Note');
     assert(!!noteRow, 'Phase B note preserved after migration');
+    assert(noteRow.user_id === 1, 'legacy note backfilled to first user (migration 003)');
     db2.close();
     // Login with the legacy scrypt password: must succeed and rehash.
     const lr = await fetch(base2 + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'alice', password: 'OldPass123' }) });

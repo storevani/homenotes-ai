@@ -32,8 +32,8 @@
   --hn-surface: #1D1F24;
   --hn-elevated: #23252B;
   --hn-ink: #F4F4F5;
-  --hn-muted: #A1A1AA;
-  --hn-faint: #71717A;
+  --hn-muted: #B3B3BA;
+  --hn-faint: #86868F;
   --hn-line: #2B2D33;
   --hn-line-strong: #3A3D44;
   --hn-accent: #8B7CFF;
@@ -83,6 +83,8 @@ body {
   text-rendering: optimizeLegibility;
 }
 * { scrollbar-width: thin; scrollbar-color: var(--hn-line-strong) transparent; }
+.scrollbar-none { scrollbar-width: none; }
+.scrollbar-none::-webkit-scrollbar { display: none; }
 *::-webkit-scrollbar { width: 8px; height: 8px; }
 *::-webkit-scrollbar-thumb { background: var(--hn-line-strong); border-radius: 8px; }
 button, a, input, select, textarea { transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, opacity 0.18s ease, transform 0.18s ease; }
@@ -126,6 +128,25 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   border-radius: 8px; padding: 4px 8px; font-size: 11px; cursor: pointer; opacity: 0.7;
 }
 .prose .code-copy-btn:hover { opacity: 1; }
+
+/* ---- Attachment card (non-image files in preview) ---- */
+.hn-attach-card {
+  display: flex; align-items: center; gap: 10px;
+  border: 1px solid var(--hn-line); border-radius: 10px;
+  background: var(--hn-hover); padding: 10px 12px; margin: 0.8em 0;
+  max-width: 100%;
+}
+.hn-attach-icon {
+  width: 36px; height: 36px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px; background: var(--hn-accent-soft); color: var(--hn-accent-ink);
+  font-weight: 700; font-size: 15px;
+}
+.hn-attach-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.hn-attach-name { font-size: 0.9rem; font-weight: 600; color: var(--hn-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hn-attach-sub { font-size: 0.78rem; color: var(--hn-muted); }
+.hn-attach-dl { flex-shrink: 0; font-size: 0.85rem; font-weight: 600; color: var(--hn-accent-ink); text-decoration: none; padding: 6px 10px; border-radius: 8px; }
+.hn-attach-dl:hover { background: var(--hn-surface); }
 
 /* ---- CodeMirror ---- */
 .cm-editor { height: 100%; }

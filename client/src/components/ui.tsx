@@ -45,7 +45,7 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 anim-fade-in" onClick={onClose} role="dialog" aria-modal="true">
-      <div className={`w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'} max-h-[92vh] overflow-y-auto bg-surface rounded-t-2xl sm:rounded-2xl shadow-[var(--hn-shadow)] p-5 anim-scale-in`} onClick={e => e.stopPropagation()}>
+      <div className={`w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'} max-h-[92dvh] overflow-y-auto bg-surface rounded-t-2xl sm:rounded-2xl shadow-[var(--hn-shadow)] p-5 anim-scale-in`} onClick={e => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="text-base font-semibold">{title}</div>
           <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] hover:bg-hover"><X size={18} /></button>
@@ -123,5 +123,5 @@ export function SegmentedControl<T extends string>({ options, value, onChange, a
 }
 
 export function SectionLabel({ children }: { children: ReactNode }) {
-  return <div className="px-2 mt-5 mb-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{children}</div>;
+  return <div className="px-2 mt-4 mb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{children}</div>;
 }

@@ -16,7 +16,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
   const [idx, setIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { if (open) { setQ(''); setResults([]); setIdx(0); setTimeout(() => inputRef.current?.focus(), 30); } }, [open ]);
+  useEffect(() => { if (open) { setQ(''); setResults([]); setIdx(0); inputRef.current?.focus(); } }, [open ]);
   useEffect(() => {
     if (!open || !q.trim()) { setResults([]); return; }
     const t = setTimeout(async () => {

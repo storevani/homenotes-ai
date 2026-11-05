@@ -1,34 +1,56 @@
+import { useEffect, useRef } from 'react';
 import { NotebookPen, Copy, ShieldCheck } from 'lucide-react';
 import { inputCls, SegmentedControl } from './ui';
 
-export function RecoveryCodesBlock({ codes, onCopied }: { codes: string[] | null; onCopied: () => void }) {
+export function RecoveryCodesBlock({ codes, onCopied, onDismiss }: { codes: string[] | null; onCopied: () => void; onDismiss?: () => void }) {
   if (!codes) return null;
   return (
     <div className="mt-3 border border-warning/40 bg-warningsoft rounded-[12px] p-3">
       <p className="text-sm font-semibold">Recovery codes — chỉ hiển thị một lần. Lưu ngay, mỗi mã chỉ dùng được một lần.</p>
       <div className="grid grid-cols-2 gap-1 mt-2 font-mono text-sm">{codes.map(c => <span key={c}>{c}</span>)}</div>
-      <div className="flex gap-2 mt-3">
+      <div className="flex gap-2 mt-3 flex-wrap">
         <button type="button" className="min-h-[36px] px-3 rounded-[10px] bg-ink text-bg text-sm inline-flex items-center gap-1.5" onClick={() => { navigator.clipboard.writeText(codes.join('\n')); onCopied(); }}><Copy size={14} /> Copy tất cả</button>
         <button type="button" className="min-h-[36px] px-3 rounded-[10px] bg-hover text-sm" onClick={() => {
           const blob = new Blob([codes.join('\n') + '\n'], { type: 'text/plain' });
           const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'homenotes-recovery-codes.txt'; a.click(); URL.revokeObjectURL(a.href);
         }}>Tải file .txt</button>
+        {onDismiss && <button type="button" className="min-h-[36px] px-3 rounded-[10px] bg-hover text-sm" onClick={onDismiss}>Đã lưu xong</button>}
       </div>
     </div>
   );
 }
 
+// Paste handler for the 2FA field: a 6-digit TOTP pastes as digits;
+// a recovery code (XXXX-XXXX-XXXX) pastes verbatim.
+export function handleTotpPaste(e: React.ClipboardEvent, setCode: (v: string) => void) {
+  const text = e.clipboardData?.getData('text') || '';
+  const digits = text.replace(/\D/g, '');
+  if (/^\d{6}$/.test(digits) && text.replace(/[\s-]/g, '').length === 6) {
+    e.preventDefault(); setCode(digits);
+  }
+}
+
 export default function LoginView({ needsSetup, loginStep, setLoginStep, setupForm, setSetupForm, loginForm, setLoginForm,
-  loginCode, setLoginCode, setupData, setupCode, setSetupCode, recoveryCodes, authErr, secErr, theme, setTheme,
+  loginCode, setLoginCode, setupData, setupCode, setSetupCode, recoveryCodes, authErr, secErr, theme, setTheme, authBusy,
   onSetup, onLogin, onLogin2fa, onStartSetup, onVerifySetup, onCopied }: {
   needsSetup: boolean; loginStep: 'password' | '2fa' | 'setup2fa'; setLoginStep: (s: 'password' | '2fa' | 'setup2fa') => void;
   setupForm: { username: string; password: string }; setSetupForm: (f: { username: string; password: string }) => void;
   loginForm: { username: string; password: string }; setLoginForm: (f: { username: string; password: string }) => void;
   loginCode: string; setLoginCode: (v: string) => void; setupData: any; setupCode: string; setSetupCode: (v: string) => void;
-  recoveryCodes: string[] | null; authErr: string; secErr: string; theme: string; setTheme: (t: string) => void;
+  recoveryCodes: string[] | null; authErr: string; secErr: string; theme: string; setTheme: (t: string) => void; authBusy: boolean;
   onSetup: (e: React.FormEvent) => void; onLogin: (e: React.FormEvent) => void; onLogin2fa: (e: React.FormEvent) => void;
   onStartSetup: () => void; onVerifySetup: () => void; onCopied: () => void;
 }) {
+  const codeRef = useRef<HTMLInputElement>(null);
+  // React reuses the password <input> DOM node for the 2FA code input
+  // (same position, same tag), so autoFocus does not re-fire on the step
+  // switch — focus the code field explicitly instead.
+  useEffect(() => {
+    if (loginStep === '2fa' || (loginStep === 'setup2fa' && setupData)) {
+      const t = setTimeout(() => codeRef.current?.focus(), 0);
+      return () => clearTimeout(t);
+    }
+  }, [loginStep, setupData]);
   return (
     <div className="min-h-screen flex items-center justify-center bg-bg p-4">
       <div className="w-full max-w-sm bg-surface rounded-2xl shadow-[var(--hn-shadow)] border border-line p-6 anim-scale-in">
@@ -47,30 +69,36 @@ export default function LoginView({ needsSetup, loginStep, setLoginStep, setupFo
         {loginStep === '2fa' ? (
           <form onSubmit={onLogin2fa} className="mt-4 space-y-3">
             <p className="text-sm text-muted flex gap-2"><ShieldCheck size={16} className="shrink-0 text-accent" /> Tài khoản đã bật 2FA. Nhập mã 6 số từ app Authenticator, hoặc một recovery code chưa dùng.</p>
-            <input className={`${inputCls} font-mono tracking-widest`} placeholder="Mã 2FA / recovery code" value={loginCode} onChange={e => setLoginCode(e.target.value)} autoFocus />
-            <button className="w-full min-h-[44px] bg-accent hover:brightness-110 text-white rounded-[10px] font-medium">Xác minh và đăng nhập</button>
+            <input ref={codeRef} className={`${inputCls} font-mono tracking-widest`} placeholder="Mã 2FA / recovery code" value={loginCode}
+              onChange={e => setLoginCode(e.target.value)} onPaste={e => handleTotpPaste(e, setLoginCode)}
+              autoFocus autoComplete="one-time-code" inputMode="numeric" name="one-time-code" disabled={authBusy} />
+            <button disabled={authBusy} className="w-full min-h-[44px] bg-accent hover:brightness-110 text-white rounded-[10px] font-medium disabled:opacity-60">{authBusy ? 'Đang xác minh…' : 'Xác minh và đăng nhập'}</button>
             <button type="button" className="w-full text-sm text-muted min-h-[36px]" onClick={() => { setLoginStep('password'); setLoginCode(''); }}>← Quay lại bước mật khẩu</button>
           </form>
         ) : loginStep === 'setup2fa' ? (
           <div className="mt-4 space-y-3">
             <p className="text-sm text-muted">Quản trị viên đã bật chính sách bắt buộc 2FA. Bạn cần thiết lập 2FA trước khi vào ứng dụng.</p>
-            {!setupData && !recoveryCodes && <button type="button" className="w-full min-h-[44px] bg-accent hover:brightness-110 text-white rounded-[10px] font-medium" onClick={onStartSetup}>Bắt đầu thiết lập 2FA</button>}
+            {!setupData && !recoveryCodes && <button type="button" disabled={authBusy} className="w-full min-h-[44px] bg-accent hover:brightness-110 text-white rounded-[10px] font-medium disabled:opacity-60" onClick={onStartSetup}>Bắt đầu thiết lập 2FA</button>}
             {setupData && (
               <>
                 <img src={setupData.qrDataUrl} alt="QR code 2FA" className="w-48 h-48 mx-auto bg-white rounded-[12px] p-2 border border-line" />
                 <p className="text-sm text-muted text-center">Quét bằng Google/Microsoft Authenticator hoặc 2FAS. Nếu không quét được, nhập tay secret:</p>
                 <p className="font-mono text-sm break-all bg-hover rounded-[10px] px-3 py-2">{setupData.secret}</p>
-                <input className={`${inputCls} font-mono tracking-widest`} placeholder="Mã 6 số từ app" value={setupCode} onChange={e => setSetupCode(e.target.value)} />
-                <button type="button" className="w-full min-h-[44px] bg-accent hover:brightness-110 text-white rounded-[10px] font-medium" onClick={onVerifySetup}>Xác minh và bật 2FA</button>
+                <input ref={codeRef} className={`${inputCls} font-mono tracking-widest`} placeholder="Mã 6 số từ app" value={setupCode}
+                  onChange={e => setSetupCode(e.target.value)} onPaste={e => handleTotpPaste(e, setSetupCode)}
+                  autoComplete="one-time-code" inputMode="numeric" name="one-time-code" disabled={authBusy} />
+                <button type="button" disabled={authBusy} className="w-full min-h-[44px] bg-accent hover:brightness-110 text-white rounded-[10px] font-medium disabled:opacity-60" onClick={onVerifySetup}>{authBusy ? 'Đang xác minh…' : 'Xác minh và bật 2FA'}</button>
               </>
             )}
             <RecoveryCodesBlock codes={recoveryCodes} onCopied={onCopied} />
           </div>
         ) : (
           <form onSubmit={needsSetup ? onSetup : onLogin} className="mt-4 space-y-3">
-            <input className={inputCls} placeholder="Username" value={needsSetup ? setupForm.username : loginForm.username} onChange={e => needsSetup ? setSetupForm({ ...setupForm, username: e.target.value }) : setLoginForm({ ...loginForm, username: e.target.value })} autoFocus />
-            <input type="password" className={inputCls} placeholder="Mật khẩu (tối thiểu 8 ký tự khi setup)" value={needsSetup ? setupForm.password : loginForm.password} onChange={e => needsSetup ? setSetupForm({ ...setupForm, password: e.target.value }) : setLoginForm({ ...loginForm, password: e.target.value })} />
-            <button className="w-full min-h-[44px] bg-accent hover:brightness-110 text-white rounded-[10px] font-medium">{needsSetup ? 'Tạo tài khoản admin' : 'Đăng nhập'}</button>
+            <input className={inputCls} placeholder="Username" autoComplete="username" name="username" disabled={authBusy}
+              value={needsSetup ? setupForm.username : loginForm.username} onChange={e => needsSetup ? setSetupForm({ ...setupForm, username: e.target.value }) : setLoginForm({ ...loginForm, username: e.target.value })} autoFocus />
+            <input type="password" className={inputCls} placeholder="Mật khẩu (tối thiểu 8 ký tự khi setup)" autoComplete={needsSetup ? 'new-password' : 'current-password'} name="password" disabled={authBusy}
+              value={needsSetup ? setupForm.password : loginForm.password} onChange={e => needsSetup ? setSetupForm({ ...setupForm, password: e.target.value }) : setLoginForm({ ...loginForm, password: e.target.value })} />
+            <button disabled={authBusy} className="w-full min-h-[44px] bg-accent hover:brightness-110 text-white rounded-[10px] font-medium disabled:opacity-60">{authBusy ? 'Đang xử lý…' : needsSetup ? 'Tạo tài khoản admin' : 'Đăng nhập'}</button>
             <p className="text-xs text-muted">Mật khẩu Argon2id. 2FA TOTP tương thích Google/Microsoft Authenticator, 2FAS.</p>
           </form>
         )}

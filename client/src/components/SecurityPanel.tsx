@@ -5,14 +5,14 @@ import { fmtDateTime } from '../lib/types';
 
 export default function SecurityPanel({ open, onClose, secStatus, secSessions, setupData, setupCode, setSetupCode,
   recoveryCodes, secErr, secMsg, disableForm, setDisableForm, regenForm, setRegenForm, pwForm, setPwForm,
-  onStartSetup, onVerifySetup, onRegenerate, onRequestDisable, onChangePassword, onLogoutAll, onToggleRequire2fa }: {
+  onStartSetup, onVerifySetup, onRegenerate, onRequestDisable, onChangePassword, onLogoutAll, onToggleRequire2fa, authBusy, onClearRecoveryCodes }: {
   open: boolean; onClose: () => void; secStatus: any; secSessions: any[]; setupData: any; setupCode: string; setSetupCode: (v: string) => void;
   recoveryCodes: string[] | null; secErr: string; secMsg: string;
   disableForm: { password: string; code: string }; setDisableForm: (f: { password: string; code: string }) => void;
   regenForm: { password: string; code: string }; setRegenForm: (f: { password: string; code: string }) => void;
   pwForm: { current: string; next: string; code: string }; setPwForm: (f: { current: string; next: string; code: string }) => void;
   onStartSetup: () => void; onVerifySetup: () => void; onRegenerate: () => void; onRequestDisable: () => void;
-  onChangePassword: () => void; onLogoutAll: () => void; onToggleRequire2fa: (v: boolean) => void;
+  onChangePassword: () => void; onLogoutAll: () => void; onToggleRequire2fa: (v: boolean) => void; authBusy: boolean; onClearRecoveryCodes: () => void;
 }) {
   return (
     <Modal open={open} onClose={onClose} wide title={<span className="flex items-center gap-2"><Shield size={19} className="text-accent" /> Bảo mật & 2FA</span>}>
@@ -31,8 +31,8 @@ export default function SecurityPanel({ open, onClose, secStatus, secSessions, s
               <img src={setupData.qrDataUrl} alt="QR code 2FA" className="w-48 h-48 mx-auto bg-white rounded-[12px] p-2 border border-line" />
               <p className="text-sm text-muted text-center">Quét QR, hoặc nhập tay secret (chỉ hiện trong lúc thiết lập):</p>
               <p className="font-mono text-sm break-all bg-hover rounded-[10px] px-3 py-2">{setupData.secret}</p>
-              <input className={`${inputCls} font-mono tracking-widest`} placeholder="Mã 6 số từ app" value={setupCode} onChange={e => setSetupCode(e.target.value)} />
-              <button type="button" className="w-full min-h-[44px] bg-accent text-white rounded-[10px] text-sm font-medium" onClick={onVerifySetup}>Xác minh và bật 2FA</button>
+              <input className={`${inputCls} font-mono tracking-widest`} placeholder="Mã 6 số từ app" value={setupCode} onChange={e => setSetupCode(e.target.value)} autoComplete="one-time-code" inputMode="numeric" name="one-time-code" />
+              <button type="button" disabled={authBusy} className="w-full min-h-[44px] bg-accent text-white rounded-[10px] text-sm font-medium disabled:opacity-60" onClick={onVerifySetup}>{authBusy ? 'Đang xác minh…' : 'Xác minh và bật 2FA'}</button>
             </>
           )}
         </div>
@@ -42,8 +42,8 @@ export default function SecurityPanel({ open, onClose, secStatus, secSessions, s
             <h3 className="font-semibold text-sm">Tạo lại recovery codes</h3>
             <p className="text-xs text-muted">Cần mật khẩu + mã TOTP (hoặc recovery code còn hiệu lực). Bộ cũ sẽ vô hiệu ngay.</p>
             <div className="flex gap-2 mt-2 flex-wrap">
-              <input type="password" className={`${inputCls} flex-1 min-w-[140px]`} placeholder="Mật khẩu" value={regenForm.password} onChange={e => setRegenForm({ ...regenForm, password: e.target.value })} />
-              <input className={`${inputCls} flex-1 min-w-[140px] font-mono`} placeholder="Mã TOTP" value={regenForm.code} onChange={e => setRegenForm({ ...regenForm, code: e.target.value })} />
+              <input type="password" autoComplete="current-password" className={`${inputCls} flex-1 min-w-[140px]`} placeholder="Mật khẩu" value={regenForm.password} onChange={e => setRegenForm({ ...regenForm, password: e.target.value })} />
+              <input className={`${inputCls} flex-1 min-w-[140px] font-mono`} placeholder="Mã TOTP" value={regenForm.code} onChange={e => setRegenForm({ ...regenForm, code: e.target.value })} autoComplete="one-time-code" inputMode="numeric" name="one-time-code" />
               <button type="button" className="min-h-[44px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium" onClick={onRegenerate}>Tạo lại</button>
             </div>
           </div>
@@ -51,21 +51,21 @@ export default function SecurityPanel({ open, onClose, secStatus, secSessions, s
             <h3 className="font-semibold text-sm text-danger">Tắt 2FA</h3>
             <p className="text-xs text-muted">Cần mật khẩu + mã TOTP (hoặc recovery code). Tắt 2FA sẽ xóa secret và recovery codes, đồng thời đăng xuất tất cả thiết bị (kể cả thiết bị này).</p>
             <div className="flex gap-2 mt-2 flex-wrap">
-              <input type="password" className={`${inputCls} flex-1 min-w-[140px]`} placeholder="Mật khẩu" value={disableForm.password} onChange={e => setDisableForm({ ...disableForm, password: e.target.value })} />
-              <input className={`${inputCls} flex-1 min-w-[140px] font-mono`} placeholder="Mã TOTP" value={disableForm.code} onChange={e => setDisableForm({ ...disableForm, code: e.target.value })} />
+              <input type="password" autoComplete="current-password" className={`${inputCls} flex-1 min-w-[140px]`} placeholder="Mật khẩu" value={disableForm.password} onChange={e => setDisableForm({ ...disableForm, password: e.target.value })} />
+              <input className={`${inputCls} flex-1 min-w-[140px] font-mono`} placeholder="Mã TOTP" value={disableForm.code} onChange={e => setDisableForm({ ...disableForm, code: e.target.value })} autoComplete="one-time-code" inputMode="numeric" name="one-time-code" />
               <button type="button" className="min-h-[44px] px-4 rounded-[10px] bg-danger text-white text-sm font-medium" onClick={onRequestDisable}>Tắt 2FA</button>
             </div>
           </div>
         </div>
       )}
-      <RecoveryCodesBlock codes={recoveryCodes} onCopied={() => {}} />
+      <RecoveryCodesBlock codes={recoveryCodes} onCopied={() => {}} onDismiss={onClearRecoveryCodes} />
       <div className="mt-6 border-t border-line pt-4">
         <h3 className="font-semibold text-sm flex gap-1.5 items-center"><KeyRound size={15} /> Đổi mật khẩu (Argon2id)</h3>
         <p className="text-xs text-muted">Nếu đã bật 2FA, đổi mật khẩu cũng cần mã TOTP hoặc recovery code.</p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2">
-          <input type="password" className={inputCls} placeholder="Mật khẩu hiện tại" value={pwForm.current} onChange={e => setPwForm({ ...pwForm, current: e.target.value })} />
-          <input type="password" className={inputCls} placeholder="Mật khẩu mới (≥8 ký tự)" value={pwForm.next} onChange={e => setPwForm({ ...pwForm, next: e.target.value })} />
-          <input className={`${inputCls} font-mono`} placeholder="Mã 2FA (nếu đã bật)" value={pwForm.code} onChange={e => setPwForm({ ...pwForm, code: e.target.value })} />
+          <input type="password" autoComplete="current-password" className={inputCls} placeholder="Mật khẩu hiện tại" value={pwForm.current} onChange={e => setPwForm({ ...pwForm, current: e.target.value })} />
+          <input type="password" autoComplete="new-password" className={inputCls} placeholder="Mật khẩu mới (≥8 ký tự)" value={pwForm.next} onChange={e => setPwForm({ ...pwForm, next: e.target.value })} />
+          <input className={`${inputCls} font-mono`} placeholder="Mã 2FA (nếu đã bật)" value={pwForm.code} onChange={e => setPwForm({ ...pwForm, code: e.target.value })} autoComplete="one-time-code" inputMode="numeric" name="one-time-code" />
         </div>
         <button type="button" className="mt-2 min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium" onClick={onChangePassword}>Đổi mật khẩu</button>
       </div>

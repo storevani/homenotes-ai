@@ -40,7 +40,7 @@ const ITEMS: { action: ToolbarAction; label: string; hint: string; Icon: any }[]
 
 export default function MarkdownToolbar({ editorRef, onPickImage }: { editorRef: React.RefObject<EditorHandle | null>; onPickImage: () => void }) {
   return (
-    <div className="flex items-center gap-0.5 overflow-x-auto px-2 py-1.5 border-b border-line bg-surface shrink-0" role="toolbar" aria-label="Markdown toolbar">
+    <div className="scrollbar-none flex items-center gap-0.5 overflow-x-auto px-2 py-1.5 border-b border-line bg-surface shrink-0" role="toolbar" aria-label="Markdown toolbar">
       {ITEMS.map(({ action, label, hint, Icon }) => (
         <button key={action} type="button" title={`${label} — ${hint}`} aria-label={label}
           onMouseDown={e => e.preventDefault()}

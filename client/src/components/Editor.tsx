@@ -29,6 +29,11 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
   const viewRef = useRef<EditorView | null>(null);
   const themeComp = useRef(new Compartment());
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
+  // Last doc string the editor itself produced (or was synced to). The
+  // external-value effect must only react to changes that did NOT come
+  // from this editor — comparing against the live doc while typing fast
+  // replaces the doc with a stale React value and corrupts content.
+  const lastEmittedRef = useRef(value);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -41,13 +46,16 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
           closeBrackets(),
           EditorView.lineWrapping,
           themeComp.current.of(themeFor(dark)),
-          EditorView.updateListener.of(u => { if (u.docChanged) onChangeRef.current(u.state.doc.toString()); }),
+          EditorView.updateListener.of(u => { if (u.docChanged) { const doc = u.state.doc.toString(); lastEmittedRef.current = doc; onChangeRef.current(doc); } }),
           keymap.of([{ key: 'Tab', run: (v) => { v.dispatch(v.state.replaceSelection('  ')); return true; } }]),
         ],
       }),
       parent: hostRef.current,
     });
     viewRef.current = view;
+    // Start at the end of the document: after an edit/preview tab switch
+    // the editor remounts, and attachment inserts must not land at the top.
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
     return () => view.destroy();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -56,20 +64,28 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
     viewRef.current?.dispatch({ effects: themeComp.current.reconfigure(themeFor(dark)) });
   }, [dark]);
 
+  // External edits only (note switch, version restore, preview checklist
+  // toggle): replace the doc, preserving the cursor position when possible.
   useEffect(() => {
     const v = viewRef.current;
-    if (v && v.state.doc.toString() !== value) {
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } });
+    if (v && value !== lastEmittedRef.current) {
+      const anchor = Math.min(v.state.selection.main.head, value.length);
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, selection: { anchor } });
+      lastEmittedRef.current = value;
     }
   }, [value]);
 
-  useImperativeHandle(ref, () => ({
-    focus: () => viewRef.current?.focus(),
+  useImperativeHandle(ref, () => {
+    const scrollCursorIntoView = (v: EditorView) => {
+      try { v.dispatch({ effects: EditorView.scrollIntoView(v.state.selection.main.head, { y: 'center' }) }); } catch {}
+    };
+    return {
+    focus: () => { const v = viewRef.current; if (!v) return; v.focus(); scrollCursorIntoView(v); },
     insertAtCursor: (text: string) => {
       const v = viewRef.current; if (!v) return;
       const { from, to } = v.state.selection.main;
       v.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
-      v.focus();
+      v.focus(); scrollCursorIntoView(v);
     },
     wrapSelection: (before: string, after = before, placeholder = '') => {
       const v = viewRef.current; if (!v) return;
@@ -81,7 +97,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
         const sel = v.state.doc.sliceString(from, to);
         v.dispatch({ changes: { from, to, insert: before + sel + after }, selection: { anchor: from + before.length, head: to + before.length } });
       }
-      v.focus();
+      v.focus(); scrollCursorIntoView(v);
     },
     prefixLines: (fn: (line: string, i: number) => string) => {
       const v = viewRef.current; if (!v) return;
@@ -95,7 +111,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
         changes.push({ from: line.from, to: line.to, insert: fn(line.text, i) });
       }
       v.dispatch({ changes });
-      v.focus();
+      v.focus(); scrollCursorIntoView(v);
     },
     wrapBlock: (before: string, after: string) => {
       const v = viewRef.current; if (!v) return;
@@ -104,9 +120,10 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
       const ins = sel ? `${before}\n${sel}\n${after}` : `${before}\n\n${after}`;
       const pos = sel ? from : from + before.length + 1;
       v.dispatch({ changes: { from, to, insert: ins }, selection: { anchor: pos } });
-      v.focus();
+      v.focus(); scrollCursorIntoView(v);
     },
-  }));
+    };
+  });
 
   return <div ref={hostRef} className="h-full overflow-auto bg-surface" />;
 });
