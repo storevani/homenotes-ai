@@ -19,6 +19,11 @@ import {
 } from './backup.js';
 import { GoogleDriveProvider, driveAuthUrl, exchangeDriveCode } from './drive.js';
 import type { DriveTokens } from './drive.js';
+import {
+  OllamaProvider, OpenAICompatibleProvider, FakeProvider, checkOllama, checkOpenAI,
+  buildProvider, type AIProvider, type AISettings, type ChatMessage,
+} from './ai.js';
+import { collectServer, type HLServer, type HLMetrics } from './homelab.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -906,6 +911,413 @@ app.get('/api/drive/callback', async (req, res) => {
 });
 app.post('/api/drive/disconnect', requireAuth, requireAdmin, requireCsrf, (_req, res) => {
   db.prepare("DELETE FROM settings WHERE key IN ('drive_token_enc','drive_email','drive_status','drive_folder_id')").run();
+  res.json({ ok: true });
+});
+
+// ---- AI (Phase E) ----
+// Safety contract (see SECURITY.md + docs/ai-homelab.md):
+// - The server NEVER calls a provider by itself. Every call comes from an
+//   explicit user action (AI sidebar button / chat send).
+// - Prompts and provider responses are NEVER written to the server log.
+// - The OpenAI-compatible key is stored server-key-encrypted and is never
+//   returned by any endpoint. 9router is NOT implemented (not approved).
+// - AI is rate-limited per user: 20 calls / 10 min (in-memory, like login).
+function getAISettings(): AISettings {
+  return {
+    provider: (getSetting('ai_provider') || 'ollama') as AISettings['provider'],
+    ollamaBase: getSetting('ai_ollama_base') || 'http://127.0.0.1:11434',
+    ollamaModel: getSetting('ai_ollama_model') || '',
+    openaiBase: getSetting('ai_openai_base') || 'https://api.openai.com/v1',
+    openaiModel: getSetting('ai_openai_model') || '',
+    openaiKeySet: !!getSetting('ai_openai_key_enc'),
+  };
+}
+function getOpenAIKey(): string {
+  const enc = getSetting('ai_openai_key_enc');
+  if (!enc) return '';
+  try { return decryptWithServerKey(enc).toString('utf8'); } catch { return ''; }
+}
+function getAIProvider(): AIProvider {
+  const s = getAISettings();
+  if ((s.provider as string) === '9router') throw new Error('9router chưa được phê duyệt — chưa triển khai');
+  if (s.provider !== 'ollama' && s.provider !== 'openai' && s.provider !== 'fake')
+    throw new Error('AI provider chưa cấu hình');
+  return buildProvider(s, getOpenAIKey());
+}
+function aiConfigPublic(req: any) {
+  const s = getAISettings();
+  const a = (req as any).auth as Authed;
+  return {
+    provider: s.provider, ollamaBase: s.ollamaBase, ollamaModel: s.ollamaModel,
+    openaiBase: s.openaiBase, openaiModel: s.openaiModel, openaiKeySet: s.openaiKeySet,
+    isAdmin: isAdmin(a.user.id),
+    note: s.provider === 'openai'
+      ? 'Provider remote: nội dung gửi đi sẽ rời khỏi server này.'
+      : s.provider === 'ollama'
+        ? 'Provider local (Ollama): nội dung không rời khỏi máy chủ.'
+        : 'Fake provider — chỉ dùng cho test, không phải AI thật.',
+  };
+}
+const aiCalls = new Map<number, { count: number; until: number }>();
+function aiRateLimited(userId: number): boolean {
+  const e = aiCalls.get(userId);
+  return !!e && e.count >= 20 && Date.now() < e.until;
+}
+function recordAiCall(userId: number) {
+  const e = aiCalls.get(userId) || { count: 0, until: Date.now() + 10 * 60 * 1000 };
+  e.count += 1; e.until = Date.now() + 10 * 60 * 1000; aiCalls.set(userId, e);
+}
+function ragSearch(userId: number, query: string, limit = 5): { id: number; title: string; content: string }[] {
+  const safe = String(query || '').replace(/["*]/g, ' ').split(/\s+/).filter(Boolean).map((t) => `"${t}"`).join(' ');
+  if (!safe) return [];
+  try {
+    return all<any>(`SELECT n.id, n.title, n.content FROM notes n JOIN notes_fts f ON f.rowid=n.id WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=? ORDER BY rank LIMIT ?`, safe, userId, limit);
+  } catch { return []; }
+}
+const AI_ACTIONS = ['summarize', 'spellcheck', 'rewrite', 'translate', 'checklist', 'log'] as const;
+type AIAction = (typeof AI_ACTIONS)[number];
+function actionPrompt(action: AIAction, title: string, body: string, targetLang?: string): string {
+  const head = (t: string) => t + '\n\n';
+  switch (action) {
+    case 'summarize':
+      return head('Tóm tắt ngắn gọn ghi chú sau bằng tiếng Việt, giữ lại ý chính và các dữ kiện quan trọng. Trả lời bằng Markdown.') + `[ACTION:summarize]\n[NOTE:${title}]\n${body}`;
+    case 'spellcheck':
+      return head('Kiểm tra chính tả và ngữ pháp đoạn văn sau (tiếng Việt), liệt kê lỗi và bản sửa. Không thay đổi ý nghĩa.') + `[ACTION:spellcheck]\n${body}`;
+    case 'rewrite':
+      return head('Viết lại đoạn văn sau cho mạch lạc, rõ ràng hơn, giữ nguyên ý và giọng điệu. Trả về chỉ bản viết lại.') + `[ACTION:rewrite]\n${body}`;
+    case 'translate': {
+      const toEn = targetLang === 'en';
+      return head(`Dịch đoạn văn sau sang ${toEn ? 'tiếng Anh' : 'tiếng Việt'}, giữ nguyên định dạng Markdown.`) + `[ACTION:translate:${toEn ? 'en' : 'vi'}]\n${body}`;
+    }
+    case 'checklist':
+      return head('Trích xuất các việc cần làm từ ghi chú sau thành checklist Markdown (mỗi dòng "- [ ] ...").') + `[ACTION:checklist]\n[NOTE:${title}]\n${body}`;
+    case 'log':
+      return head('Phân tích log sau, tóm tắt lỗi chính và gợi ý khắc phục, bằng tiếng Việt.') + `[ACTION:log]\n${body}`;
+  }
+}
+
+app.get('/api/ai/config', requireAuth, (req, res) => { res.json(aiConfigPublic(req)); });
+app.post('/api/ai/config', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const b = req.body || {};
+  const provider = String(b.provider || '');
+  if (provider === '9router') return res.status(400).json({ error: '9router chưa được phê duyệt — chưa triển khai' });
+  if (!['ollama', 'openai', 'fake'].includes(provider)) return res.status(400).json({ error: 'provider phải là ollama, openai hoặc fake' });
+  const ollamaBase = String(b.ollamaBase || 'http://127.0.0.1:11434').trim();
+  const ollamaModel = String(b.ollamaModel || '').trim().slice(0, 100);
+  const openaiBase = String(b.openaiBase || 'https://api.openai.com/v1').trim();
+  const openaiModel = String(b.openaiModel || '').trim().slice(0, 100);
+  if (!/^https?:\/\//i.test(ollamaBase) || !/^https?:\/\//i.test(openaiBase))
+    return res.status(400).json({ error: 'base URL phải là http(s)' });
+  setSetting('ai_provider', provider);
+  setSetting('ai_ollama_base', ollamaBase);
+  setSetting('ai_ollama_model', ollamaModel);
+  setSetting('ai_openai_base', openaiBase);
+  setSetting('ai_openai_model', openaiModel);
+  if (b.clearKey) db.prepare("DELETE FROM settings WHERE key='ai_openai_key_enc'").run();
+  else if (typeof b.openaiKey === 'string' && b.openaiKey.length > 0)
+    setSetting('ai_openai_key_enc', encryptWithServerKey(Buffer.from(b.openaiKey, 'utf8')));
+  res.json({ ok: true, ...aiConfigPublic(req) });
+});
+app.post('/api/ai/test', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  const s = getAISettings();
+  try {
+    if (s.provider === 'fake') return res.json({ ok: true, models: [], note: 'Fake provider luôn sẵn sàng (chỉ dùng cho test).' });
+    if (s.provider === 'ollama') {
+      const r = await checkOllama(s.ollamaBase);
+      return res.json({ ok: r.ok, models: r.models, error: r.error });
+    }
+    const key = getOpenAIKey();
+    if (!key) return res.json({ ok: false, models: [], error: 'Chưa cấu hình API key' });
+    const r = await checkOpenAI(s.openaiBase, key);
+    return res.json({ ok: r.ok, models: r.models, error: r.error });
+  } catch (e: any) {
+    return res.json({ ok: false, models: [], error: String(e?.message || e) });
+  }
+});
+// One-shot AI action on a note (or pasted text for log analysis).
+app.post('/api/ai/run', requireAuth, requireCsrf, async (req, res) => {
+  const a = (req as any).auth as Authed;
+  if (aiRateLimited(a.user.id)) return res.status(429).json({ error: 'quá nhiều yêu cầu AI, thử lại sau 10 phút' });
+  const b = req.body || {};
+  const action = String(b.action || '') as AIAction;
+  if (!AI_ACTIONS.includes(action)) return res.status(400).json({ error: 'action không hợp lệ' });
+  let title = '';
+  let body = '';
+  if (action === 'log') {
+    body = String(b.text || '').slice(0, 20000);
+    if (!body.trim()) return res.status(400).json({ error: 'chưa có log để phân tích' });
+  } else {
+    const n = noteOf(a.user.id, Number(b.noteId));
+    if (!n) return res.status(404).json({ error: 'not found' });
+    title = n.title;
+    body = n.content;
+    if (!body.trim() && action !== 'translate') return res.status(400).json({ error: 'ghi chú trống' });
+  }
+  let provider: AIProvider;
+  try { provider = getAIProvider(); } catch (e: any) { return res.status(400).json({ error: e.message }); }
+  recordAiCall(a.user.id);
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'Bạn là trợ lý ghi chú trong HomeNotes AI. Trả lời bằng tiếng Việt trừ khi người dùng yêu cầu dịch.' },
+    { role: 'user', content: actionPrompt(action, title, body, String(b.targetLang || 'en')) },
+  ];
+  try {
+    const result = await provider.chat(messages);
+    const s = getAISettings();
+    res.json({ ok: true, result, provider: provider.id, providerLabel: provider.label, remote: provider.remote, model: s.provider === 'openai' ? s.openaiModel : s.ollamaModel, charsSent: body.length });
+  } catch (e: any) {
+    res.status(502).json({ error: 'AI lỗi: ' + String(e?.message || e).slice(0, 300) });
+  }
+});
+// RAG chat with notes. Body: { chatId?, message, mode: 'current'|'selected'|'search',
+// noteId?, noteIds?, stream?: boolean }. Sources are always returned.
+app.post('/api/ai/chat', requireAuth, requireCsrf, async (req, res) => {
+  const a = (req as any).auth as Authed;
+  if (aiRateLimited(a.user.id)) return res.status(429).json({ error: 'quá nhiều yêu cầu AI, thử lại sau 10 phút' });
+  const b = req.body || {};
+  const message = String(b.message || '').trim().slice(0, 4000);
+  if (!message) return res.status(400).json({ error: 'chưa có câu hỏi' });
+  const mode = String(b.mode || 'search');
+  let sources: { id: number; title: string; content: string }[] = [];
+  if (mode === 'current' && b.noteId) {
+    const n = noteOf(a.user.id, Number(b.noteId));
+    if (n) sources = [{ id: n.id, title: n.title, content: n.content }];
+  } else if (mode === 'selected' && Array.isArray(b.noteIds)) {
+    for (const id of b.noteIds.slice(0, 10)) {
+      const n = noteOf(a.user.id, Number(id));
+      if (n) sources.push({ id: n.id, title: n.title, content: n.content });
+    }
+  } else {
+    sources = ragSearch(a.user.id, message, 5);
+  }
+  const context = sources.length
+    ? '[SOURCES]\n' + sources.map((s) => `Nguồn: ${s.title}\n${String(s.content || '').slice(0, 2000)}`).join('\n---\n') + '\n[/SOURCES]\n'
+    : '[SOURCES]\n(không tìm thấy ghi chú liên quan)\n[/SOURCES]\n';
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'Bạn là trợ lý ghi chú trong HomeNotes AI. Chỉ trả lời dựa trên các nguồn ghi chú được cung cấp; với mỗi ý quan trọng, ghi rõ nguồn là ghi chú nào. Nếu không đủ thông tin, hãy nói rõ là không tìm thấy trong ghi chú. Trả lời bằng tiếng Việt.' },
+    { role: 'user', content: context + '\nCâu hỏi: ' + message },
+  ];
+  let provider: AIProvider;
+  try { provider = getAIProvider(); } catch (e: any) { return res.status(400).json({ error: e.message }); }
+  recordAiCall(a.user.id);
+  const srcMeta = sources.map((s) => ({ id: s.id, title: s.title }));
+  const s = getAISettings();
+  // Resolve / create the chat row (owned by the caller).
+  let chatId = Number(b.chatId) || 0;
+  if (chatId) {
+    const c = row<any>('SELECT * FROM ai_chats WHERE id=? AND user_id=?', chatId, a.user.id);
+    if (!c) return res.status(404).json({ error: 'chat not found' });
+  } else {
+    const r = db.prepare('INSERT INTO ai_chats (user_id, title) VALUES (?,?)').run(a.user.id, message.slice(0, 60));
+    chatId = Number(r.lastInsertRowid);
+  }
+  db.prepare('INSERT INTO ai_messages (chat_id, role, content) VALUES (?,?,?)').run(chatId, 'user', message);
+  db.prepare('UPDATE ai_chats SET updated_at=datetime(\'now\') WHERE id=?').run(chatId);
+  const saveAssistant = (text: string) => {
+    db.prepare('INSERT INTO ai_messages (chat_id, role, content, sources_json) VALUES (?,?,?,?)')
+      .run(chatId, 'assistant', text, JSON.stringify(srcMeta));
+    db.prepare('UPDATE ai_chats SET updated_at=datetime(\'now\') WHERE id=?').run(chatId);
+  };
+  if (b.stream) {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    let full = '';
+    try {
+      for await (const delta of provider.chatStream(messages)) {
+        full += delta;
+        res.write(`data: ${JSON.stringify({ delta })}\n\n`);
+      }
+      saveAssistant(full);
+      res.write(`data: ${JSON.stringify({ done: true, chatId, sources: srcMeta, provider: provider.id, remote: provider.remote })}\n\n`);
+    } catch (e: any) {
+      res.write(`data: ${JSON.stringify({ error: 'AI lỗi: ' + String(e?.message || e).slice(0, 300) })}\n\n`);
+    }
+    res.end();
+    return;
+  }
+  try {
+    const reply = await provider.chat(messages);
+    saveAssistant(reply);
+    res.json({ ok: true, chatId, reply, sources: srcMeta, provider: provider.id, providerLabel: provider.label, remote: provider.remote, model: s.provider === 'openai' ? s.openaiModel : s.ollamaModel });
+  } catch (e: any) {
+    res.status(502).json({ error: 'AI lỗi: ' + String(e?.message || e).slice(0, 300) });
+  }
+});
+app.get('/api/ai/chats', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  res.json(all('SELECT id, title, created_at, updated_at FROM ai_chats WHERE user_id=? ORDER BY updated_at DESC LIMIT 50', a.user.id));
+});
+app.get('/api/ai/chats/:id', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  const c = row<any>('SELECT * FROM ai_chats WHERE id=? AND user_id=?', Number(req.params.id), a.user.id);
+  if (!c) return res.status(404).json({ error: 'not found' });
+  res.json({ ...c, messages: all('SELECT id, role, content, sources_json, created_at FROM ai_messages WHERE chat_id=? ORDER BY id ASC', c.id)
+    .map((m: any) => ({ ...m, sources: JSON.parse(m.sources_json || '[]') })) });
+});
+app.delete('/api/ai/chats/:id', requireAuth, requireCsrf, (req, res) => {
+  const a = (req as any).auth as Authed;
+  db.prepare('DELETE FROM ai_chats WHERE id=? AND user_id=?').run(Number(req.params.id), a.user.id);
+  res.json({ ok: true });
+});
+
+// ---- Homelab (Phase E, admin-only, read-only collectors) ----
+function serializeHLServer(s: any) {
+  const st = row<any>('SELECT * FROM hl_status WHERE server_id=?', s.id);
+  let metrics: HLMetrics | null = null;
+  let collectedAt: string | null = null;
+  let ok: boolean | null = null;
+  let error: string | null = null;
+  if (st) {
+    try { metrics = JSON.parse(st.metrics_json || '{}'); } catch { metrics = null; }
+    collectedAt = st.collected_at;
+    ok = !!st.ok;
+    error = st.error || null;
+  }
+  return { ...s, status: { collected: !!st, ok, metrics, error, collectedAt } };
+}
+app.get('/api/homelab/servers', requireAuth, requireAdmin, (_req, res) => {
+  res.json(all('SELECT * FROM hl_servers ORDER BY name').map(serializeHLServer));
+});
+app.post('/api/homelab/servers', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const b = req.body || {};
+  const name = String(b.name || '').trim().slice(0, 100);
+  const host = String(b.host || '').trim().slice(0, 200);
+  if (!name || !host) return res.status(400).json({ error: 'name và host là bắt buộc' });
+  const port = Number(b.port ?? 22);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return res.status(400).json({ error: 'port phải là 1..65535' });
+  const role = ['server', 'docker', 'proxy', 'camera', 'router', 'other'].includes(String(b.role)) ? String(b.role) : 'server';
+  const r = db.prepare('INSERT INTO hl_servers (name, role, host, port, ssh_user, identity_file, proxy_command, services, notes) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(name, role, host, port, String(b.sshUser || 'muse-agent').slice(0, 64),
+      String(b.identityFile || '').trim().slice(0, 300) || null,
+      String(b.proxyCommand || '').trim().slice(0, 500) || null,
+      String(b.services || '').trim().slice(0, 300),
+      String(b.notes || '').trim().slice(0, 2000));
+  res.status(201).json(serializeHLServer(row('SELECT * FROM hl_servers WHERE id=?', Number(r.lastInsertRowid))));
+});
+app.put('/api/homelab/servers/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const id = Number(req.params.id);
+  const cur = row<any>('SELECT * FROM hl_servers WHERE id=?', id);
+  if (!cur) return res.status(404).json({ error: 'not found' });
+  const b = req.body || {};
+  const port = b.port !== undefined ? Number(b.port) : cur.port;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return res.status(400).json({ error: 'port phải là 1..65535' });
+  db.prepare(`UPDATE hl_servers SET name=?, role=?, host=?, port=?, ssh_user=?, identity_file=?, proxy_command=?, services=?, notes=?, updated_at=datetime('now') WHERE id=?`)
+    .run(
+      String(b.name ?? cur.name).trim().slice(0, 100) || cur.name,
+      ['server', 'docker', 'proxy', 'camera', 'router', 'other'].includes(String(b.role)) ? String(b.role) : cur.role,
+      String(b.host ?? cur.host).trim().slice(0, 200) || cur.host,
+      port,
+      String(b.sshUser ?? cur.ssh_user).slice(0, 64) || cur.ssh_user,
+      b.identityFile !== undefined ? (String(b.identityFile).trim().slice(0, 300) || null) : cur.identity_file,
+      b.proxyCommand !== undefined ? (String(b.proxyCommand).trim().slice(0, 500) || null) : cur.proxy_command,
+      String(b.services ?? cur.services).trim().slice(0, 300),
+      String(b.notes ?? cur.notes).trim().slice(0, 2000),
+      id);
+  res.json(serializeHLServer(row('SELECT * FROM hl_servers WHERE id=?', id)));
+});
+app.delete('/api/homelab/servers/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  db.prepare('DELETE FROM hl_servers WHERE id=?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+const collecting = new Set<number>();
+app.post('/api/homelab/servers/:id/collect', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  const id = Number(req.params.id);
+  const s = row<any>('SELECT * FROM hl_servers WHERE id=?', id);
+  if (!s) return res.status(404).json({ error: 'not found' });
+  if (collecting.has(id)) return res.status(409).json({ error: 'đang thu thập số liệu cho server này' });
+  collecting.add(id);
+  try {
+    const result = await collectServer(s as HLServer);
+    db.prepare(`INSERT INTO hl_status (server_id, ok, metrics_json, error, collected_at) VALUES (?,?,?,?,?)
+      ON CONFLICT(server_id) DO UPDATE SET ok=excluded.ok, metrics_json=excluded.metrics_json, error=excluded.error, collected_at=excluded.collected_at`)
+      .run(id, result.ok ? 1 : 0, JSON.stringify(result.metrics), result.error || null, result.collectedAt);
+    res.json({ ok: result.ok, metrics: result.metrics, error: result.error, collectedAt: result.collectedAt });
+  } finally {
+    collecting.delete(id);
+  }
+});
+app.get('/api/homelab/overview', requireAuth, requireAdmin, (_req, res) => {
+  const servers = all('SELECT * FROM hl_servers ORDER BY name').map(serializeHLServer);
+  const openIncidents = row<{ n: number }>("SELECT COUNT(*) n FROM hl_incidents WHERE status='open'")!.n;
+  res.json({ servers, openIncidents });
+});
+app.get('/api/homelab/incidents', requireAuth, requireAdmin, (_req, res) => {
+  res.json(all(`SELECT i.*, s.name server_name FROM hl_incidents i LEFT JOIN hl_servers s ON s.id=i.server_id ORDER BY i.occurred_at DESC LIMIT 100`));
+});
+app.post('/api/homelab/incidents', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim().slice(0, 200);
+  if (!title) return res.status(400).json({ error: 'title là bắt buộc' });
+  const serverId = b.serverId ? Number(b.serverId) : null;
+  if (serverId !== null && !row('SELECT id FROM hl_servers WHERE id=?', serverId)) return res.status(400).json({ error: 'server not found' });
+  const r = db.prepare('INSERT INTO hl_incidents (server_id, title, description, status, occurred_at) VALUES (?,?,?,?,?)')
+    .run(serverId, title, String(b.description || '').slice(0, 5000), String(b.status || 'open') === 'resolved' ? 'resolved' : 'open', String(b.occurredAt || new Date().toISOString()).slice(0, 30));
+  res.status(201).json(row('SELECT * FROM hl_incidents WHERE id=?', Number(r.lastInsertRowid)));
+});
+app.put('/api/homelab/incidents/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const id = Number(req.params.id);
+  const cur = row<any>('SELECT * FROM hl_incidents WHERE id=?', id);
+  if (!cur) return res.status(404).json({ error: 'not found' });
+  const b = req.body || {};
+  const status = String(b.status || cur.status) === 'resolved' ? 'resolved' : 'open';
+  db.prepare(`UPDATE hl_incidents SET title=?, description=?, status=?, occurred_at=?, resolved_at=? WHERE id=?`)
+    .run(String(b.title ?? cur.title).trim().slice(0, 200) || cur.title,
+      String(b.description ?? cur.description).slice(0, 5000),
+      status,
+      String(b.occurredAt ?? cur.occurred_at).slice(0, 30),
+      status === 'resolved' ? (cur.resolved_at || new Date().toISOString()) : null,
+      id);
+  res.json(row('SELECT * FROM hl_incidents WHERE id=?', id));
+});
+app.delete('/api/homelab/incidents/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  db.prepare('DELETE FROM hl_incidents WHERE id=?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+app.get('/api/homelab/checklists', requireAuth, requireAdmin, (req, res) => {
+  const serverId = req.query.server_id ? Number(req.query.server_id) : null;
+  const lists = serverId !== null
+    ? all('SELECT * FROM hl_checklists WHERE server_id=? ORDER BY created_at DESC', serverId)
+    : all('SELECT * FROM hl_checklists ORDER BY created_at DESC');
+  res.json(lists.map((l: any) => ({ ...l, items: all('SELECT * FROM hl_checklist_items WHERE checklist_id=? ORDER BY id', l.id).map((i: any) => ({ ...i, done: !!i.done })) })));
+});
+app.post('/api/homelab/checklists', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const b = req.body || {};
+  const title = String(b.title || '').trim().slice(0, 200);
+  if (!title) return res.status(400).json({ error: 'title là bắt buộc' });
+  const serverId = b.serverId ? Number(b.serverId) : null;
+  if (serverId !== null && !row('SELECT id FROM hl_servers WHERE id=?', serverId)) return res.status(400).json({ error: 'server not found' });
+  const r = db.prepare('INSERT INTO hl_checklists (server_id, title) VALUES (?,?)').run(serverId, title);
+  const id = Number(r.lastInsertRowid);
+  for (const label of Array.isArray(b.items) ? b.items : []) {
+    const t = String(label || '').trim().slice(0, 200);
+    if (t) db.prepare('INSERT INTO hl_checklist_items (checklist_id, label) VALUES (?,?)').run(id, t);
+  }
+  res.status(201).json({ ...row('SELECT * FROM hl_checklists WHERE id=?', id), items: all('SELECT * FROM hl_checklist_items WHERE checklist_id=? ORDER BY id', id).map((i: any) => ({ ...i, done: !!i.done })) });
+});
+app.delete('/api/homelab/checklists/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  db.prepare('DELETE FROM hl_checklists WHERE id=?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+app.post('/api/homelab/checklists/:id/items', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const cid = Number(req.params.id);
+  if (!row('SELECT id FROM hl_checklists WHERE id=?', cid)) return res.status(404).json({ error: 'not found' });
+  const label = String(req.body?.label || '').trim().slice(0, 200);
+  if (!label) return res.status(400).json({ error: 'label là bắt buộc' });
+  const r = db.prepare('INSERT INTO hl_checklist_items (checklist_id, label) VALUES (?,?)').run(cid, label);
+  res.status(201).json({ ...row('SELECT * FROM hl_checklist_items WHERE id=?', Number(r.lastInsertRowid)), done: false });
+});
+app.put('/api/homelab/checklist-items/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const id = Number(req.params.id);
+  const cur = row<any>('SELECT * FROM hl_checklist_items WHERE id=?', id);
+  if (!cur) return res.status(404).json({ error: 'not found' });
+  db.prepare('UPDATE hl_checklist_items SET label=?, done=? WHERE id=?')
+    .run(String(req.body?.label ?? cur.label).trim().slice(0, 200) || cur.label,
+      req.body?.done !== undefined ? (req.body.done ? 1 : 0) : cur.done, id);
+  const u = row<any>('SELECT * FROM hl_checklist_items WHERE id=?', id);
+  res.json({ ...u, done: !!u.done });
+});
+app.delete('/api/homelab/checklist-items/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  db.prepare('DELETE FROM hl_checklist_items WHERE id=?').run(Number(req.params.id));
   res.json({ ok: true });
 });
 

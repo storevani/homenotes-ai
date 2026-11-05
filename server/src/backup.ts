@@ -29,11 +29,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR, DB_PATH, ATTACH_DIR, db, row, all } from './db.js';
 
 export const BACKUP_FORMAT = 1;
-export const CURRENT_SCHEMA_VERSION = 4;
+export const CURRENT_SCHEMA_VERSION = 5;
 export const BACKUP_MAGIC = 'HNB1';
 export const BACKUP_EXT = '.hnbak';
 export const BACKUP_DIR = path.join(DATA_DIR, 'backups');
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 
 export function sha256Hex(data: string | Buffer): string {
   return crypto.createHash('sha256').update(data).digest('hex');
@@ -193,13 +193,23 @@ export function buildBackupPayload(snap: DatabaseSync): any {
     attachments.push({ ...a, sha256: sha256Hex(bytes), base64: bytes.toString('base64') });
   }
   const schemaVersion = (snap.prepare('PRAGMA user_version').get() as any)?.user_version ?? 0;
-  const data = { users, notebooks, notes, tags, noteTags, versions, attachments, recoveryCodes, settings };
+  const data = { users, notebooks, notes, tags, noteTags, versions, attachments, recoveryCodes, settings,
+    aiChats: snap.prepare('SELECT * FROM ai_chats ORDER BY id').all(),
+    aiMessages: snap.prepare('SELECT * FROM ai_messages ORDER BY id').all(),
+    hlServers: snap.prepare('SELECT * FROM hl_servers ORDER BY id').all(),
+    hlIncidents: snap.prepare('SELECT * FROM hl_incidents ORDER BY id').all(),
+    hlChecklists: snap.prepare('SELECT * FROM hl_checklists ORDER BY id').all(),
+    hlChecklistItems: snap.prepare('SELECT * FROM hl_checklist_items ORDER BY id').all(),
+  };
   const manifest = {
     schemaVersion,
     counts: {
       users: users.length, notebooks: notebooks.length, notes: notes.length,
       tags: tags.length, noteTags: noteTags.length, versions: versions.length,
       attachments: attachments.length, recoveryCodes: recoveryCodes.length,
+      aiChats: (data.aiChats as any[]).length, aiMessages: (data.aiMessages as any[]).length,
+      hlServers: (data.hlServers as any[]).length, hlIncidents: (data.hlIncidents as any[]).length,
+      hlChecklists: (data.hlChecklists as any[]).length, hlChecklistItems: (data.hlChecklistItems as any[]).length,
     },
     noteChecksums: (notes as any[]).map((n) => ({ id: n.id, sha256: noteChecksum(n) })),
     attachmentChecksums: attachments.map((a) => ({ id: a.id, sha256: a.sha256 })),
@@ -220,8 +230,14 @@ export function verifyPayload(payload: any): { ok: boolean; errors: string[] } {
     users: d.users?.length, notebooks: d.notebooks?.length, notes: d.notes?.length,
     tags: d.tags?.length, noteTags: d.noteTags?.length, versions: d.versions?.length,
     attachments: d.attachments?.length, recoveryCodes: d.recoveryCodes?.length,
+    aiChats: d.aiChats?.length ?? 0, aiMessages: d.aiMessages?.length ?? 0,
+    hlServers: d.hlServers?.length ?? 0, hlIncidents: d.hlIncidents?.length ?? 0,
+    hlChecklists: d.hlChecklists?.length ?? 0, hlChecklistItems: d.hlChecklistItems?.length ?? 0,
   };
   for (const [k, v] of Object.entries(counts)) {
+    // Old backups (schema < 5) have no Phase E counts in the manifest —
+    // skip those keys instead of failing the restore.
+    if (m.counts?.[k] === undefined) continue;
     if (m.counts?.[k] !== v) errors.push(`count mismatch for ${k}: manifest ${m.counts?.[k]} vs data ${v}`);
   }
   const noteById = new Map((m.noteChecksums || []).map((c: any) => [c.id, c.sha256]));
@@ -278,7 +294,7 @@ export function createBackupFromPassphrase(passphrase: string): { fileName: stri
 }
 
 // ---- Restore ----
-const AUTO_INCREMENT_TABLES = ['users', 'sessions', 'notebooks', 'notes', 'tags', 'note_versions', 'attachments', 'recovery_codes', 'totp_challenges'];
+const AUTO_INCREMENT_TABLES = ['users', 'sessions', 'notebooks', 'notes', 'tags', 'note_versions', 'attachments', 'recovery_codes', 'totp_challenges', 'ai_chats', 'ai_messages', 'hl_servers', 'hl_incidents', 'hl_checklists', 'hl_checklist_items'];
 function resetSequences(target: DatabaseSync) {
   // sqlite_sequence has NO unique constraint on name, so ON CONFLICT is
   // invalid here — use UPDATE-then-INSERT instead.
@@ -321,6 +337,12 @@ export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
     target.prepare('DELETE FROM notes').run();
     target.prepare('DELETE FROM notebooks').run();
     target.prepare('DELETE FROM users').run();
+    target.prepare('DELETE FROM ai_messages').run();
+    target.prepare('DELETE FROM ai_chats').run();
+    target.prepare('DELETE FROM hl_checklist_items').run();
+    target.prepare('DELETE FROM hl_checklists').run();
+    target.prepare('DELETE FROM hl_incidents').run();
+    target.prepare('DELETE FROM hl_servers').run();
     target.prepare("DELETE FROM settings WHERE key NOT LIKE 'drive\\_%' ESCAPE '\\'").run();
     const ins = (table: string, cols: string[], rows: any[]) => {
       if (!rows.length) return;
@@ -336,6 +358,14 @@ export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
     ins('attachments', ['id', 'note_id', 'stored_name', 'original_name', 'mime', 'size', 'created_at'], d.attachments);
     ins('recovery_codes', ['id', 'user_id', 'code_hash', 'used', 'created_at'], d.recoveryCodes);
     ins('settings', ['key', 'value'], d.settings);
+    // Phase E tables: old backups (schema < 5) have no such arrays — ins()
+    // no-ops on empty input, so restores stay backward compatible.
+    ins('ai_chats', ['id', 'user_id', 'title', 'created_at', 'updated_at'], d.aiChats || []);
+    ins('ai_messages', ['id', 'chat_id', 'role', 'content', 'sources_json', 'created_at'], d.aiMessages || []);
+    ins('hl_servers', ['id', 'name', 'role', 'host', 'port', 'ssh_user', 'identity_file', 'proxy_command', 'services', 'notes', 'created_at', 'updated_at'], d.hlServers || []);
+    ins('hl_incidents', ['id', 'server_id', 'title', 'description', 'status', 'occurred_at', 'resolved_at', 'created_at'], d.hlIncidents || []);
+    ins('hl_checklists', ['id', 'server_id', 'title', 'created_at'], d.hlChecklists || []);
+    ins('hl_checklist_items', ['id', 'checklist_id', 'label', 'done', 'created_at'], d.hlChecklistItems || []);
     resetSequences(target);
     rebuildBacklinks(target);
     target.prepare("INSERT INTO notes_fts(notes_fts) VALUES('rebuild')").run();

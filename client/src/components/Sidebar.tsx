@@ -66,7 +66,7 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
         <div className="flex items-center gap-2 px-1 pb-3">
           <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
           <span className="font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.6</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.7</span>
         </div>
       )}
       <PrimaryRow onCreateNote={onCreateNote} collapsed={collapsed} />
