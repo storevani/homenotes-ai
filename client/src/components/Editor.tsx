@@ -64,6 +64,22 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
     viewRef.current?.dispatch({ effects: themeComp.current.reconfigure(themeFor(dark)) });
   }, [dark]);
 
+  // Virtual keyboard (mobile): when the visual viewport shrinks, scroll
+  // the cursor back into view. The viewport meta already has
+  // interactive-widget=resizes-content, but the editor lives in an inner
+  // scroll container the browser does not scroll by itself.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const h = () => {
+      const v = viewRef.current;
+      if (!v || !v.hasFocus) return;
+      try { v.dispatch({ effects: EditorView.scrollIntoView(v.state.selection.main.head, { y: 'center' }) }); } catch {}
+    };
+    vv.addEventListener('resize', h);
+    return () => vv.removeEventListener('resize', h);
+  }, []);
+
   // External edits only (note switch, version restore, preview checklist
   // toggle): replace the doc, preserving the cursor position when possible.
   useEffect(() => {

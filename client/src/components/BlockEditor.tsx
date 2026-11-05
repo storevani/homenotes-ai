@@ -97,6 +97,7 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
   const [aiResult, setAiResult] = useState('');
   const [aiAction, setAiAction] = useState('');
   const [copied, setCopied] = useState(false);
+  const [warningsOpen, setWarningsOpen] = useState(false);
 
   // (continued) latest refs for state/callbacks defined below useEditor.
   const slashRef = useRef<typeof slash>(null); slashRef.current = slash;
@@ -172,6 +173,20 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
       },
     },
   }, [extensions]);
+
+  // Virtual keyboard (mobile): when the visual viewport shrinks, scroll
+  // the caret back into view (same rationale as Editor.tsx — the editor
+  // lives in an inner scroll container the browser does not scroll).
+  useEffect(() => {
+    if (!editor) return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const h = () => {
+      try { if (editor.view.hasFocus()) editor.view.dispatch(editor.view.state.tr.scrollIntoView()); } catch {}
+    };
+    vv.addEventListener('resize', h);
+    return () => vv.removeEventListener('resize', h);
+  }, [editor]);
 
   // Load the note once per mount (the parent remounts per note via key).
   useEffect(() => {
@@ -394,12 +409,12 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
       slashMaxH = Math.max(80, Math.min(480, below));
     }
   }
-  const tb = (active: boolean) => `min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg ${active ? 'bg-selected text-accentink' : 'text-muted hover:bg-hover'}`;
+  const tb = (active: boolean) => `min-w-[32px] min-h-[32px] shrink-0 inline-flex items-center justify-center rounded-lg ${active ? 'bg-selected text-accentink' : 'text-muted hover:bg-hover'}`;
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden min-h-0">
       {/* Formatting toolbar */}
-      <div className="flex items-center gap-0.5 px-2 py-1.5 border-b border-line bg-surface shrink-0 overflow-x-auto">
+      <div className="scrollbar-none flex items-center gap-0.5 px-2 py-1.5 border-b border-line bg-surface shrink-0 overflow-x-auto">
         <button type="button" title="In đậm (Ctrl+B)" aria-label="In đậm" className={tb(editor.isActive('bold'))} onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={15} /></button>
         <button type="button" title="In nghiêng (Ctrl+I)" aria-label="In nghiêng" className={tb(editor.isActive('italic'))} onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={15} /></button>
         <button type="button" title="Gạch ngang" aria-label="Gạch ngang" className={tb(editor.isActive('strike'))} onClick={() => editor.chain().focus().toggleStrike().run()}><Strikethrough size={15} /></button>
@@ -428,14 +443,29 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
       </div>
       <input ref={fileRef} type="file" className="hidden" accept="image/*" onChange={async e => { const f = e.target.files?.[0]; if (f) await uploadImage(f); e.target.value = ''; }} />
 
-      {/* Unsupported-syntax warnings (kept, never silently deleted) */}
+      {/* Unsupported-syntax warnings (kept, never silently deleted) —
+          collapsed to one line on purpose (v0.8.1 mobile UX): the full
+          list used to take half the screen on a phone. */}
       {warnings.length > 0 && (
         <div className="mx-3 sm:mx-5 mt-2 rounded-[10px] border border-warning/40 bg-warnings text-xs px-3 py-2 shrink-0">
-          <p className="font-medium flex items-center gap-1.5"><AlertTriangle size={13} /> Một số nội dung được giữ nguyên dạng gốc trong Block Editor:</p>
-          <ul className="mt-1 space-y-0.5 list-disc pl-5">
-            {warnings.map((w, i) => <li key={i}>{w.detail}</li>)}
-          </ul>
-          <p className="mt-1 text-muted">Muốn sửa trực tiếp, chuyển sang chế độ Markdown.</p>
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={13} className="shrink-0" />
+            <p className="flex-1 min-w-0 truncate">
+              {warnings.length === 1 ? warnings[0].detail : `${warnings.length} nội dung được giữ nguyên dạng gốc trong Block Editor.`}
+            </p>
+            <button type="button" onClick={() => setWarningsOpen(o => !o)} aria-expanded={warningsOpen}
+              className="shrink-0 font-medium text-accentink hover:underline">
+              {warningsOpen ? 'Thu gọn' : 'Chi tiết'}
+            </button>
+          </div>
+          {warningsOpen && (
+            <>
+              <ul className="mt-1 space-y-0.5 list-disc pl-5">
+                {warnings.map((w, i) => <li key={i}>{w.detail}</li>)}
+              </ul>
+              <p className="mt-1 text-muted">Muốn sửa trực tiếp, chuyển sang chế độ Markdown.</p>
+            </>
+          )}
         </div>
       )}
 
