@@ -1,0 +1,16 @@
+let csrf = '';
+export function setCsrf(t: string) { csrf = t; }
+export async function api(path: string, opts: RequestInit = {}) {
+  const headers: Record<string, string> = { ...(opts.headers as any || {}) };
+  if (opts.body && !(opts.body instanceof FormData)) headers['Content-Type'] = 'application/json';
+  if (csrf && opts.method && opts.method !== 'GET') headers['X-CSRF-Token'] = csrf;
+  const r = await fetch(path, { ...opts, headers, credentials: 'include' });
+  const text = await r.text();
+  let data: any = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!r.ok) throw new Error((data && data.error) || `HTTP ${r.status}`);
+  return data;
+}
+export const apiGet = (p: string) => api(p);
+export const apiPost = (p: string, body?: any) => api(p, { method: 'POST', body: body ? JSON.stringify(body) : undefined });
+export const apiPut = (p: string, body: any) => api(p, { method: 'PUT', body: JSON.stringify(body) });
+export const apiDel = (p: string) => api(p, { method: 'DELETE' });
