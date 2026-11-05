@@ -37,7 +37,10 @@ function log(msg: string, extra: Record<string, unknown> = {}) {
   console.log(JSON.stringify({ ts: new Date().toISOString(), msg, ...extra }));
 }
 function cookies(res: any, name: string, value: string, maxAge: number) {
-  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  // Secure chỉ bật khi COOKIE_SECURE=1 (deploy sau HTTPS/Traefik). Mặc định TẮT:
+  // cookie Secure bị trình duyệt từ chối qua HTTP thuần (vd. IP LAN 192.168.x.x),
+  // khiến phiên đăng nhập mất ngay sau khi login và mọi API trả 401 (v0.8.1).
+  const secure = process.env.COOKIE_SECURE === '1' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${name}=${encodeURIComponent(value)}; HttpOnly; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`);
 }
 function clearCookie(res: any, name: string) { res.setHeader('Set-Cookie', `${name}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`); }

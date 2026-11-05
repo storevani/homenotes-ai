@@ -10,6 +10,17 @@
 - Volume `homenotes-data` cho `/app/data` (SQLite + attachments).
 - File `.env` từ `.env.example` (không commit `.env`).
 
+## Quy tắc cookie Secure (v0.8.2 — bắt buộc đọc)
+- Server chỉ gắn cờ `Secure` cho cookie phiên khi `COOKIE_SECURE=1`
+  (`server/src/index.ts`, hàm `cookies()`). Mặc định TẮT.
+- Deploy HTTP thuần qua IP LAN (vd. `http://192.168.99.220:3020`): để
+  `COOKIE_SECURE` trống hoặc `=0`. Cookie `Secure` bị trình duyệt từ chối qua
+  HTTP trên origin không phải localhost → đăng nhập xong vẫn 401 ở mọi API
+  (đã xảy ra ở v0.8.1: "Không tạo được ghi chú: unauthorized"). Lưu ý:
+  test trên `127.0.0.1` KHÔNG tái hiện được lỗi này vì localhost được trình
+  duyệt coi là secure context — phải test qua IP/hostname không phải localhost.
+- Chỉ đặt `COOKIE_SECURE=1` khi app chạy sau HTTPS (Traefik + domain).
+
 ## Quy trình deploy (khi được phê duyệt)
 1. SSH kiểm tra: Docker, Compose, tài nguyên, cổng, network, đường dẫn dữ liệu.
 2. `docker compose config` để kiểm tra file compose trước khi up.

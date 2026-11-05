@@ -1,5 +1,14 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.8.2] — 2026-11-05 — Hotfix: cookie Secure làm mất phiên đăng nhập qua HTTP LAN
+> Không migration mới (DB vẫn `user_version` 6). Fix lỗi production: sau khi deploy v0.8.1 lên docker220, đăng nhập xong vẫn báo "Không tạo được ghi chú: unauthorized".
+### Fixed — Cookie `Secure` qua HTTP thuần
+- Nguyên nhân gốc rễ (`server/src/index.ts:40`, hàm `cookies()`): cờ `Secure` được bật khi `NODE_ENV === 'production'` (Dockerfile đặt production). Trình duyệt từ chối lưu/gửi cookie `Secure` qua HTTP thuần trên origin không phải localhost → sau khi đăng nhập, trình duyệt không có cookie `hn_session` → mọi API cần đăng nhập trả 401. Test trên `127.0.0.1` không tái hiện được vì localhost được trình duyệt coi là secure context.
+- Sửa: cờ `Secure` chỉ bật khi `COOKIE_SECURE === '1'` (mặc định TẮT — đúng cho deploy HTTP LAN hiện tại; khi chạy sau HTTPS/Traefik, người vận hành đặt `COOKIE_SECURE=1` trong `.env`). Không hardcode `Secure=false` vĩnh viễn. `clearCookie()` vốn không có `Secure` nên giữ nguyên; đã quét toàn repo, chỉ có đúng một chỗ đặt `Secure`.
+- `.env.example` thêm `COOKIE_SECURE` kèm chú thích; `docs/deployment.md` thêm mục "Quy tắc cookie Secure".
+- Tái hiện trên VM (Playwright + Chromium thật, qua hostname không phải localhost để mô phỏng IP LAN): code cũ — 0 cookie sau đăng nhập, bấm "Ghi chú mới" hiện đúng toast "Không tạo được ghi chú: unauthorized"; code mới — cookie `hn_session` được lưu, tạo ghi chú thành công, đọc lại được.
+- Redeploy docker220 giữ nguyên volume `homenotes-data`: tài khoản `hunter` còn nguyên, `require_2fa = 0`.
+
 ## [0.8.1] — 2026-11-05 — Polish đợt 1 trên nền v0.8.0 (chưa merge, chưa deploy)
 > Nhánh `feature/appflowy-workspace`. Không migration mới (DB vẫn `user_version` 6). Sửa lỗi UI thấy rõ (dropdown Templates trong suốt, render Toggle/Callout, Slash Commands, Mobile UX), thêm gate round-trip nhiều vòng + corpus bảo toàn dữ liệu, và sửa lỗi mất nội dung khi chuyển note (xem docs/TEST-REPORT-v0.8.1.md).
 ### Fixed — Templates dropdown trong suốt (mục 1)
