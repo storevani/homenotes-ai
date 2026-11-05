@@ -17,6 +17,15 @@
 //   password), StrictHostKeyChecking=yes (unknown hosts fail loudly instead
 //   of silently trusting), ConnectTimeout 10s, overall timeout 20s.
 import { execFile } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
+
+// The known_hosts file is resolved explicitly: ssh's default lookup can
+// differ from $HOME when the app runs as another user (e.g. root in a
+// container with HOME=/home/hatch). Env override wins for deployments.
+function knownHostsFile(): string {
+  return process.env.HOMENOTES_SSH_KNOWN_HOSTS || path.join(os.homedir(), '.ssh', 'known_hosts');
+}
 
 export interface HLServer {
   id: number;
@@ -51,11 +60,31 @@ export interface HLCollectResult {
   collectedAt: string;
 }
 
+function sshErrorMessage(err: any, stderr: string): string {
+  // execFile's own error message embeds the FULL ssh command line
+  // (identity file path, ProxyCommand, known_hosts path). Never surface
+  // that to the UI — map to a short, user-actionable message instead.
+  const raw = String(stderr || '').trim();
+  const first = raw.split('\n')[0]?.slice(0, 200) || '';
+  const msg = String(err?.message || '');
+  if (/timed out/i.test(msg)) return 'SSH timeout (20s) — server không phản hồi';
+  if (/Host key verification failed/i.test(raw) || /No .* host key is known/i.test(raw))
+    return 'Host key chưa được xác thực — thêm host key vào known_hosts trước khi thu thập';
+  if (/Connection refused/i.test(raw)) return 'Kết nối bị từ chối — kiểm tra host/port và SSH đang chạy';
+  if (/Connection timed out|Network is unreachable|Temporary failure in name resolution/i.test(raw))
+    return 'Không kết nối được tới host — kiểm tra mạng/host';
+  if (/Permission denied \(publickey/i.test(raw)) return 'SSH từ chối xác thực — kiểm tra user và identity file';
+  if (/No such file or directory/i.test(raw)) return 'Không tìm thấy identity file hoặc ssh binary';
+  if (first) return first;
+  return 'Lỗi SSH (không rõ nguyên nhân)';
+}
+
 function runSsh(s: HLServer, remoteCmd: string, timeoutMs = 20000): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const args: string[] = [
       '-o', 'BatchMode=yes',
       '-o', 'StrictHostKeyChecking=yes',
+      '-o', `UserKnownHostsFile=${knownHostsFile()}`,
       '-o', 'ConnectTimeout=10',
       '-o', 'LogLevel=ERROR',
       '-p', String(s.port || 22),
@@ -65,8 +94,7 @@ function runSsh(s: HLServer, remoteCmd: string, timeoutMs = 20000): Promise<{ st
     args.push(`${s.ssh_user}@${s.host}`, remoteCmd);
     const child = execFile('ssh', args, { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
-        const msg = String((err as any)?.message || err);
-        reject(new Error(msg.includes('timed out') ? 'SSH timeout (20s)' : msg.slice(0, 300)));
+        reject(new Error(sshErrorMessage(err, String(stderr || ''))));
         return;
       }
       resolve({ stdout: String(stdout || ''), stderr: String(stderr || '') });
@@ -119,12 +147,15 @@ function parseDockerPs(out: string): { name: string; image: string; status: stri
 
 // One combined remote command per collection keeps SSH round-trips low.
 // Each section is delimited so a failing section never corrupts the others.
+// The script MUST exit 0 even when a section fails (e.g. `docker ps`
+// exits 1 for accounts without the docker group) — otherwise the whole
+// collection would be discarded along with the good sections.
 const COLLECT_SCRIPT = [
   'echo "==UPTIME=="; uptime 2>&1',
   'echo "==FREE=="; free -m 2>&1',
   'echo "==DF=="; df -h / 2>&1',
-  'echo "==DOCKER=="; docker ps --format "{{.Names}}\\t{{.Image}}\\t{{.Status}}" 2>&1',
-].join('; ');
+  'echo "==DOCKER=="; docker ps --format "{{.Names}}\\t{{.Image}}\\t{{.Status}}" 2>&1 || true',
+].join('; ') + '; true';
 
 export async function collectServer(s: HLServer): Promise<HLCollectResult> {
   const collectedAt = new Date().toISOString();
@@ -159,7 +190,11 @@ export async function collectServer(s: HLServer): Promise<HLCollectResult> {
     metrics.services = [];
     for (const svc of services.slice(0, 8)) {
       try {
-        const r = await runSsh(s, `systemctl is-active ${svc.replace(/[^a-zA-Z0-9@_.-]/g, '')} 2>&1 || docker ps --format '{{.Names}}' 2>/dev/null | grep -qx ${svc.replace(/[^a-zA-Z0-9@_.-]/g, '')} && echo active || echo inactive`);
+        // systemctl prints the state itself; suppress it and echo exactly
+        // one word so the first stdout line is the answer. A service can
+        // also be a Docker container name — check that as a fallback.
+        const safe = svc.replace(/[^a-zA-Z0-9@_.-]/g, '');
+        const r = await runSsh(s, `systemctl is-active ${safe} >/dev/null 2>&1 && echo active || (docker ps --format '{{.Names}}' 2>/dev/null | grep -qx ${safe} && echo active || echo inactive)`);
         const txt = r.stdout.trim().split('\n')[0].trim();
         metrics.services.push({ name: svc, active: txt === 'active' });
       } catch {

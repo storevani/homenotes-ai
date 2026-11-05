@@ -968,10 +968,15 @@ function recordAiCall(userId: number) {
   e.count += 1; e.until = Date.now() + 10 * 60 * 1000; aiCalls.set(userId, e);
 }
 function ragSearch(userId: number, query: string, limit = 5): { id: number; title: string; content: string }[] {
-  const safe = String(query || '').replace(/["*]/g, ' ').split(/\s+/).filter(Boolean).map((t) => `"${t}"`).join(' ');
-  if (!safe) return [];
+  // A natural-language question rarely matches a note on EVERY word, so
+  // RAG uses OR semantics: any matching term counts, FTS5 `rank` orders the
+  // most relevant notes first. (The /api/notes?q= search keeps AND semantics:
+  // it is a keyword search, not a question.)
+  const terms = String(query || '').replace(/["*]/g, ' ').split(/\s+/).filter(Boolean);
+  if (!terms.length) return [];
+  const orQuery = terms.map((t) => `"${t}"`).join(' OR ');
   try {
-    return all<any>(`SELECT n.id, n.title, n.content FROM notes n JOIN notes_fts f ON f.rowid=n.id WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=? ORDER BY rank LIMIT ?`, safe, userId, limit);
+    return all<any>(`SELECT n.id, n.title, n.content FROM notes n JOIN notes_fts f ON f.rowid=n.id WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=? ORDER BY rank LIMIT ?`, orQuery, userId, limit);
   } catch { return []; }
 }
 const AI_ACTIONS = ['summarize', 'spellcheck', 'rewrite', 'translate', 'checklist', 'log'] as const;
