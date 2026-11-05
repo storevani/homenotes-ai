@@ -12,6 +12,7 @@ import MarkdownPreview from './MarkdownPreview';
 import { renderMarkdown } from '../lib/markdown';
 import { IconButton, SegmentedControl, EmptyState } from './ui';
 import IconPicker from './IconPicker';
+import MenuPopover from './MenuPopover';
 import { PageIcon } from './PageIcon';
 
 import { isImageMime } from '../lib/types';
@@ -45,7 +46,9 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   const fileRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuAnchorRef = useRef<HTMLDivElement>(null);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const iconAnchorRef = useRef<HTMLDivElement>(null);
   const [mobilePane, setMobilePane] = useState<'edit' | 'preview'>('edit');
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   useEffect(() => {
@@ -133,13 +136,15 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
           <span className="ml-auto shrink-0">{savePill}</span>
         </div>
         <div className="flex items-center gap-2 mt-1.5">
-          <div className="relative shrink-0">
-            <button type="button" title="Đổi biểu tượng trang" aria-label="Đổi biểu tượng trang"
+          <div className="relative shrink-0" ref={iconAnchorRef}>
+            <button type="button" title="Đổi biểu tượng trang" aria-label="Đổi biểu tượng trang" aria-haspopup="menu" aria-expanded={iconPickerOpen}
               onClick={() => setIconPickerOpen(o => !o)}
               className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover">
               <PageIcon icon={note.icon} size={22} />
             </button>
-            {iconPickerOpen && <IconPicker value={note.icon} onChange={icon => { onChangeIcon(icon); }} onClose={() => setIconPickerOpen(false)} />}
+            <MenuPopover open={iconPickerOpen} anchorEl={iconAnchorRef.current} onClose={() => setIconPickerOpen(false)} align="left" width={300} label="Biểu tượng trang">
+              <IconPicker value={note.icon} onChange={icon => { onChangeIcon(icon); }} onClose={() => setIconPickerOpen(false)} />
+            </MenuPopover>
           </div>
           <input value={draft.title} onChange={e => { setDraft({ ...draft, title: e.target.value }); setDirty(true); }}
             className="flex-1 min-w-0 bg-transparent outline-none font-bold tracking-tight text-xl sm:text-2xl placeholder:text-faint" placeholder="Tiêu đề ghi chú…" aria-label="Tiêu đề ghi chú" />
@@ -147,23 +152,21 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
           <IconButton title={note.is_pinned ? 'Bỏ ghim' : 'Ghim'} onClick={onTogglePin} active={note.is_pinned}><Pin size={17} className={note.is_pinned ? 'text-accent' : ''} /></IconButton>
           <IconButton title="AI Assistant" onClick={onOpenAI}><Sparkles size={17} /></IconButton>
           <IconButton title={focusMode ? 'Thoát Focus Mode (Esc)' : 'Focus Mode'} onClick={onToggleFocus} active={focusMode}>{focusMode ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</IconButton>
-          <div className="relative">
+          <div className="relative" ref={menuAnchorRef}>
             <IconButton title="Menu thao tác" onClick={() => setMenuOpen(o => !o)}><MoreHorizontal size={17} /></IconButton>
-            {menuOpen && (
-              <div className="absolute right-0 top-10 z-30 w-52 rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-fade-in">
-                {note.deleted_at ? (
-                  <>
-                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onRestore(); }}><RotateCcw size={14} /> Khôi phục khỏi thùng rác</button>
-                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-danger hover:bg-dangersoft" onClick={() => { setMenuOpen(false); onRequestDelete(); }}><Trash2 size={14} /> Xóa vĩnh viễn</button>
-                  </>
-                ) : (
-                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onTrash(); }}><Trash2 size={14} /> Chuyển vào thùng rác</button>
-                )}
-                <a href={`/api/notes/${note.id}/export`} className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => setMenuOpen(false)}><Download size={14} /> Export .md</a>
-                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); coverRef.current?.click(); }}><ImagePlus size={14} /> {cover ? 'Đổi ảnh bìa' : 'Thêm ảnh bìa'}</button>
-                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onSaveAsTemplate(); }}><LayoutTemplate size={14} /> Lưu làm mẫu</button>
-              </div>
-            )}
+            <MenuPopover open={menuOpen} anchorEl={menuAnchorRef.current} onClose={() => setMenuOpen(false)} align="right" width={208} label="Menu thao tác">
+              {note.deleted_at ? (
+                <>
+                  <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onRestore(); }}><RotateCcw size={14} /> Khôi phục khỏi thùng rác</button>
+                  <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-danger hover:bg-dangersoft" onClick={() => { setMenuOpen(false); onRequestDelete(); }}><Trash2 size={14} /> Xóa vĩnh viễn</button>
+                </>
+              ) : (
+                <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onTrash(); }}><Trash2 size={14} /> Chuyển vào thùng rác</button>
+              )}
+              <a href={`/api/notes/${note.id}/export`} role="menuitem" className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => setMenuOpen(false)}><Download size={14} /> Export .md</a>
+              <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); coverRef.current?.click(); }}><ImagePlus size={14} /> {cover ? 'Đổi ảnh bìa' : 'Thêm ảnh bìa'}</button>
+              <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onSaveAsTemplate(); }}><LayoutTemplate size={14} /> Lưu làm mẫu</button>
+            </MenuPopover>
           </div>
         </div>
         <div className="flex items-center gap-2 mt-2 flex-wrap">

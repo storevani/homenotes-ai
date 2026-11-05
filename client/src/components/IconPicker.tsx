@@ -3,11 +3,13 @@ import { LUCIDE_PAGE_ICONS, PAGE_EMOJIS, PageIcon } from './PageIcon';
 
 // Page icon picker: a Lucide icon (functional icons everywhere else stay
 // Lucide) or an emoji — emoji are only ever a *page* icon the user picks.
+// Rendered inside MenuPopover (portal), so this root is plain content —
+// the popover provides the surface, border and shadow.
 export default function IconPicker({ value, onChange, onClose }: {
   value: string | null; onChange: (icon: string | null) => void; onClose: () => void;
 }) {
   return (
-    <div className="absolute z-40 mt-1 w-[300px] max-w-[86vw] rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-3 anim-fade-in">
+    <div className="p-2">
       <div className="flex items-center justify-between mb-2">
         <p className="text-sm font-medium">Biểu tượng trang</p>
         <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><X size={15} /></button>

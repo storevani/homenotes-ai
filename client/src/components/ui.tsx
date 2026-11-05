@@ -82,7 +82,7 @@ export function ConfirmDialog({ open, title, body, confirmLabel, danger, onCance
 export function Toast({ msg, kind }: { msg: string; kind?: 'ok' | 'err' }) {
   if (!msg) return null;
   return (
-    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-5 z-[60] anim-fade-in" role="status">
+    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 sm:left-auto sm:translate-x-0 sm:right-5 z-[60] anim-menu-in" role="status">
       <div className="flex items-center gap-2 bg-ink text-bg px-4 py-2.5 rounded-[12px] shadow-[var(--hn-shadow)] text-sm max-w-[92vw]">
         {kind === 'err' ? <AlertTriangle size={16} className="text-warning shrink-0" /> : <CheckCircle2 size={16} className="text-success shrink-0" />}
         <span>{msg}</span>

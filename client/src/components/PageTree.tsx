@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronRight, ChevronDown, Plus, MoreHorizontal } from 'lucide-react';
 import type { TreeNote } from '../lib/types';
 import { PageIcon } from './PageIcon';
+import MenuPopover from './MenuPopover';
 
 type DropTarget = { id: number; pos: 'before' | 'inside' } | null;
 
@@ -27,6 +28,7 @@ export default function PageTree({ notes, selectedId, onSelect, onMove, onCreate
   const [dragId, setDragId] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget>(null);
   const [menuFor, setMenuFor] = useState<number | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const toggle = (id: number) => setCollapsed(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   const sorted = (parentId: number | null) =>
@@ -85,17 +87,16 @@ export default function PageTree({ notes, selectedId, onSelect, onMove, onCreate
               className="min-w-[26px] min-h-[26px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover">
               <Plus size={14} />
             </button>
-            <button type="button" title="Tùy chọn trang" aria-label={`Tùy chọn cho ${n.title}`} onClick={() => setMenuFor(menuFor === n.id ? null : n.id)}
+            <button type="button" title="Tùy chọn trang" aria-label={`Tùy chọn cho ${n.title}`} aria-haspopup="menu" aria-expanded={menuFor === n.id}
+              onClick={e => { setMenuAnchor(e.currentTarget); setMenuFor(menuFor === n.id ? null : n.id); }}
               className="min-w-[26px] min-h-[26px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover relative">
               <MoreHorizontal size={14} />
             </button>
           </span>
-          {menuFor === n.id && (
-            <div className="absolute right-2 z-30 w-44 rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-fade-in">
-              <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuFor(null); onCreateChild(n.id); }}><Plus size={14} /> Trang con mới</button>
-              <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuFor(null); onOpenMoveMenu(n); }}>Di chuyển tới…</button>
-            </div>
-          )}
+          <MenuPopover open={menuFor === n.id} anchorEl={menuAnchor} onClose={() => setMenuFor(null)} align="right" width={176} label={`Tùy chọn trang ${n.title}`}>
+            <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuFor(null); onCreateChild(n.id); }}><Plus size={14} /> Trang con mới</button>
+            <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuFor(null); onOpenMoveMenu(n); }}>Di chuyển tới…</button>
+          </MenuPopover>
         </div>
         {!isCollapsed && rows(n.id, depth + 1)}
       </div>

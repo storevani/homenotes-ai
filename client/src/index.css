@@ -95,6 +95,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @keyframes hn-scale-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
 @keyframes hn-shimmer { from { background-position: -200px 0; } to { background-position: 200px 0; } }
 .anim-fade-in { animation: hn-fade-in 0.2s ease both; }
+/* Menu entrance (v0.8.1): translate-only, NEVER opacity. A fading menu
+   looks transparent over dense sidebar text in its first ~200ms and the
+   fade's `transform` keyframes also clobbered `-translate-x-1/2` on the
+   bubble menu / toast. The standalone `translate` property composes with
+   `transform` instead of overriding it. */
+@keyframes hn-menu-in { from { translate: 0 2px; } to { translate: 0 0; } }
+.anim-menu-in { animation: hn-menu-in .12s ease-out both; }
 .anim-scale-in { animation: hn-scale-in 0.2s ease both; }
 .skeleton {
   background: linear-gradient(90deg, var(--hn-hover) 25%, var(--hn-line) 50%, var(--hn-hover) 75%);

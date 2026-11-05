@@ -394,7 +394,7 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
 
       {/* Slash commands menu */}
       {slash && items.length > 0 && (
-        <div className="fixed z-50 w-[260px] rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-fade-in"
+        <div className="fixed z-50 w-[260px] rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-menu-in"
           style={{ top: slash.top, left: slash.left }}>
           {items.map((item, i) => (
             <button key={item.id} type="button"
@@ -410,7 +410,7 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
 
       {/* Bubble menu (text selection) */}
       {bubble && (
-        <div className="fixed z-50 -translate-x-1/2 flex items-center gap-0.5 rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] px-1 py-1 anim-fade-in"
+        <div className="fixed z-50 -translate-x-1/2 flex items-center gap-0.5 rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] px-1 py-1 anim-menu-in"
           style={{ top: bubble.top, left: Math.max(90, Math.min(bubble.left, window.innerWidth - 90)) }}>
           <button type="button" title="In đậm" aria-label="In đậm (bubble)" className={tb(editor.isActive('bold'))} onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={15} /></button>
           <button type="button" title="In nghiêng" aria-label="In nghiêng (bubble)" className={tb(editor.isActive('italic'))} onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={15} /></button>

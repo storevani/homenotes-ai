@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   NotebookPen, Search, Plus, Folder, FolderOpen, ChevronRight, ChevronDown, MoreHorizontal,
   Star, Pin, Trash2, Clock, FileText, Hash, Shield, Sparkles, Server, HardDrive, X, LogOut, Pencil,
@@ -7,6 +7,7 @@ import {
 import type { Notebook, TagCount, TreeNote, Template } from '../lib/types';
 import { SectionLabel } from './ui';
 import PageTree from './PageTree';
+import MenuPopover from './MenuPopover';
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 
@@ -29,7 +30,9 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
 }) {
   const [collapsedNodes, setCollapsedNodes] = useState<Set<number>>(new Set());
   const [menuFor, setMenuFor] = useState<number | null>(null);
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
   const [newMenuOpen, setNewMenuOpen] = useState(false);
+  const newMenuAnchorRef = useRef<HTMLDivElement>(null);
   const toggleNode = (id: number) => setCollapsedNodes(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   const navItem = (active: boolean) => `w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm ${active ? 'bg-selected text-accentink font-medium' : 'text-ink hover:bg-hover'}`;
@@ -54,17 +57,16 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
             </span>
           </button>
           <div className="relative shrink-0">
-            <button type="button" aria-label={`Tùy chọn cho ${n.title}`} onClick={() => setMenuFor(menuFor === n.id ? null : n.id)}
+            <button type="button" aria-label={`Tùy chọn cho ${n.title}`} aria-haspopup="menu" aria-expanded={menuFor === n.id}
+              onClick={e => { setMenuAnchor(e.currentTarget); setMenuFor(menuFor === n.id ? null : n.id); }}
               className="min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-lg text-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-hover">
               <MoreHorizontal size={15} />
             </button>
-            {menuFor === n.id && (
-              <div className="absolute right-0 top-8 z-30 w-44 rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-fade-in">
-                <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuFor(null); onRenameNotebook(n); }}><Pencil size={14} /> Đổi tên</button>
-                <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-danger hover:bg-dangersoft" onClick={() => { setMenuFor(null); onDeleteNotebook(n); }}><Trash2 size={14} /> Xóa notebook</button>
-              </div>
-            )}
           </div>
+          <MenuPopover open={menuFor === n.id} anchorEl={menuAnchor} onClose={() => setMenuFor(null)} align="right" width={176} label={`Tùy chọn notebook ${n.title}`}>
+            <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuFor(null); onRenameNotebook(n); }}><Pencil size={14} /> Đổi tên</button>
+            <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-danger hover:bg-dangersoft" onClick={() => { setMenuFor(null); onDeleteNotebook(n); }}><Trash2 size={14} /> Xóa notebook</button>
+          </MenuPopover>
         </div>
         {!isCollapsed && (
           <>
@@ -90,36 +92,34 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
           <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8</span>
         </div>
       )}
-      <div className="relative">
+      <div className="relative" ref={newMenuAnchorRef}>
         <div className="flex gap-1.5">
           <button type="button" onClick={onCreateNote} title="Ghi chú mới"
             className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-2 rounded-[10px] bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-medium">
             <Plus size={16} />{!collapsed && 'Ghi chú mới'}
           </button>
-          <button type="button" aria-label="Thêm lựa chọn tạo mới" title="Tạo từ mẫu / trang con"
+          <button type="button" aria-label="Thêm lựa chọn tạo mới" title="Tạo từ mẫu / trang con" aria-haspopup="menu" aria-expanded={newMenuOpen}
             onClick={() => setNewMenuOpen(o => !o)}
             className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-[10px] bg-accent hover:brightness-110 text-white">
             <ChevronDown size={16} />
           </button>
         </div>
-        {newMenuOpen && (
-          <div className="absolute left-0 right-0 top-11 z-30 rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-fade-in">
-            <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateNote(); }}><FileText size={14} /> Ghi chú mới</button>
-            {selectedNoteId !== null && (
-              <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateChildNote(selectedNoteId); }}><FilePlus2 size={14} /> Trang con của ghi chú đang chọn</button>
-            )}
-            <div className="my-1 border-t border-line" />
-            <p className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-muted">Mới từ mẫu</p>
-            {templates.length === 0 && <p className="px-2.5 py-1.5 text-xs text-muted">Chưa có mẫu nào.</p>}
-            {templates.map(t => (
-              <button key={t.id} type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateFromTemplate(t); }}>
-                <LayoutTemplate size={14} className="text-muted shrink-0" /><span className="truncate">{t.title}</span>
-              </button>
-            ))}
-            <div className="my-1 border-t border-line" />
-            <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onOpenTemplates(); }}><LayoutTemplate size={14} /> Quản lý mẫu…</button>
-          </div>
-        )}
+        <MenuPopover open={newMenuOpen} anchorEl={newMenuAnchorRef.current} onClose={() => setNewMenuOpen(false)} align="left" label="Tạo mới">
+          <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateNote(); }}><FileText size={14} /> Ghi chú mới</button>
+          {selectedNoteId !== null && (
+            <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateChildNote(selectedNoteId); }}><FilePlus2 size={14} /> Trang con của ghi chú đang chọn</button>
+          )}
+          <div className="my-1 border-t border-line" />
+          <p className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-muted">Mới từ mẫu</p>
+          {templates.length === 0 && <p className="px-2.5 py-1.5 text-xs text-muted">Chưa có mẫu nào.</p>}
+          {templates.map(t => (
+            <button key={t.id} type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateFromTemplate(t); }}>
+              <LayoutTemplate size={14} className="text-muted shrink-0" /><span className="truncate">{t.title}</span>
+            </button>
+          ))}
+          <div className="my-1 border-t border-line" />
+          <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onOpenTemplates(); }}><LayoutTemplate size={14} /> Quản lý mẫu…</button>
+        </MenuPopover>
       </div>
       <nav aria-label="Điều hướng chính">
         <SectionLabel>Điều hướng</SectionLabel>
