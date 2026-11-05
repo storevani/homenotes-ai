@@ -277,6 +277,20 @@ export default function App() {
     return () => clearTimeout(saveTimer.current);
   }, [draft, dirty]); // eslint-disable-line
 
+  // Flush the pending auto-save before leaving the current note (v0.8.1).
+  // Switching notes cancels the 1200ms auto-save timer (the effect cleanup
+  // above), and the 500ms localStorage backup may not have fired yet — so
+  // edits typed right before a switch were silently lost. The localStorage
+  // write is synchronous and happens FIRST, so even if the network save
+  // fails (offline), the restore banner can offer the draft back on
+  // re-open. Call this in every path that changes `selected`.
+  const flushPendingSave = useCallback(async () => {
+    if (!selected || !dirty) return;
+    try { localStorage.setItem(`hn-draft-${selected.id}`, JSON.stringify({ ...draft, savedAt: Date.now() })); } catch {}
+    clearTimeout(saveTimer.current);
+    try { await saveNote(); } catch {}
+  }, [selected, dirty, draft, saveNote]);
+
   // Global shortcuts: Ctrl/Cmd+K palette, Ctrl/Cmd+S save, Esc exits focus mode / closes drawer.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -342,8 +356,9 @@ export default function App() {
     } catch (err: any) { setSecErr(err.message); }
     finally { setAuthBusy(false); }
   }
-  async function doLogout() { try { await apiPost('/api/logout', {}); } catch {} setUser(null); setSelected(null); }
+  async function doLogout() { await flushPendingSave(); try { await apiPost('/api/logout', {}); } catch {} setUser(null); setSelected(null); }
   async function createNote() {
+    await flushPendingSave();
     try {
       const n = await apiPost('/api/notes', { title: 'Ghi chú mới', content: '', notebook_id: notebookFilter });
       await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo ghi chú');
@@ -351,10 +366,12 @@ export default function App() {
   }
   // AppFlowy workspace: nested pages, templates, icon/cover.
   async function selectNoteById(id: number) {
+    await flushPendingSave();
     try { const n = await apiGet(`/api/notes/${id}`); setSelected(n); setSidebarOpen(false); }
     catch (err: any) { toastMsg('Không mở được ghi chú: ' + err.message, 'err'); }
   }
   async function createChildNote(parentId: number) {
+    await flushPendingSave();
     try {
       const n = await apiPost('/api/notes', { title: 'Trang con mới', content: '', parent_note_id: parentId });
       await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo trang con');
@@ -367,6 +384,7 @@ export default function App() {
     } catch (err: any) { toastMsg('Không di chuyển được: ' + err.message, 'err'); }
   }
   async function createFromTemplate(t: Template) {
+    await flushPendingSave();
     try {
       const n = await apiPost('/api/notes/from-template', { templateId: t.id, notebook_id: notebookFilter });
       await loadNotes(); loadTree(); setSelected(n); toastMsg(`Đã tạo ghi chú từ mẫu “${t.title}”`);
@@ -437,6 +455,7 @@ export default function App() {
   }
   async function doImportMd(file: File) {
     const fd = new FormData(); fd.append('file', file);
+    await flushPendingSave();
     try { const n = await api('/api/import', { method: 'POST', body: fd }); await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã import Markdown'); }
     catch (e: any) { toastMsg('Import lỗi: ' + e.message, 'err'); }
   }
@@ -497,7 +516,7 @@ export default function App() {
     setDirty(true);
   }
   async function trashNote(n: Note) {
-    if (selected?.id === n.id && dirty) { try { await saveNote(); } catch {} }
+    if (selected?.id === n.id) await flushPendingSave();
     try { await apiPost(`/api/notes/${n.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); if (selected?.id === n.id) setSelected(null); loadNotes(); loadTree(); }
     catch (err: any) { toastMsg('Không chuyển được vào thùng rác: ' + err.message, 'err'); }
   }
@@ -576,7 +595,7 @@ export default function App() {
           <>
             <div className={selected ? 'hidden lg:contents' : 'contents'}>
               <NoteList notes={notes} loading={notesLoading} selectedId={selected?.id ?? null} width={noteListWidth}
-                onSelect={n => { setSelected(n); setSidebarOpen(false); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
+                onSelect={n => { selectNoteById(n.id); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
                 onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
                 onTrash={n => trashNote(n)} onCollapse={() => setNoteListCollapsed(true)} />
             </div>
@@ -604,15 +623,15 @@ export default function App() {
             onChangeNotebook={async id => { if (!selected) return; const u = await apiPut(`/api/notes/${selected.id}`, { notebook_id: id }); setSelected(u); loadNotes(); }}
             onToggleFav={() => selected && toggleNoteFlag(selected, 'is_favorite')}
             onTogglePin={() => selected && toggleNoteFlag(selected, 'is_pinned')}
-            onTrash={async () => { if (!selected) return; await saveNote(); await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); setSelected(null); loadNotes(); loadTree(); }}
-            onRestore={async () => { if (!selected) return; await apiPost(`/api/notes/${selected.id}/restore`, {}); toastMsg('Đã khôi phục'); loadNotes(); loadTree(); setSelected(null); }}
+            onTrash={async () => { if (!selected) return; await flushPendingSave(); await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); setSelected(null); loadNotes(); loadTree(); }}
+            onRestore={async () => { if (!selected) return; await flushPendingSave(); await apiPost(`/api/notes/${selected.id}/restore`, {}); toastMsg('Đã khôi phục'); loadNotes(); loadTree(); setSelected(null); }}
             onRequestDelete={() => setConfirm({ type: 'delete-note' })}
             view={view} setView={setView} focusMode={focusMode} onToggleFocus={() => setFocusMode(f => !f)} dark={dark}
             versions={versions} backlinks={backlinks} attachments={attachments} showVersions={showVersions} setShowVersions={setShowVersions}
             onRestoreVersion={async vid => { if (!selected) return; const u = await apiPost(`/api/notes/${selected.id}/versions/${vid}/restore`, {}); setSelected(u); setDraft({ title: u.title, content: u.content, tags: u.tags.join(', ') }); loadMeta(selected.id); setBlockKey(k => k + 1); toastMsg('Đã khôi phục phiên bản'); }}
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
-            onSelectNote={n => { if (n) selectNoteById(n.id); else setSelected(null); }} onCreateNote={createNote} html={html} online={online}
+            onSelectNote={async n => { if (n) selectNoteById(n.id); else { await flushPendingSave(); setSelected(null); } }} onCreateNote={createNote} html={html} online={online}
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
@@ -625,7 +644,7 @@ export default function App() {
       <AIPanel open={aiOpen} onClose={() => setAiOpen(false)} note={selected} notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)}
-        onSelectNote={n => { setSelected(n); setSidebarOpen(false); }} onCreateNote={createNote}
+        onSelectNote={n => { selectNoteById(n.id); }} onCreateNote={createNote}
         onGoFilter={f => { setFilter(f); setNotebookFilter(null); }}
         onGoNotebook={id => { setNotebookFilter(id); setFilter(''); }}
         onSetTheme={setTheme} onOpenSecurity={openSecurity} notebooks={notebooks} />
@@ -692,12 +711,12 @@ export default function App() {
         body="Tắt 2FA sẽ xóa secret và recovery codes, đồng thời đăng xuất tất cả thiết bị (kể cả thiết bị này). Bạn sẽ phải đăng nhập lại."
         confirmLabel="Tắt 2FA" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { setConfirm(null); setSecErr(''); try { const r = await apiPost('/api/2fa/disable', disableForm); if (r.loggedOut) { setUser(null); setSelected(null); setSecurityOpen(false); toastMsg('Đã tắt 2FA, hãy đăng nhập lại.'); } } catch (err: any) { setSecErr(err.message); } }} />
+        onConfirm={async () => { setConfirm(null); setSecErr(''); try { await flushPendingSave(); const r = await apiPost('/api/2fa/disable', disableForm); if (r.loggedOut) { setUser(null); setSelected(null); setSecurityOpen(false); toastMsg('Đã tắt 2FA, hãy đăng nhập lại.'); } } catch (err: any) { setSecErr(err.message); } }} />
       <ConfirmDialog open={confirm?.type === 'logout-all'} title="Đăng xuất tất cả thiết bị?"
         body="Tất cả phiên đăng nhập, kể cả phiên hiện tại, sẽ bị thu hồi. Bạn sẽ phải đăng nhập lại."
         confirmLabel="Đăng xuất tất cả" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { setConfirm(null); try { await apiPost('/api/logout-all', {}); setUser(null); setSelected(null); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }} />
+        onConfirm={async () => { setConfirm(null); try { await flushPendingSave(); await apiPost('/api/logout-all', {}); setUser(null); setSelected(null); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }} />
 
       <Modal open={!!renameNb} onClose={() => setRenameNb(null)} title="Đổi tên notebook">
         <input className={inputCls} value={renameNb?.title ?? ''} onChange={e => renameNb && setRenameNb({ ...renameNb, title: e.target.value })}
