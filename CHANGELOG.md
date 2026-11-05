@@ -1,5 +1,43 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.3.0] — 2026-11-05 — Phase C (local, chưa push, chưa deploy)
+### Added
+- Argon2id cho mật khẩu mới và đổi mật khẩu (m=19456, t=2, p=1); user cũ
+  dùng scrypt (Phase B) khi đăng nhập đúng sẽ tự rehash sang Argon2id;
+  scrypt không còn được ghi mới và sẽ bị gỡ khi không còn row scrypt.
+- TOTP 2FA (otpauth, RFC 6238, tương thích Google/Microsoft Authenticator,
+  2FAS): QR code + secret nhập tay, secret chờ kích hoạt không dùng để
+  đăng nhập, chỉ kích hoạt sau khi nhập đúng mã hiện tại.
+- Login 2 bước: mật khẩu đúng mà chưa có 2FA thì chưa có session; challenge
+  dùng 1 lần, hết hạn 5 phút; chống replay bằng step đã dùng gần nhất;
+  rate limit riêng cho bước 2FA (5 sai / 5 phút -> 429).
+- Recovery codes: 10 mã dùng 1 lần, chỉ hiển thị 1 lần (UI copy/tải txt),
+  chỉ lưu hash SHA-256 có salt riêng; tạo lại sau khi xác thực lại.
+- Tắt/tạo lại 2FA và đổi mật khẩu cần xác thực lại (mật khẩu + mã TOTP hoặc
+  recovery code); tắt 2FA thu hồi mọi session; đổi mật khẩu đăng xuất các
+  phiên khác.
+- Chính sách bắt buộc 2FA cho admin (tài khoản đầu tiên), mặc định TẮT; khi
+  bật, tài khoản chưa có 2FA phải hoàn thành setup 2FA bằng challenge trước
+  khi có session đầy đủ.
+- UI Security Settings: trạng thái 2FA, bật/tắt, recovery codes, đổi mật
+  khẩu, danh sách phiên + đăng xuất tất cả, công tắc chính sách (admin).
+- Migration 002 (`user_version=2`): cột totp, bảng recovery_codes,
+  totp_challenges, settings; giữ nguyên dữ liệu Phase B (đã test migrate
+  từ DB Phase B thật).
+- Test Phase C (`scripts/test-phase-c.mjs` + `scripts/run-phase-c-tests.sh`)
+  và `docs/TEST-REPORT-phase-c.md`; hồi quy smoke Phase B vẫn pass.
+- Dockerfile: bổ sung build tools Alpine cho module native argon2.
+### Chưa làm (không tuyên bố xong)
+- Phase D: Google Drive backup mã hóa + CLI restore + schedule/retention.
+- Phase E: AI Assistant + Homelab monitoring.
+- Docker build chưa test được trên Muse VM (không có Docker); UI trình duyệt
+  thật chưa click thử. Deploy lên docker220: chưa thực hiện, cần phê duyệt
+  riêng của Robert.
+### Lưu ý
+- TOTP secret lưu trong file SQLite: bảo vệ file DB bằng quyền hệ thống và
+  backup mã hóa (Phase D); chưa có mã hóa secret tại chỗ trong Phase C.
+- Git: commit LOCAL trên branch feature/phase-c-2fa; chưa push.
+
 ## [0.2.0] — 2026-11-05 — Phase A + Phase B (local, chưa push, chưa deploy)
 ### Added
 - Phase A: README, AGENTS, ARCHITECTURE, SECURITY, docs/deployment,

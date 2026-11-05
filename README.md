@@ -4,14 +4,19 @@
 Monolith đơn giản, ít tài nguyên: React + TypeScript + Vite + Tailwind (frontend),
 Express + TypeScript + SQLite (node:sqlite) + FTS5 (backend), Docker Compose.
 
-## Trạng thái — Phase A + Phase B (MVP) — 2026-11-05
+## Trạng thái — Phase A + Phase B + Phase C — 2026-11-05
 - ✅ Phase A: kiến trúc, schema, API, docs nền tảng.
 - ✅ Phase B: login, notebooks nhiều cấp, notes CRUD, pin/favorite, tags + lọc,
   trash + restore, editor CodeMirror 6 + live preview + split view, search FTS5,
   backlinks [[...]] cơ bản, version history, upload attachment, import/export
   Markdown, auto-save, dark/light/system theme, responsive.
-- ⏳ Phase C — CHƯA XONG: Argon2id + TOTP 2FA, recovery codes. Phase B dùng
-  scrypt tạm thời, **không tuyên bố 2FA đã xong**.
+- ✅ Phase C: mật khẩu Argon2id (user scrypt cũ tự rehash khi đăng nhập),
+  TOTP 2FA (QR + secret nhập tay, kích hoạt sau khi xác minh mã), login 2
+  bước bằng challenge dùng 1 lần, chống replay và rate limit bước 2FA,
+  10 recovery codes dùng 1 lần (chỉ lưu hash), tắt/tạo lại 2FA cần xác thực
+  lại, đổi mật khẩu, chính sách bắt buộc 2FA (mặc định tắt).
+  Xem `docs/TEST-REPORT-phase-c.md`. Phase C mới ở commit local, chưa push,
+  chưa deploy.
 - ⏳ Phase D — CHƯA XONG: Google Drive backup mã hóa + restore CLI/UI.
   Hiện chỉ có export JSON/ZIP thủ công. **Chưa được coi là disaster recovery.**
 - ⏳ Phase E — CHƯA XONG: AI Assistant, Homelab monitoring. Các nút này trong UI
@@ -45,7 +50,8 @@ docker compose up -d --build
 ## Bảo mật nhanh
 - Session cookie HttpOnly, SameSite=Lax, Secure khi production HTTPS.
 - CSRF token double-check cho mọi mutation.
-- Rate limit login: 5 lần sai / 5 phút / IP+username.
+- Rate limit login: 5 lần sai / 5 phút / IP+username; bước 2FA cũng có rate
+  limit riêng 5 lần sai / 5 phút / IP+user, chống replay mã trong cùng step.
 - Không đăng ký công khai: chỉ setup admin khi chưa có user nào.
 - Upload: allowlist MIME, tối đa 10MB, tên file sanitize, chống path traversal.
 - Markdown render qua DOMPurify, cấm script/iframe/form — chống XSS.

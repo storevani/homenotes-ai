@@ -1,21 +1,64 @@
 # SECURITY.md — HomeNotes AI
 
-## Trạng thái bảo mật hiện tại (Phase B — đọc kỹ giới hạn)
+## Trạng thái bảo mật hiện tại (Phase C — đọc kỹ giới hạn)
+- ✅ Mật khẩu Argon2id (thư viện `argon2`, m=19456 MiB, t=2, p=1). Mật khẩu
+  mới và đổi mật khẩu đều dùng Argon2id. Row scrypt từ Phase B (định dạng
+  `scrypt:salt:hash`) vẫn được chấp nhận để đăng nhập đúng 1 lần rồi tự
+  rehash sang Argon2id trong cùng request; scrypt không bao giờ được ghi
+  mới. Khi không còn row scrypt, đường tương thích này nên được gỡ bỏ.
+- ✅ TOTP 2FA (thư viện `otpauth`, RFC 6238, SHA1, 6 số, 30 giây), tương
+  thích Google Authenticator, Microsoft Authenticator, 2FAS và các app
+  TOTP chuẩn. Setup trả QR code (data URL) + secret nhập tay; secret chờ
+  kích hoạt (`totp_pending_secret`) không dùng để đăng nhập; chỉ sau khi
+  nhập đúng mã hiện tại, secret mới được promote và 2FA mới bật.
+- ✅ Login 2 bước: mật khẩu đúng + đã bật 2FA chỉ trả challenge dùng 1 lần
+  (token ngẫu nhiên 32 byte, chỉ lưu hash SHA-256, hết hạn 5 phút), không
+  cấp session hay cookie trước bước 2. Bước 2 chấp nhận mã TOTP (cửa sổ
+  ±1 step cho lệch giờ) hoặc recovery code chưa dùng.
+- ✅ Chống replay TOTP: mỗi user lưu step đã dùng gần nhất; mã có step
+  bằng hoặc nhỏ hơn step đó bị từ chối, kể cả mã vừa dùng để kích hoạt 2FA.
+- ✅ Chống brute-force: rate limit login 5 sai / 5 phút / IP+username và
+  rate limit riêng cho bước 2FA 5 sai / 5 phút / IP+user (trả 429); challenge
+  bị khóa sau 5 lần sai. Cả hai đều lưu trong bộ nhớ và reset khi restart
+  (giới hạn đã biết, xem bên dưới).
+- ✅ Recovery codes: 10 mã dùng 1 lần khi kích hoạt, chỉ hiển thị 1 lần
+  (UI copy/tải file txt, không lưu localStorage); server chỉ lưu hash
+  SHA-256 với salt riêng từng mã (`sha256:salt:hash`); mã đã dùng không
+  dùng lại được; tạo lại sau khi xác thực lại sẽ vô hiệu bộ cũ ngay.
+- ✅ Tắt/tạo lại 2FA và đổi mật khẩu đều cần xác thực lại: mật khẩu + mã
+  TOTP hoặc recovery code còn hiệu lực. Tắt 2FA xóa secret + recovery codes
+  và thu hồi mọi session (kể cả session hiện tại). Đổi mật khẩu đăng xuất
+  các phiên khác.
+- ✅ Chính sách bắt buộc 2FA: admin (tài khoản đầu tiên) bật/tắt qua
+  `/api/admin/require-2fa`; mặc định TẮT để không khóa user hiện tại. Khi
+  bật, tài khoản chưa có 2FA sau khi nhập đúng mật khẩu sẽ bị buộc vào
+  luồng setup 2FA bằng challenge trước khi có session đầy đủ.
 - ✅ Session cookie HttpOnly, SameSite=Lax, Secure khi NODE_ENV=production
   (đằng sau HTTPS/Traefik). Hết hạn 7 ngày. "Đăng xuất mọi thiết bị" xóa hết
   session của user. Chỉ lưu hash session token.
-- ✅ CSRF token theo session cho mọi mutation (POST/PUT/DELETE, trừ login/setup).
-- ✅ Rate limit login: 5 lần sai / 5 phút cho mỗi IP+username (bộ nhớ trong,
-  reset khi restart — Phase C sẽ dùng store bền vững hơn nếu cần).
+- ✅ CSRF token theo session cho mọi mutation (POST/PUT/DELETE, trừ
+  login/setup). Luồng setup 2FA khi đã đăng nhập cũng kiểm tra CSRF; luồng
+  ép setup (chưa có session) dùng challenge token ngắn hạn làm bearer.
 - ✅ Không đăng ký công khai. Setup admin chỉ khi bảng users trống.
 - ✅ Upload allowlist (png/jpg/gif/webp/pdf/txt/md), tối đa 10MB, sanitize tên,
   chống path traversal khi download (basename + prefix check).
 - ✅ Markdown render qua DOMPurify, cấm script/iframe/form và handler on*.
-- ⚠️ MẬT KHẨU PHASE B DÙNG SCRYPT — đây là giải pháp tạm, được ghi rõ trong
-  code và docs. Phase C BẮT BUỘC chuyển sang Argon2id và bổ sung TOTP 2FA,
-  recovery codes chỉ lưu hash, chống replay/brute-force OTP.
-- ❌ CHƯA CÓ 2FA ở Phase B. Đừng bật "bắt buộc 2FA" hay tuyên bố 2FA hoạt động
-  cho tới khi Phase C được test xong.
+- ✅ Không log secret, token, password, TOTP secret, QR seed, mã TOTP hay
+  recovery codes. Log chỉ ghi dạng JSON có timestamp + message, không ghi
+  nội dung note nhạy cảm.
+
+## Giới hạn còn tồn tại (đọc trước khi dùng production)
+- ⚠️ TOTP secret lưu trong file SQLite (`totp_secret`, `totp_pending_secret`).
+  Ai đọc được file DB sẽ lấy được secret và qua mặt 2FA. Vì vậy: bảo vệ
+  file DB bằng quyền hệ thống (chỉ user chạy app đọc được), không đưa DB
+  lên GitHub hay nơi công khai, và backup ngoài máy phải là backup mã hóa
+  (Phase D). Phase C chưa có mã hóa secret tại chỗ (at-rest encryption);
+  đây là hạng mục hardening cho phase sau, không phải lỗi che giấu.
+- ⚠️ Rate limit lưu trong bộ nhớ: restart server sẽ xóa bộ đếm. Với app
+  single-user sau reverse proxy, rủi ro chấp nhận được ở Phase C; nếu cần
+  bền vững, chuyển sang store trong SQLite.
+- ⚠️ Chưa có WebAuthn/passkeys (chỉ là hướng mở rộng tương lai, không phải
+  tính năng Phase C). Chưa có cảnh báo đăng nhập lạ qua email.
 - ❌ CHƯA CÓ backup mã hóa lên Google Drive (Phase D). Export JSON/ZIP hiện tại
   KHÔNG mã hóa, KHÔNG thay thế disaster recovery.
 
