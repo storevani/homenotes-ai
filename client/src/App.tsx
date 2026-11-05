@@ -284,7 +284,7 @@ export default function App() {
           {theme === 'dark' ? <Moon size={18} /> : theme === 'light' ? <Sun size={18} /> : <Monitor size={18} />}
         </button>
         <span className="text-sm hidden md:inline">👤 {user.username}</span>
-        <button onClick={doLogout} className="text-sm px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200">Đăng xuất</button>
+        <button onClick={doLogout} className="text-sm px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 whitespace-nowrap shrink-0">Đăng xuất</button>
       </header>
 
       <div className="flex-1 flex overflow-hidden">
@@ -365,10 +365,10 @@ export default function App() {
                   )}
                 </div>
               </div>
-              <div className="flex-1 flex overflow-hidden">
-                {(view === 'edit' || view === 'split') && <div className={`${view === 'split' ? 'w-1/2 border-r dark:border-zinc-800' : 'flex-1'} h-full`} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveNote(); } }}><Editor value={draft.content} onChange={v => { setDraft(d => ({ ...d, content: v })); setDirty(true); }} /></div>}
+              <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
+                {(view === 'edit' || view === 'split') && <div className={`${view === 'split' ? 'w-full h-1/2 md:w-1/2 md:h-full border-b md:border-b-0 md:border-r dark:border-zinc-800' : 'flex-1 h-full'}`} onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === 's') { e.preventDefault(); saveNote(); } }}><Editor value={draft.content} onChange={v => { setDraft(d => ({ ...d, content: v })); setDirty(true); }} /></div>}
                 {(view === 'preview' || view === 'split') && (
-                  <div ref={previewRef} className="flex-1 overflow-auto p-5 bg-white dark:bg-zinc-900">
+                  <div ref={previewRef} className={`${view === 'split' ? 'h-1/2 md:h-auto' : ''} flex-1 overflow-auto p-5 bg-white dark:bg-zinc-900`}>
                     <div className="prose max-w-none dark:prose-invert" dangerouslySetInnerHTML={{ __html: html }} />
                     {backlinks.length > 0 && <div className="mt-6 border-t pt-3"><h3 className="font-semibold flex gap-1 items-center"><Link2 size={15} /> Backlinks</h3>{backlinks.map((b: any) => <button key={b.id} className="block text-indigo-600 underline text-sm" onClick={() => setSelected(b)}>{b.title}</button>)}</div>}
                     <p className="text-xs text-zinc-400 mt-4">Ghi chú liên kết [[Tên ghi chú]] sẽ hiện ở Backlinks khi tên trùng khớp.</p>
