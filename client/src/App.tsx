@@ -10,6 +10,8 @@ import CommandPalette from './components/CommandPalette';
 import LoginView from './components/LoginView';
 import SecurityPanel from './components/SecurityPanel';
 import BackupPanel from './components/BackupPanel';
+import AIPanel from './components/AIPanel';
+import HomelabView from './components/HomelabView';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
 import { Menu, Plus, Search, Moon, Sun, Monitor, PanelLeft, LogOut } from 'lucide-react';
 
@@ -103,6 +105,8 @@ export default function App() {
   const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem('hn-sidebar-w') || 252));
   const [noteListWidth, setNoteListWidth] = useState(() => Number(localStorage.getItem('hn-notelist-w') || 320));
   const [noteListCollapsed, setNoteListCollapsed] = useState(false);
+  const [mainView, setMainView] = useState<'notes' | 'homelab'>('notes');
+  const [aiOpen, setAiOpen] = useState(false);
   const saveTimer = useRef<any>(null);
   const toastTimer = useRef<any>(null);
   const saveSeq = useRef(0);
@@ -352,6 +356,14 @@ export default function App() {
     if (selected) { try { localStorage.removeItem(`hn-draft-${selected.id}`); } catch {} }
     setLocalDraft(null);
   }
+  // AI result insertion: the AI panel never writes to a note by itself —
+  // the user chooses append (default) or replace (rewrite/spellcheck).
+  function insertAIResult(text: string, mode: 'append' | 'replace') {
+    if (!selected) { toastMsg('Hãy mở một ghi chú trước', 'err'); return; }
+    const content = mode === 'replace' ? text : (draft.content ? draft.content.replace(/\s+$/, '') + '\n\n' + text : text);
+    setDraft({ ...draft, content });
+    setDirty(true);
+  }
   async function trashNote(n: Note) {
     if (selected?.id === n.id && dirty) { try { await saveNote(); } catch {} }
     try { await apiPost(`/api/notes/${n.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); if (selected?.id === n.id) setSelected(null); loadNotes(); }
@@ -409,7 +421,8 @@ export default function App() {
               width={sidebarCollapsed ? 68 : sidebarWidth}
               onRenameNotebook={nb => setRenameNb({ nb, title: nb.title })}
               onDeleteNotebook={nb => setConfirm({ type: 'delete-notebook', nb })}
-              onOpenBackup={() => setBackupOpen(true)} />
+              onOpenBackup={() => setBackupOpen(true)}
+              onOpenAI={() => setAiOpen(true)} onOpenHomelab={() => setMainView('homelab')} mainView={mainView} onGoNotes={() => setMainView('notes')} />
             <ResizeHandle onResize={dx => {
               if (sidebarCollapsed) return;
               setSidebarWidth(prev => {
@@ -420,6 +433,10 @@ export default function App() {
             }} />
           </>
         )}
+        {mainView === 'homelab' ? (
+          <HomelabView toast={toastMsg} />
+        ) : (
+          <>
         {!focusMode && !noteListCollapsed && (
           <>
             <div className={selected ? 'hidden lg:contents' : 'contents'}>
@@ -461,9 +478,13 @@ export default function App() {
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
             onSelectNote={n => setSelected(n)} onCreateNote={createNote} html={html} online={online}
-            localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} />
+            localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)} />
         </div>
+          </>
+        )}
       </div>
+
+      <AIPanel open={aiOpen} onClose={() => setAiOpen(false)} note={selected} notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)}
         onSelectNote={n => { setSelected(n); setSidebarOpen(false); }} onCreateNote={createNote}

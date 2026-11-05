@@ -1,5 +1,6 @@
 let csrf = '';
 export function setCsrf(t: string) { csrf = t; }
+export function getCsrf(): string { return csrf; }
 export async function api(path: string, opts: RequestInit = {}) {
   const headers: Record<string, string> = { ...(opts.headers as any || {}) };
   if (opts.body && !(opts.body instanceof FormData)) headers['Content-Type'] = 'application/json';

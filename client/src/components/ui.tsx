@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { X, CheckCircle2, AlertTriangle } from 'lucide-react';
 
@@ -42,6 +43,14 @@ export function Field({ label, children }: { label?: string; children: ReactNode
 export const inputCls = 'w-full min-h-[44px] rounded-[10px] border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-faint focus:border-accent focus:outline-none';
 
 export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; wide?: boolean }) {
+  // Esc closes the topmost modal (also lets keyboard users dismiss dialogs
+  // without hunting for the X button).
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', h);
+    return () => window.removeEventListener('keydown', h);
+  }, [open, onClose]);
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 anim-fade-in" onClick={onClose} role="dialog" aria-modal="true">

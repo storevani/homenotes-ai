@@ -10,13 +10,14 @@ type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 
 export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, newNotebook, setNewNotebook, onCreateNotebook,
   filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenSecurity, onImport, user, onLogout,
-  mobileOpen, onCloseMobile, collapsed, width, onRenameNotebook, onDeleteNotebook, onOpenBackup }: {
+  mobileOpen, onCloseMobile, collapsed, width, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI, onOpenHomelab, mainView, onGoNotes }: {
   notebooks: Notebook[]; notebookFilter: number | null; onSelectNotebook: (id: number | null) => void;
   newNotebook: string; setNewNotebook: (v: string) => void; onCreateNotebook: () => void;
   filter: Filter; setFilter: (f: Filter) => void; tags: TagCount[]; tagFilter: string; setTagFilter: (t: string) => void;
   onCreateNote: () => void; onOpenSecurity: () => void; onImport: (f: File) => void;
   user: any; onLogout: () => void; mobileOpen: boolean; onCloseMobile: () => void; collapsed: boolean; width: number;
   onRenameNotebook: (nb: Notebook) => void; onDeleteNotebook: (nb: Notebook) => void; onOpenBackup: () => void;
+  onOpenAI: () => void; onOpenHomelab: () => void; mainView: 'notes' | 'homelab'; onGoNotes: () => void;
 }) {
   const [collapsedNodes, setCollapsedNodes] = useState<Set<number>>(new Set());
   const [menuFor, setMenuFor] = useState<number | null>(null);
@@ -34,7 +35,7 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
               {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
             </button>
           ) : <span className="min-w-[24px]" />}
-          <button type="button" onClick={() => { onSelectNotebook(n.id); setFilter(''); onCloseMobile(); }}
+          <button type="button" onClick={() => { onSelectNotebook(n.id); setFilter(''); onGoNotes(); onCloseMobile(); }}
             className={`flex-1 min-w-0 text-left px-1.5 py-2 text-sm truncate ${notebookFilter === n.id ? 'text-accentink font-medium' : ''}`}
             style={{ paddingLeft: depth * 12 }}>
             <span className="inline-flex items-center gap-2 truncate">
@@ -72,11 +73,11 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
       <PrimaryRow onCreateNote={onCreateNote} collapsed={collapsed} />
       <nav aria-label="Điều hướng chính">
         <SectionLabel>Điều hướng</SectionLabel>
-        <button type="button" className={navItem(notebookFilter === null && filter === '')} onClick={() => { onSelectNotebook(null); setFilter(''); onCloseMobile(); }}><FileText size={16} className="shrink-0 text-muted" />{!collapsed && 'Tất cả ghi chú'}</button>
-        <button type="button" className={navItem(filter === 'recent')} onClick={() => { setFilter('recent'); onCloseMobile(); }}><Clock size={16} className="shrink-0 text-muted" />{!collapsed && 'Gần đây'}</button>
-        <button type="button" className={navItem(filter === 'favorites')} onClick={() => { setFilter('favorites'); onCloseMobile(); }}><Star size={16} className="shrink-0 text-muted" />{!collapsed && 'Yêu thích'}</button>
-        <button type="button" className={navItem(filter === 'pinned')} onClick={() => { setFilter('pinned'); onCloseMobile(); }}><Pin size={16} className="shrink-0 text-muted" />{!collapsed && 'Đã ghim'}</button>
-        <button type="button" className={navItem(filter === 'trash')} onClick={() => { setFilter('trash'); onCloseMobile(); }}><Trash2 size={16} className="shrink-0 text-muted" />{!collapsed && 'Thùng rác'}</button>
+        <button type="button" className={navItem(notebookFilter === null && filter === '')} onClick={() => { onSelectNotebook(null); setFilter(''); onGoNotes(); onCloseMobile(); }}><FileText size={16} className="shrink-0 text-muted" />{!collapsed && 'Tất cả ghi chú'}</button>
+        <button type="button" className={navItem(filter === 'recent')} onClick={() => { setFilter('recent'); onGoNotes(); onCloseMobile(); }}><Clock size={16} className="shrink-0 text-muted" />{!collapsed && 'Gần đây'}</button>
+        <button type="button" className={navItem(filter === 'favorites')} onClick={() => { setFilter('favorites'); onGoNotes(); onCloseMobile(); }}><Star size={16} className="shrink-0 text-muted" />{!collapsed && 'Yêu thích'}</button>
+        <button type="button" className={navItem(filter === 'pinned')} onClick={() => { setFilter('pinned'); onGoNotes(); onCloseMobile(); }}><Pin size={16} className="shrink-0 text-muted" />{!collapsed && 'Đã ghim'}</button>
+        <button type="button" className={navItem(filter === 'trash')} onClick={() => { setFilter('trash'); onGoNotes(); onCloseMobile(); }}><Trash2 size={16} className="shrink-0 text-muted" />{!collapsed && 'Thùng rác'}</button>
       </nav>
       {!collapsed && (
         <>
@@ -103,9 +104,8 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
           </label>
           <a href="/api/export/all" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover">Export tất cả (JSON)</a>
           <a href="/api/export/zip" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover">Export tất cả (ZIP .md)</a>
-          <SectionLabel>Coming soon</SectionLabel>
-          <button type="button" disabled title="Chưa triển khai (Phase E)" className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm text-muted opacity-60 cursor-not-allowed"><Sparkles size={16} /> AI Assistant <span className="ml-auto text-[10px]">Phase E</span></button>
-          <button type="button" disabled title="Chưa triển khai (Phase E)" className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm text-muted opacity-60 cursor-not-allowed"><Server size={16} /> Homelab <span className="ml-auto text-[10px]">Phase E</span></button>
+          <button type="button" onClick={() => { onOpenAI(); onCloseMobile(); }} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover"><Sparkles size={16} className="text-muted shrink-0" /> AI Assistant</button>
+          <button type="button" onClick={() => { onOpenHomelab(); onCloseMobile(); }} className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover ${mainView === 'homelab' ? 'bg-selected text-accentink font-medium' : ''}`}><Server size={16} className="text-muted shrink-0" /> Homelab</button>
           <button type="button" onClick={onOpenBackup} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm text-muted hover:bg-hover"><HardDrive size={16} /> Backup & Restore <span className="ml-auto text-[10px]">Phase D</span></button>
         </>
       )}

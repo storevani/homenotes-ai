@@ -9,7 +9,11 @@ export type ViewMode = 'edit' | 'preview' | 'split';
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 export function fmtRelative(iso: string): string {
-  const d = new Date(iso + 'Z');
+  const s = String(iso || '');
+  // Accept both SQLite datetimes ("2026-11-05 06:16:51", needs 'Z') and ISO
+  // strings that already end in 'Z' (e.g. hl_status.collected_at) — appending
+  // 'Z' to an ISO string makes it unparseable and leaked the raw timestamp.
+  const d = new Date(s.endsWith('Z') || s.includes('T') ? s : s + 'Z');
   if (Number.isNaN(d.getTime())) return iso;
   const diff = Date.now() - d.getTime();
   const min = Math.floor(diff / 60000);

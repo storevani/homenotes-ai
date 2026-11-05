@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Star, Pin, Trash2, RotateCcw, Paperclip, History, Download, Clock, Link2, PenLine,
-  Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff,
+  Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff, Sparkles,
 } from 'lucide-react';
 import type { Note, Notebook, ViewMode, SaveState } from '../lib/types';
 import { fmtDateTime, countWords } from '../lib/types';
@@ -16,7 +16,7 @@ import { isImageMime } from '../lib/types';
 export default function EditorPane({ note, draft, setDraft, setDirty, saveState, lastSaved, onSave, notebooks,
   onChangeNotebook, onToggleFav, onTogglePin, onTrash, onRestore, onRequestDelete, view, setView,
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
-  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask }: {
+  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
   setDirty: (b: boolean) => void; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
@@ -26,7 +26,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   onUploadAttachment: (f: File) => Promise<any>; onDeleteAttachment: (id: number) => void; onSelectNote: (n: any) => void;
   onCreateNote: () => void; html: string; online: boolean;
   localDraft: { title: string; content: string; tags: string; savedAt: number } | null;
-  onRestoreLocalDraft: () => void; onDiscardLocalDraft: () => void; onToggleTask: (index: number) => void;
+  onRestoreLocalDraft: () => void; onDiscardLocalDraft: () => void; onToggleTask: (index: number) => void; onOpenAI: () => void;
 }) {
   const editorRef = useRef<EditorHandle | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -100,6 +100,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
             className="flex-1 min-w-0 bg-transparent outline-none font-bold tracking-tight text-xl sm:text-2xl placeholder:text-faint" placeholder="Tiêu đề ghi chú…" aria-label="Tiêu đề ghi chú" />
           <IconButton title={note.is_favorite ? 'Bỏ yêu thích' : 'Yêu thích'} onClick={onToggleFav} active={note.is_favorite}><Star size={17} className={note.is_favorite ? 'fill-amber-500 text-amber-500' : ''} /></IconButton>
           <IconButton title={note.is_pinned ? 'Bỏ ghim' : 'Ghim'} onClick={onTogglePin} active={note.is_pinned}><Pin size={17} className={note.is_pinned ? 'text-accent' : ''} /></IconButton>
+          <IconButton title="AI Assistant" onClick={onOpenAI}><Sparkles size={17} /></IconButton>
           <IconButton title={focusMode ? 'Thoát Focus Mode (Esc)' : 'Focus Mode'} onClick={onToggleFocus} active={focusMode}>{focusMode ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</IconButton>
           <div className="relative">
             <IconButton title="Menu thao tác" onClick={() => setMenuOpen(o => !o)}><MoreHorizontal size={17} /></IconButton>
