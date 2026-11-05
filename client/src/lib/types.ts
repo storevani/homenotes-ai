@@ -22,7 +22,10 @@ export function fmtRelative(iso: string): string {
   return d.toLocaleDateString('vi-VN');
 }
 export function fmtDateTime(iso: string): string {
-  const d = new Date(iso + 'Z');
+  const s = String(iso || '');
+  // SQLite datetimes ("2026-11-05 06:16:51") need a 'Z' suffix to parse as
+  // UTC; ISO strings already ending in 'Z' (or containing 'T') parse as-is.
+  const d = new Date(s.endsWith('Z') || s.includes('T') ? s : s + 'Z');
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN');
 }
 export function plainPreview(content: string, max = 110): string {

@@ -1,4 +1,4 @@
-import { Shield, KeyRound, HardDrive } from 'lucide-react';
+import { Shield, KeyRound } from 'lucide-react';
 import { Modal, inputCls } from './ui';
 import { RecoveryCodesBlock } from './LoginView';
 import { fmtDateTime } from '../lib/types';
@@ -84,26 +84,6 @@ export default function SecurityPanel({ open, onClose, secStatus, secSessions, s
           </label>
         </div>
       )}
-    </Modal>
-  );
-}
-
-export function BackupPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
-  return (
-    <Modal open={open} onClose={onClose} title={<span className="flex items-center gap-2"><HardDrive size={19} className="text-accent" /> Backup & Restore</span>}>
-      <p className="text-sm text-muted">Google Drive backup mã hóa là tính năng Phase D — hiện chưa triển khai, nên phần này chỉ hiển thị trạng thái thật, không giả vờ đã kết nối.</p>
-      <div className="mt-4 space-y-2 text-sm">
-        <div className="flex justify-between border border-line rounded-[10px] px-3 py-2.5"><span className="text-muted">Kết nối Google Drive</span><b>Chưa kết nối</b></div>
-        <div className="flex justify-between border border-line rounded-[10px] px-3 py-2.5"><span className="text-muted">Lần backup thành công gần nhất</span><b>Chưa có</b></div>
-        <div className="flex justify-between border border-line rounded-[10px] px-3 py-2.5"><span className="text-muted">Lịch tự động / Retention</span><b>Chưa cấu hình</b></div>
-      </div>
-      <div className="flex gap-2 mt-4 flex-wrap">
-        <button type="button" disabled title="Chưa triển khai (Phase D)" className="min-h-[40px] px-4 rounded-[10px] bg-hover text-sm opacity-60 cursor-not-allowed">Backup Now (Phase D)</button>
-        <button type="button" disabled title="Chưa triển khai (Phase D)" className="min-h-[40px] px-4 rounded-[10px] bg-hover text-sm opacity-60 cursor-not-allowed">Restore (Phase D)</button>
-        <a href="/api/export/zip" className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm inline-flex items-center">Export ZIP (.md) — có sẵn</a>
-        <a href="/api/export/all" className="min-h-[40px] px-4 rounded-[10px] bg-hover text-sm inline-flex items-center">Export JSON — có sẵn</a>
-      </div>
-      <p className="text-xs text-muted mt-3">Trong lúc chờ Phase D, hãy dùng Export ZIP/JSON và lưu file đó ở nơi an toàn. Export không mã hóa và không thay thế backup mã hóa lên Drive.</p>
     </Modal>
   );
 }

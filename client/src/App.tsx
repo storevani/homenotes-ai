@@ -8,7 +8,8 @@ import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
 import CommandPalette from './components/CommandPalette';
 import LoginView from './components/LoginView';
-import SecurityPanel, { BackupPanel } from './components/SecurityPanel';
+import SecurityPanel from './components/SecurityPanel';
+import BackupPanel from './components/BackupPanel';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
 import { Menu, Plus, Search, Moon, Sun, Monitor, PanelLeft, LogOut } from 'lucide-react';
 
@@ -480,7 +481,7 @@ export default function App() {
         onChangePassword={async () => { setSecErr(''); try { await apiPost('/api/change-password', { currentPassword: pwForm.current, newPassword: pwForm.next, code: pwForm.code }); setPwForm({ current: '', next: '', code: '' }); setSecMsg('Đã đổi mật khẩu. Các phiên khác đã bị đăng xuất.'); } catch (err: any) { setSecErr(err.message); } }}
         onLogoutAll={() => setConfirm({ type: 'logout-all' })}
         onToggleRequire2fa={async v => { try { const r = await apiPost('/api/admin/require-2fa', { require2fa: v }); setSecStatus((s: any) => ({ ...s, require2fa: r.require2fa })); } catch (err: any) { setSecErr(err.message); } }} />
-      <BackupPanel open={backupOpen} onClose={() => setBackupOpen(false)} />
+      <BackupPanel open={backupOpen} onClose={() => setBackupOpen(false)} toast={toastMsg} />
 
       <ConfirmDialog open={confirm?.type === 'delete-note'} title="Xóa vĩnh viễn ghi chú?"
         body={<>Ghi chú “{selected?.title}” và các file đính kèm của nó sẽ bị xóa vĩnh viễn và không thể khôi phục.</>}
