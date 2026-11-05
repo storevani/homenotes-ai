@@ -29,11 +29,15 @@ import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR, DB_PATH, ATTACH_DIR, db, row, all } from './db.js';
 
 export const BACKUP_FORMAT = 1;
-export const CURRENT_SCHEMA_VERSION = 5;
+// Schema 6 = migration 006 (AppFlowy workspace: nested pages, icon/cover,
+// properties_json, note_templates). Phase E's migration uses 5 for its own
+// tables (ai_chats/ai_messages/hl_*); the merged CURRENT_SCHEMA_VERSION
+// stays >= both. Backups with a newer schemaVersion than this are rejected.
+export const CURRENT_SCHEMA_VERSION = 6;
 export const BACKUP_MAGIC = 'HNB1';
 export const BACKUP_EXT = '.hnbak';
 export const BACKUP_DIR = path.join(DATA_DIR, 'backups');
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.8.0';
 
 export function sha256Hex(data: string | Buffer): string {
   return crypto.createHash('sha256').update(data).digest('hex');
@@ -193,7 +197,8 @@ export function buildBackupPayload(snap: DatabaseSync): any {
     attachments.push({ ...a, sha256: sha256Hex(bytes), base64: bytes.toString('base64') });
   }
   const schemaVersion = (snap.prepare('PRAGMA user_version').get() as any)?.user_version ?? 0;
-  const data = { users, notebooks, notes, tags, noteTags, versions, attachments, recoveryCodes, settings,
+  const templates = snap.prepare('SELECT * FROM note_templates ORDER BY id').all();
+  const data = { users, notebooks, notes, tags, noteTags, versions, attachments, recoveryCodes, settings, templates,
     aiChats: snap.prepare('SELECT * FROM ai_chats ORDER BY id').all(),
     aiMessages: snap.prepare('SELECT * FROM ai_messages ORDER BY id').all(),
     hlServers: snap.prepare('SELECT * FROM hl_servers ORDER BY id').all(),
@@ -210,6 +215,7 @@ export function buildBackupPayload(snap: DatabaseSync): any {
       aiChats: (data.aiChats as any[]).length, aiMessages: (data.aiMessages as any[]).length,
       hlServers: (data.hlServers as any[]).length, hlIncidents: (data.hlIncidents as any[]).length,
       hlChecklists: (data.hlChecklists as any[]).length, hlChecklistItems: (data.hlChecklistItems as any[]).length,
+      templates: templates.length,
     },
     noteChecksums: (notes as any[]).map((n) => ({ id: n.id, sha256: noteChecksum(n) })),
     attachmentChecksums: attachments.map((a) => ({ id: a.id, sha256: a.sha256 })),
@@ -233,6 +239,9 @@ export function verifyPayload(payload: any): { ok: boolean; errors: string[] } {
     aiChats: d.aiChats?.length ?? 0, aiMessages: d.aiMessages?.length ?? 0,
     hlServers: d.hlServers?.length ?? 0, hlIncidents: d.hlIncidents?.length ?? 0,
     hlChecklists: d.hlChecklists?.length ?? 0, hlChecklistItems: d.hlChecklistItems?.length ?? 0,
+    // Templates did not exist before schema 6: old backups legitimately
+    // have no templates count or rows.
+    templates: d.templates?.length ?? 0,
   };
   for (const [k, v] of Object.entries(counts)) {
     // Old backups (schema < 5) have no Phase E counts in the manifest —
@@ -294,7 +303,7 @@ export function createBackupFromPassphrase(passphrase: string): { fileName: stri
 }
 
 // ---- Restore ----
-const AUTO_INCREMENT_TABLES = ['users', 'sessions', 'notebooks', 'notes', 'tags', 'note_versions', 'attachments', 'recovery_codes', 'totp_challenges', 'ai_chats', 'ai_messages', 'hl_servers', 'hl_incidents', 'hl_checklists', 'hl_checklist_items'];
+const AUTO_INCREMENT_TABLES = ['users', 'sessions', 'notebooks', 'notes', 'tags', 'note_versions', 'attachments', 'recovery_codes', 'totp_challenges', 'ai_chats', 'ai_messages', 'hl_servers', 'hl_incidents', 'hl_checklists', 'hl_checklist_items', 'note_templates'];
 function resetSequences(target: DatabaseSync) {
   // sqlite_sequence has NO unique constraint on name, so ON CONFLICT is
   // invalid here — use UPDATE-then-INSERT instead.
@@ -334,6 +343,10 @@ export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
     target.prepare('DELETE FROM note_tags').run();
     target.prepare('DELETE FROM tags').run();
     target.prepare('DELETE FROM attachments').run();
+    // Only clear templates when the backup actually carries them — old
+    // backups (schema < 6) have no templates key; wiping here would delete
+    // the seeded templates on restore.
+    if (d.templates !== undefined) target.prepare('DELETE FROM note_templates').run();
     target.prepare('DELETE FROM notes').run();
     target.prepare('DELETE FROM notebooks').run();
     target.prepare('DELETE FROM users').run();
@@ -344,14 +357,17 @@ export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
     target.prepare('DELETE FROM hl_incidents').run();
     target.prepare('DELETE FROM hl_servers').run();
     target.prepare("DELETE FROM settings WHERE key NOT LIKE 'drive\\_%' ESCAPE '\\'").run();
-    const ins = (table: string, cols: string[], rows: any[]) => {
-      if (!rows.length) return;
+    const ins = (table: string, cols: string[], rows: any[], defaults: Record<string, unknown> = {}) => {
+      if (!rows?.length) return;
       const stmt = target.prepare(`INSERT INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`);
-      for (const r of rows) stmt.run(...cols.map((c) => r[c] ?? null));
+      for (const r of rows) stmt.run(...cols.map((c) => r[c] ?? defaults[c] ?? null));
     };
     ins('users', ['id', 'username', 'email', 'password_hash', 'totp_secret', 'totp_pending_secret', 'totp_enabled', 'totp_last_step', 'created_at'], d.users);
     ins('notebooks', ['id', 'title', 'parent_id', 'user_id', 'created_at', 'updated_at'], d.notebooks);
-    ins('notes', ['id', 'notebook_id', 'title', 'content', 'is_pinned', 'is_favorite', 'deleted_at', 'user_id', 'created_at', 'updated_at'], d.notes);
+    // New columns default safely for pre-schema-6 backups (rows without
+    // them): nested-page fields are null, sort_order 0, properties '{}'.
+    ins('notes', ['id', 'notebook_id', 'parent_note_id', 'title', 'content', 'icon', 'cover_attachment_id', 'sort_order', 'properties_json', 'is_pinned', 'is_favorite', 'deleted_at', 'user_id', 'created_at', 'updated_at'], d.notes, { sort_order: 0, properties_json: '{}' });
+    ins('note_templates', ['id', 'title', 'icon', 'content', 'created_at'], d.templates);
     ins('tags', ['id', 'name'], d.tags);
     ins('note_tags', ['note_id', 'tag_id'], d.noteTags);
     ins('note_versions', ['id', 'note_id', 'title', 'content', 'created_at'], d.versions);

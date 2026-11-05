@@ -242,6 +242,82 @@ CREATE INDEX IF NOT EXISTS idx_ai_messages_chat ON ai_messages(chat_id);
 CREATE INDEX IF NOT EXISTS idx_hl_incidents_server ON hl_incidents(server_id);`);
 }
 
+// Migration 006 (AppFlowy workspace): nested pages + page icon/cover +
+// properties_json for future Database/Kanban prep, and the note_templates
+// table. Additive-only: every new column is nullable or has a default, so
+// existing data is untouched. Guarded by column existence (not only
+// user_version) because Phase E's branch independently uses version 5 for
+// its own migration — on rebase both migrations must run; this one sets the
+// version to 6 so the two markers do not collide.
+const NOTE_TEMPLATES: { title: string; icon: string; content: string }[] = [
+  {
+    title: 'Ghi chú hằng ngày',
+    icon: '📅',
+    content: `# Ghi chú ngày {{date}}\n\n## Hôm nay làm gì\n\n- [ ] \n- [ ] \n\n## Ghi chú nhanh\n\n\n\n## Ngày mai\n\n- [ ] \n`,
+  },
+  {
+    title: 'Nhật ký kỹ thuật',
+    icon: '🔧',
+    content: `# Nhật ký kỹ thuật — {{date}}\n\n## Bối cảnh\n\n\n\n## Đã làm\n\n- \n\n## Vấn đề gặp phải\n\n\n\n## Kết luận\n\n`,
+  },
+  {
+    title: 'Tài liệu cấu hình Linux',
+    icon: '🐧',
+    content: `# Cấu hình: \n\n## Môi trường\n\n- OS: \n- Host: \n\n## Các bước cấu hình\n\n\`\`\`bash\n# lệnh cấu hình\n\`\`\`\n\n## Kiểm tra\n\n\`\`\`bash\n# lệnh kiểm tra\n\`\`\`\n\n## Ghi chú\n\n`,
+  },
+  {
+    title: 'Checklist bảo trì server',
+    icon: '🖥️',
+    content: `# Bảo trì server — {{date}}\n\n## Kiểm tra định kỳ\n\n- [ ] CPU/RAM/disk còn đủ\n- [ ] Kiểm tra log lỗi\n- [ ] Cập nhật package hệ thống\n- [ ] Kiểm tra backup gần nhất\n- [ ] Kiểm tra chứng chỉ SSL\n- [ ] Kiểm tra container đang chạy\n\n## Ghi chú\n\n`,
+  },
+  {
+    title: 'Biên bản sự cố',
+    icon: '🚨',
+    content: `# Sự cố: \n\n- **Thời gian phát hiện:** {{date}}\n- **Hệ thống ảnh hưởng:** \n- **Mức độ:** \n\n## Triệu chứng\n\n\n\n## Nguyên nhân\n\n\n\n## Cách khắc phục\n\n\n\n## Bài học / phòng ngừa\n\n- [ ] \n`,
+  },
+  {
+    title: 'Kế hoạch công việc',
+    icon: '✅',
+    content: `# Kế hoạch tuần {{date}}\n\n## Mục tiêu\n\n1. \n2. \n\n## Công việc\n\n- [ ] \n- [ ] \n\n## Ưu tiên\n\n| Việc | Ưu tiên | Hạn |\n| --- | --- | --- |\n|  | Cao |  |\n`,
+  },
+  {
+    title: 'Tài liệu dự án',
+    icon: '📁',
+    content: `# Dự án: \n\n## Tổng quan\n\n\n\n## Mục tiêu\n\n- \n\n## Kiến trúc\n\n\n\n## Tiến độ\n\n- [ ] \n\n## Tài liệu liên quan\n\n`,
+  },
+  {
+    title: 'Markdown documentation',
+    icon: '📝',
+    content: `# Tiêu đề\n\n## Tổng quan\n\nNội dung giới thiệu ngắn gọn.\n\n## Sử dụng\n\n\`\`\`bash\n# ví dụ lệnh\n\`\`\`\n\n## Tham khảo\n\n- [Liên kết](https://example.com)\n`,
+  },
+];
+function seedTemplates() {
+  const c = row<{ n: number }>('SELECT COUNT(*) n FROM note_templates');
+  if (c && c.n > 0) return;
+  const stmt = db.prepare('INSERT INTO note_templates (title, icon, content) VALUES (?,?,?)');
+  for (const t of NOTE_TEMPLATES) stmt.run(t.title, t.icon, t.content);
+}
+function migrate006() {
+  db.exec('BEGIN');
+  try {
+    if (!hasColumn('notes', 'parent_note_id')) db.exec('ALTER TABLE notes ADD COLUMN parent_note_id INTEGER REFERENCES notes(id) ON DELETE SET NULL');
+    if (!hasColumn('notes', 'icon')) db.exec('ALTER TABLE notes ADD COLUMN icon TEXT');
+    if (!hasColumn('notes', 'cover_attachment_id')) db.exec('ALTER TABLE notes ADD COLUMN cover_attachment_id INTEGER REFERENCES attachments(id) ON DELETE SET NULL');
+    if (!hasColumn('notes', 'sort_order')) db.exec('ALTER TABLE notes ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0');
+    if (!hasColumn('notes', 'properties_json')) db.exec("ALTER TABLE notes ADD COLUMN properties_json TEXT NOT NULL DEFAULT '{}'");
+    db.exec(`CREATE TABLE IF NOT EXISTS note_templates (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  icon TEXT,
+  content TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_notes_parent ON notes(parent_note_id);`);
+    seedTemplates();
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+}
+
 export function migrate() {
   const current = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
   if (current < 1) {
@@ -263,6 +339,14 @@ export function migrate() {
   if (current < 5) {
     migrate005();
     db.exec('PRAGMA user_version = 5;');
+  }
+  // Migration 006 runs when its columns are missing, regardless of the
+  // version marker (see comment above about the Phase E version-5
+  // collision). It is idempotent: re-running on a migrated DB is a no-op.
+  if (!hasColumn('notes', 'parent_note_id')) {
+    migrate006();
+    const cur = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
+    db.exec(`PRAGMA user_version = ${Math.max(cur, 6)};`);
   }
 }
 migrate();

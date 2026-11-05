@@ -113,9 +113,68 @@ function attachmentOf(userId: number, attId: number): any | undefined {
   return row<any>('SELECT a.* FROM attachments a JOIN notes n ON n.id=a.note_id WHERE a.id=? AND n.user_id=?', attId, userId);
 }
 function serializeNote(n: any) {
-  return { ...n, is_pinned: !!n.is_pinned, is_favorite: !!n.is_favorite, tags: noteTags(n.id) };
+  let props: Record<string, unknown> = {};
+  try { const p = JSON.parse(n.properties_json || '{}'); if (p && typeof p === 'object' && !Array.isArray(p)) props = p; } catch {}
+  return {
+    ...n, is_pinned: !!n.is_pinned, is_favorite: !!n.is_favorite, tags: noteTags(n.id),
+    parent_note_id: n.parent_note_id ?? null, icon: n.icon ?? null,
+    cover_attachment_id: n.cover_attachment_id ?? null, sort_order: n.sort_order ?? 0,
+    properties_json: props,
+  };
 }
 function cleanTitle(t: unknown): string { return String(t ?? '').trim().slice(0, 200) || 'Untitled'; }
+function cleanIcon(v: unknown): string | null {
+  const s = String(v ?? '').trim().slice(0, 32);
+  return s || null;
+}
+function cleanProperties(v: unknown): string {
+  // Extended metadata for future Database/Kanban prep. Relational data
+  // (parent, notebook, tags) stays in proper schema columns — never here.
+  if (v === undefined || v === null) return '{}';
+  let obj: any = v;
+  if (typeof v === 'string') { try { obj = JSON.parse(v); } catch { return '{}'; } }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '{}';
+  const s = JSON.stringify(obj);
+  return s.length > 10000 ? '{}' : s;
+}
+// Nested pages (AppFlowy workspace): a note may have a parent note.
+// True when `newParentId` is the note itself or one of its descendants —
+// moving there would create a cycle, so the API must reject it.
+function wouldCycle(userId: number, noteId: number, newParentId: number | null): boolean {
+  if (newParentId === null || newParentId === undefined) return false;
+  if (newParentId === noteId) return true;
+  const sub = all<{ id: number }>(`WITH RECURSIVE sub(id) AS (
+    SELECT ? UNION ALL SELECT n.id FROM notes n JOIN sub s ON n.parent_note_id=s.id WHERE n.user_id=?
+  ) SELECT id FROM sub`, noteId, userId).map(r => r.id);
+  return sub.includes(newParentId);
+}
+// All ids in the subtree rooted at `noteId` (itself included), any trash state.
+function subtreeIds(userId: number, noteId: number): number[] {
+  return all<{ id: number }>(`WITH RECURSIVE sub(id) AS (
+    SELECT ? UNION ALL SELECT n.id FROM notes n JOIN sub s ON n.parent_note_id=s.id WHERE n.user_id=?
+  ) SELECT id FROM sub`, noteId, userId).map(r => r.id);
+}
+// Next sort_order among siblings (children of `parentId` in one notebook),
+// spaced by 1024 so drag-drop moves can land between two siblings.
+function nextSortOrder(userId: number, notebookId: number | null, parentId: number | null): number {
+  const r = row<{ m: number | null }>(
+    'SELECT MAX(sort_order) m FROM notes WHERE user_id=? AND notebook_id IS ? AND parent_note_id IS ? AND deleted_at IS NULL',
+    userId, notebookId, parentId);
+  return (r?.m ?? -1024) + 1024;
+}
+function noteParentChain(userId: number, noteId: number): { id: number; title: string; icon: string | null }[] {
+  const chain: { id: number; title: string; icon: string | null }[] = [];
+  let cur: number | null = noteId;
+  const seen = new Set<number>();
+  while (cur !== null && !seen.has(cur)) {
+    seen.add(cur);
+    const r: any = row('SELECT id, title, icon, parent_note_id FROM notes WHERE id=? AND user_id=?', cur, userId);
+    if (!r) break;
+    chain.unshift({ id: r.id, title: r.title, icon: r.icon ?? null });
+    cur = r.parent_note_id ?? null;
+  }
+  return chain;
+}
 
 // ---- public ----
 app.get('/api/health', (_req, res) => res.json({ ok: true, version: APP_VERSION, db: 'sqlite' }));
@@ -401,6 +460,61 @@ app.delete('/api/notebooks/:id', requireAuth, requireCsrf, (req, res) => {
   res.json({ ok: true });
 });
 
+// ---- templates (AppFlowy workspace) ----
+// Templates are a shared library for this single-household app (no per-user
+// scoping by design — see docs/APPFLOWY-SURVEY.md §4). Content is plain
+// Markdown, so templates never depend on the block editor.
+function fillTemplate(content: string): string {
+  const today = new Date().toISOString().slice(0, 10);
+  return String(content || '').replace(/\{\{\s*date\s*\}\}/g, today);
+}
+app.get('/api/templates', requireAuth, (_req, res) => {
+  res.json(all('SELECT * FROM note_templates ORDER BY title'));
+});
+app.post('/api/templates', requireAuth, requireCsrf, (req, res) => {
+  const a = (req as any).auth as Authed;
+  let title = cleanTitle(req.body?.title);
+  let icon = cleanIcon(req.body?.icon);
+  let content = String(req.body?.content || '');
+  if (req.body?.fromNoteId !== undefined && req.body?.fromNoteId !== null) {
+    const src = noteOf(a.user.id, Number(req.body.fromNoteId));
+    if (!src) return res.status(404).json({ error: 'source note not found' });
+    title = cleanTitle(req.body?.title || src.title);
+    if (req.body?.icon === undefined) icon = cleanIcon(src.icon);
+    content = src.content;
+  }
+  if (!title) return res.status(400).json({ error: 'title required' });
+  const r = db.prepare('INSERT INTO note_templates (title, icon, content) VALUES (?,?,?)').run(title, icon, content);
+  res.status(201).json(row('SELECT * FROM note_templates WHERE id=?', Number(r.lastInsertRowid)));
+});
+app.delete('/api/templates/:id', requireAuth, requireCsrf, (req, res) => {
+  db.prepare('DELETE FROM note_templates WHERE id=?').run(Number(req.params.id));
+  res.json({ ok: true });
+});
+// Create a note from a template: {{date}} is filled with today's date.
+app.post('/api/notes/from-template', requireAuth, requireCsrf, (req, res) => {
+  const a = (req as any).auth as Authed;
+  const t = row<any>('SELECT * FROM note_templates WHERE id=?', Number(req.body?.templateId));
+  if (!t) return res.status(404).json({ error: 'template not found' });
+  let nbId = req.body?.notebook_id ?? null;
+  if (nbId !== null && !notebookOf(a.user.id, nbId)) return res.status(400).json({ error: 'notebook not found' });
+  const parentId = req.body?.parent_note_id ?? null;
+  let parent: any = null;
+  if (parentId !== null && parentId !== undefined) {
+    parent = noteOf(a.user.id, Number(parentId));
+    if (!parent || parent.deleted_at) return res.status(400).json({ error: 'parent note not found' });
+    nbId = parent.notebook_id;
+  }
+  const title = cleanTitle(req.body?.title || t.title);
+  const content = fillTemplate(t.content);
+  const so = nextSortOrder(a.user.id, nbId, parentId ?? null);
+  const r = db.prepare('INSERT INTO notes (notebook_id, parent_note_id, title, content, icon, sort_order, user_id) VALUES (?,?,?,?,?,?,?)')
+    .run(nbId, parentId ?? null, title, content, cleanIcon(t.icon), so, a.user.id);
+  const id = Number(r.lastInsertRowid);
+  refreshBacklinks(id, content, a.user.id);
+  res.status(201).json(serializeNote(row('SELECT * FROM notes WHERE id=?', id)));
+});
+
 // ---- notes (scoped to the caller, v0.5) ----
 app.get('/api/notes', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
@@ -427,6 +541,21 @@ app.get('/api/notes', requireAuth, (req, res) => {
   if (tag) out = out.filter(n => n.tags.includes(tag));
   res.json(out);
 });
+// Lightweight tree payload for the sidebar + breadcrumbs: all live notes.
+// Registered BEFORE /api/notes/:id — Express matches in order, and :id
+// would otherwise swallow the literal "tree" segment.
+app.get('/api/notes/tree', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  res.json(all(`SELECT id, notebook_id, parent_note_id, title, icon, sort_order, is_pinned, is_favorite, updated_at
+    FROM notes WHERE deleted_at IS NULL AND user_id=? ORDER BY sort_order ASC, id ASC LIMIT 1000`, a.user.id)
+    .map((n: any) => ({ ...n, is_pinned: !!n.is_pinned, is_favorite: !!n.is_favorite })));
+});
+app.get('/api/notes/:id/ancestors', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  const id = Number(req.params.id);
+  if (!noteOf(a.user.id, id)) return res.status(404).json({ error: 'not found' });
+  res.json(noteParentChain(a.user.id, id));
+});
 app.get('/api/tags', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
   res.json(all(`SELECT t.name, COUNT(nt.note_id) count FROM tags t
@@ -435,9 +564,21 @@ app.get('/api/tags', requireAuth, (req, res) => {
 });
 app.post('/api/notes', requireAuth, requireCsrf, (req, res) => {
   const a = (req as any).auth as Authed;
-  const nbId = req.body?.notebook_id ?? null;
+  let nbId = req.body?.notebook_id ?? null;
   if (nbId !== null && !notebookOf(a.user.id, nbId)) return res.status(400).json({ error: 'notebook not found' });
-  const r = db.prepare('INSERT INTO notes (notebook_id, title, content, user_id) VALUES (?,?,?,?)').run(nbId, cleanTitle(req.body?.title), String(req.body?.content || ''), a.user.id);
+  // Nested page: the parent must exist, belong to the caller and not be
+  // trashed. The child inherits the parent's notebook (server-enforced) so
+  // notebook filtering and the sidebar tree stay consistent.
+  const parentId = req.body?.parent_note_id ?? null;
+  let parent: any = null;
+  if (parentId !== null && parentId !== undefined) {
+    parent = noteOf(a.user.id, Number(parentId));
+    if (!parent || parent.deleted_at) return res.status(400).json({ error: 'parent note not found' });
+    nbId = parent.notebook_id;
+  }
+  const so = Number.isInteger(req.body?.sort_order) ? req.body.sort_order : nextSortOrder(a.user.id, nbId, parentId ?? null);
+  const r = db.prepare('INSERT INTO notes (notebook_id, parent_note_id, title, content, icon, sort_order, properties_json, user_id) VALUES (?,?,?,?,?,?,?,?)')
+    .run(nbId, parentId ?? null, cleanTitle(req.body?.title), String(req.body?.content || ''), cleanIcon(req.body?.icon), so, cleanProperties(req.body?.properties_json), a.user.id);
   const id = Number(r.lastInsertRowid);
   setTags(id, Array.isArray(req.body?.tags) ? req.body.tags : []);
   refreshBacklinks(id, String(req.body?.content || ''), a.user.id);
@@ -454,15 +595,35 @@ app.put('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
   const id = Number(req.params.id);
   const old = noteOf(a.user.id, id);
   if (!old) return res.status(404).json({ error: 'not found' });
-  const nbId = req.body?.notebook_id !== undefined ? req.body.notebook_id : old.notebook_id;
+  let nbId = req.body?.notebook_id !== undefined ? req.body.notebook_id : old.notebook_id;
   if (nbId !== null && nbId !== undefined && !notebookOf(a.user.id, nbId)) return res.status(400).json({ error: 'notebook not found' });
+  // Nested pages: re-parenting. Cycle-safe, parent must exist and not be
+  // trashed; the note follows its new parent's notebook.
+  let parentId = req.body?.parent_note_id !== undefined ? req.body.parent_note_id : old.parent_note_id;
+  if (parentId !== null && parentId !== undefined) {
+    const parent = noteOf(a.user.id, Number(parentId));
+    if (!parent || parent.deleted_at) return res.status(400).json({ error: 'parent note not found' });
+    if (wouldCycle(a.user.id, id, Number(parentId))) return res.status(400).json({ error: 'cannot move a page into itself or its own descendant' });
+    parentId = Number(parentId);
+    nbId = parent.notebook_id;
+  } else parentId = null;
+  // Cover must be one of this note's own attachments (or null to remove).
+  let coverId = req.body?.cover_attachment_id !== undefined ? req.body.cover_attachment_id : old.cover_attachment_id;
+  if (coverId !== null && coverId !== undefined) {
+    const att = attachmentOf(a.user.id, Number(coverId));
+    if (!att || att.note_id !== id) return res.status(400).json({ error: 'cover attachment not found on this note' });
+    coverId = Number(coverId);
+  } else coverId = null;
   const title = req.body?.title !== undefined ? cleanTitle(req.body.title) : old.title;
   const content = req.body?.content !== undefined ? String(req.body.content) : old.content;
+  const icon = req.body?.icon !== undefined ? cleanIcon(req.body.icon) : (old.icon ?? null);
+  const sortOrder = Number.isInteger(req.body?.sort_order) ? req.body.sort_order : old.sort_order;
+  const propsJson = req.body?.properties_json !== undefined ? cleanProperties(req.body.properties_json) : (old.properties_json ?? '{}');
   db.exec('BEGIN');
   try {
     if (content !== old.content || title !== old.title) db.prepare('INSERT INTO note_versions (note_id, title, content) VALUES (?,?,?)').run(id, old.title, old.content);
-    db.prepare(`UPDATE notes SET notebook_id=?, title=?, content=?, is_pinned=?, is_favorite=?, updated_at=datetime('now') WHERE id=?`)
-      .run(nbId, title, content,
+    db.prepare(`UPDATE notes SET notebook_id=?, parent_note_id=?, title=?, content=?, icon=?, cover_attachment_id=?, sort_order=?, properties_json=?, is_pinned=?, is_favorite=?, updated_at=datetime('now') WHERE id=?`)
+      .run(nbId, parentId, title, content, icon, coverId, sortOrder, propsJson,
         req.body?.is_pinned !== undefined ? (req.body.is_pinned ? 1 : 0) : old.is_pinned,
         req.body?.is_favorite !== undefined ? (req.body.is_favorite ? 1 : 0) : old.is_favorite, id);
     if (Array.isArray(req.body?.tags)) setTags(id, req.body.tags);
@@ -471,25 +632,87 @@ app.put('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
   } catch (e) { db.exec('ROLLBACK'); throw e; }
   res.json(serializeNote(row('SELECT * FROM notes WHERE id=?', id)));
 });
+// Move a page (drag-drop / "Move to"): new parent + position between two
+// siblings. sort_order is recomputed server-side with midpoint spacing; when
+// siblings run out of integer gap they are renormalized to 1024 steps.
+app.post('/api/notes/:id/move', requireAuth, requireCsrf, (req, res) => {
+  const a = (req as any).auth as Authed;
+  const id = Number(req.params.id);
+  const n = noteOf(a.user.id, id);
+  if (!n) return res.status(404).json({ error: 'not found' });
+  const parentId = req.body?.parent_note_id ?? null;
+  let nbId = n.notebook_id;
+  if (parentId !== null && parentId !== undefined) {
+    const parent = noteOf(a.user.id, Number(parentId));
+    if (!parent || parent.deleted_at) return res.status(400).json({ error: 'parent note not found' });
+    if (wouldCycle(a.user.id, id, Number(parentId))) return res.status(400).json({ error: 'cannot move a page into itself or its own descendant' });
+    nbId = parent.notebook_id;
+  }
+  const beforeId = req.body?.before_id ?? null;
+  const afterId = req.body?.after_id ?? null;
+  const siblings = all<{ id: number; sort_order: number }>(
+    'SELECT id, sort_order FROM notes WHERE user_id=? AND notebook_id IS ? AND parent_note_id IS ? AND deleted_at IS NULL AND id<>? ORDER BY sort_order ASC, id ASC',
+    a.user.id, nbId, parentId ?? null, id);
+  const orderOf = (nid: number | null): number | null => {
+    if (nid === null || nid === undefined) return null;
+    const s = siblings.find(x => x.id === Number(nid));
+    return s ? s.sort_order : null;
+  };
+  const beforeOrder = orderOf(beforeId);
+  const afterOrder = orderOf(afterId);
+  let newOrder: number;
+  db.exec('BEGIN');
+  try {
+    if (beforeOrder !== null && afterOrder !== null) {
+      if (afterOrder - beforeOrder < 2) {
+        siblings.forEach((s, i) => db.prepare('UPDATE notes SET sort_order=? WHERE id=?').run((i + 1) * 1024, s.id));
+        const b2 = beforeId !== null ? (siblings.findIndex(x => x.id === Number(beforeId)) + 1) * 1024 : null;
+        const a2 = afterId !== null ? (siblings.findIndex(x => x.id === Number(afterId)) + 1) * 1024 : null;
+        newOrder = b2 !== null && a2 !== null ? Math.floor((b2 + a2) / 2) : (b2 ?? 0) + 512;
+      } else newOrder = Math.floor((beforeOrder + afterOrder) / 2);
+    } else if (beforeOrder !== null) newOrder = beforeOrder - 512 <= 0 ? beforeOrder - 1024 : beforeOrder - 512;
+    else if (afterOrder !== null) newOrder = afterOrder + 1024;
+    else newOrder = (siblings.length ? Math.max(...siblings.map(s => s.sort_order)) : -1024) + 1024;
+    db.prepare('UPDATE notes SET parent_note_id=?, notebook_id=?, sort_order=?, updated_at=datetime(\'now\') WHERE id=?')
+      .run(parentId ?? null, nbId, newOrder, id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  res.json(serializeNote(row('SELECT * FROM notes WHERE id=?', id)));
+});
 app.post('/api/notes/:id/trash', requireAuth, requireCsrf, (req, res) => {
   const a = (req as any).auth as Authed;
-  if (!noteOf(a.user.id, Number(req.params.id))) return res.status(404).json({ error: 'not found' });
-  db.prepare(`UPDATE notes SET deleted_at=datetime('now') WHERE id=?`).run(Number(req.params.id)); res.json({ ok: true });
+  const id = Number(req.params.id);
+  if (!noteOf(a.user.id, id)) return res.status(404).json({ error: 'not found' });
+  // Nested pages: trashing a parent moves the whole subtree to trash, so
+  // the tree stays intact and can be restored together.
+  const ids = subtreeIds(a.user.id, id);
+  db.prepare(`UPDATE notes SET deleted_at=datetime('now') WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
+  res.json({ ok: true, trashed: ids.length });
 });
 app.post('/api/notes/:id/restore', requireAuth, requireCsrf, (req, res) => {
   const a = (req as any).auth as Authed;
-  if (!noteOf(a.user.id, Number(req.params.id))) return res.status(404).json({ error: 'not found' });
-  db.prepare('UPDATE notes SET deleted_at=NULL WHERE id=?').run(Number(req.params.id)); res.json({ ok: true });
+  const id = Number(req.params.id);
+  if (!noteOf(a.user.id, id)) return res.status(404).json({ error: 'not found' });
+  // Restoring a parent restores its whole subtree (including pages that
+  // were individually trashed before the parent — documented behaviour).
+  const ids = subtreeIds(a.user.id, id);
+  db.prepare(`UPDATE notes SET deleted_at=NULL WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
+  res.json({ ok: true, restored: ids.length });
 });
 app.delete('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
   const a = (req as any).auth as Authed;
   const id = Number(req.params.id);
   const n = noteOf(a.user.id, id);
   if (!n) return res.status(404).json({ error: 'not found' });
-  const atts = all<any>('SELECT stored_name FROM attachments WHERE note_id=?', id);
-  db.prepare('DELETE FROM notes WHERE id=? AND deleted_at IS NOT NULL').run(id);
+  // Original semantics: permanent delete is a no-op unless the note is
+  // already in trash (the UI only offers it from trash).
+  if (!n.deleted_at) return res.json({ ok: true, deleted: 0 });
+  // Permanent delete removes the whole subtree and their attachment files.
+  const ids = subtreeIds(a.user.id, id);
+  const atts = all<any>(`SELECT stored_name FROM attachments WHERE note_id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  db.prepare(`DELETE FROM notes WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
   for (const a2 of atts) { try { fs.unlinkSync(path.join(ATTACH_DIR, a2.stored_name)); } catch {} }
-  res.json({ ok: true });
+  res.json({ ok: true, deleted: ids.length });
 });
 app.get('/api/notes/:id/versions', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
