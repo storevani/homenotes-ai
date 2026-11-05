@@ -31,7 +31,7 @@ export default function MarkdownPreview({ html, dark }: { html: string; dark: bo
 
   return (
     <div ref={ref} className="flex-1 overflow-auto bg-surface">
-      <div className="prose max-w-[780px] mx-auto px-5 sm:px-8 py-6" dangerouslySetInnerHTML={{ __html: html }} />
+      <div className="hn-preview prose max-w-[780px] mx-auto px-5 sm:px-8 py-6" dangerouslySetInnerHTML={{ __html: html }} />
       {copied && <span className="sr-only">Đã copy code</span>}
     </div>
   );

@@ -79,7 +79,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
       {/* Header */}
       <div className="px-3 sm:px-5 pt-3 pb-2 border-b border-line bg-surface shrink-0">
         <div className="flex items-center gap-2 text-xs text-muted">
-          {!focusMode && <button type="button" className="lg:hidden inline-flex items-center gap-1 min-h-[32px]" onClick={() => onSelectNote(null)}><ChevronLeft size={14} /> Danh sách</button>}
+          {!focusMode && <button type="button" className="lg:hidden inline-flex items-center gap-1 min-h-[32px] whitespace-nowrap shrink-0" onClick={() => onSelectNote(null)}><ChevronLeft size={14} /> Danh sách</button>}
           <span className="truncate">{nbName} <span className="text-faint">/</span> {note.title}</span>
           <span className="ml-auto shrink-0">{savePill}</span>
         </div>
@@ -113,8 +113,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
           </select>
           <input value={draft.tags} onChange={e => { setDraft({ ...draft, tags: e.target.value }); setDirty(true); }} placeholder="Tags, cách nhau bằng dấu phẩy"
             className="flex-1 min-w-[140px] min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm placeholder:text-faint focus:border-accent focus:outline-none" aria-label="Tags" />
-          <SegmentedControl value={view} onChange={setView} ariaLabel="Chế độ xem"
-            options={[{ value: 'edit', label: 'Editor' }, { value: 'preview', label: 'Preview' }, { value: 'split', label: 'Split' }]} />
+          {(isDesktop || view !== 'split') && (
+            <SegmentedControl value={view} onChange={setView} ariaLabel="Chế độ xem"
+              options={[{ value: 'edit', label: 'Soạn thảo' }, { value: 'preview', label: 'Xem trước' }, { value: 'split', label: 'Chia đôi' }]} />
+          )}
         </div>
         {!isDesktop && view === 'split' && (
           <div className="mt-2">
@@ -163,7 +165,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
         ))}
         <button type="button" onClick={() => setShowVersions(!showVersions)} className="inline-flex items-center gap-1 min-h-[32px]"><History size={13} /> Lịch sử ({versions.length})</button>
         <a href={`/api/notes/${note.id}/export`} className="inline-flex items-center gap-1 text-accentink min-h-[32px]"><Download size={13} /> Export .md</a>
-        <span className="ml-auto hidden sm:inline">Ctrl+S để lưu · Ctrl+K để tìm nhanh</span>
+        <span className="ml-auto hidden xl:inline">Ctrl+S để lưu · Ctrl+K để tìm nhanh</span>
       </div>
       {showVersions && (
         <div className="max-h-48 overflow-auto border-t border-line bg-sidebar p-3 text-sm shrink-0">
