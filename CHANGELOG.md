@@ -1,5 +1,29 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.5.0] — 2026-11-05 — UI/UX Polish, Bug Fix & Security Hardening (local, chưa push, chưa deploy)
+### Security (P0 — 2FA)
+- Code review + test thật chứng minh: tái tạo recovery codes vô hiệu hóa TOÀN BỘ mã cũ (DELETE trước khi INSERT, trong transaction); mã mới chỉ hiển thị một lần, lưu chỉ dạng hash SHA-256 có salt; mã cũ dùng đăng nhập không được nữa sau tái tạo, mã mới dùng được.
+- Rate limit: login bước 1 và bước 2 TOTP đều 5 lần sai / 5 phút; bước 2: lần sai thứ 6 trả 429; challenge TOTP 5 phút, single-use, hủy sau 5 lần sai; không cấp session trước bước 2; TOTP replay protection (cùng mã trong cùng step 30 giây bị từ chối).
+- Tắt 2FA / đổi mật khẩu / đăng xuất tất cả đều thu hồi session cũ (session cũ sau đó 401). Thông báo đăng nhập giống nhau cho sai username và sai password ("invalid credentials") — không tiết lộ tài khoản tồn tại.
+- Sửa 2 bug UI 2FA: toast "Đã tạo tài khoản admin" không còn đọng lại màn hình 2FA (clear khi đổi loginStep); sau khi bắt buộc setup 2FA trong lúc login, Security panel tự mở để người dùng kịp thấy recovery codes. Recovery codes bị xóa khỏi state khi đóng panel + nút "Đã lưu xong".
+- Login/2FA form: loading state chống double-submit, autocomplete (username/current-password/new-password/one-time-code), inputMode numeric cho ô TOTP, paste mã 6 số tự điền, tự focus ô mã khi vào bước 2FA.
+### Fixed (P1 — attachments & ownership)
+- Lỗi thật: mọi file upload đều bị chèn dạng `![...](...)` nên file .txt hiển thị ảnh lỗi. Nay: ảnh → Markdown image, file khác → link thường; preview thay link non-image bằng attachment card (icon theo loại, tên, kích thước, nút Tải xuống), không render `<img>` cho non-image; ảnh legacy bị hỏng cũng được thay bằng card.
+- Sửa bug phát hiện khi xem screenshot: card đính kèm bị lồng nhau sau khi đổi theme (effect chạy lại thay cả link Tải xuống trong card cũ) — nay loại trừ `.hn-attach-dl` khỏi selector.
+- Note-list preview: viết lại `plainPreview` — strip code block, image/link syntax, wiki link, URL trần, đường dẫn `/api/`, dòng phân cách bảng (`---`).
+- Lỗ hổng quyền truy cập: notes/notebooks trước đây không có `user_id` nên tài khoản nào cũng đọc được note/attachment của tài khoản khác. Migration 003 thêm `user_id` cho notes/notebooks, backfill về user đầu tiên, thêm index; mọi endpoint notes/notebooks/tags/versions/backlinks/attachments/import/export đều scope theo người gọi (foreign row trả 404, không lộ sự tồn tại); tạo note trong notebook của người khác trả 400. Đã kiểm chứng migration thật: DB v0.4 nâng lên `user_version=3`, note/attachment cũ còn nguyên, đăng nhập được.
+- Export ZIP nay kèm attachment của từng note dưới `attachments/<noteId>-<tên file>`.
+### Changed (P2–P5 — desktop, mobile, editor, login UI)
+- Desktop: bỏ logo trùng ở header (chỉ sidebar giữ logo); bỏ nút search thừa ở sidebar (header search + Ctrl+K còn lại); tăng tương phản chữ Dark Mode (`--hn-muted` #A1A1AA → #B3B3BA, `--hn-faint` #71717A → #86868F); sidebar và note list resize được bằng kéo thả (sidebar 200–360px, note list 240–480px, lưu localStorage) và thu gọn được (nút collapse + rail mở lại); sửa bug resize chỉ cộng một bước do stale closure.
+- Mobile: viewport `viewport-fit=cover, interactive-widget=resizes-content`; toolbar cuộn ngang một hàng, scrollbar ẩn; editor scrollIntoView dòng đang nhập khi focus/chèn; header luôn 1 hàng 56px ở 360px; không tràn ngang 360/390/430/768/1024.
+- Offline: pill "Ngoại tuyến — chưa đồng bộ" khi mất mạng (navigator.onLine + sự kiện online/offline), tự retry lần lưu đang chờ khi có mạng lại.
+- Editor: sửa bug mất/hỏng nội dung khi gõ nhanh (effect thay toàn bộ doc khi React value stale) — nay chỉ thay doc khi thay đổi từ bên ngoài (đổi note, restore version, toggle checklist), giữ nguyên con trỏ; con trỏ bắt đầu ở cuối tài liệu khi mở note; auto-save có sequence guard (chỉ lần lưu mới nhất cập nhật UI); draft backup localStorage (`hn-draft-<noteId>`, debounce 500ms, xóa sau khi lưu thành công) + banner "Khôi phục nháp / Bỏ qua" khi có nháp mới hơn server — server luôn là source of truth, không áp dụng ngầm.
+- Checklist trong preview nay tương tác được (click đổi `- []` ↔ `- [x]` trong source). Command Palette sửa race focus (focus đồng bộ thay vì setTimeout 30ms).
+- Modal max-height `92dvh`, cuộn nội dung tốt; Security panel inputs có autocomplete; nút copy/tải recovery codes qua Blob/clipboard, không ghi mã vào log/console.
+- `scripts/test-phase-c.mjs` (phase mig): kỳ vọng `user_version` cập nhật 2 → 3 theo migration 003, thêm assert backfill `user_id` cho note legacy.
+### Chưa làm (không tuyên bố xong)
+- Phase D (backup Google Drive mã hóa + CLI restore) và Phase E (AI + Homelab) vẫn chưa triển khai; sort vẫn client-side; Docker build chưa test (Muse VM không có Docker) — Dockerfile + docker-compose đã rà soát sẵn sàng cho build mới (image tag 0.5.0), chưa build/thay thế bản đang chạy; TOTP secret lưu chưa mã hóa trong SQLite; rate limit in-memory, reset khi restart; login rate-limit key gồm username nên có thể bị khóa có chủ đích (đánh đổi theo thiết kế); bundle main chunk ~2.6MB (gzip ~800KB) do Mermaid (cảnh báo Vite đã có từ trước).
+
 ## [0.4.0] — 2026-11-05 — UI Redesign (local, chưa push, chưa deploy)
 ### Changed
 - Viết lại toàn bộ giao diện từ App.tsx nguyên khối thành App Shell +
