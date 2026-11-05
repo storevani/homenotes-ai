@@ -1,0 +1,42 @@
+export type Note = {
+  id: number; notebook_id: number | null; title: string; content: string;
+  is_pinned: boolean; is_favorite: boolean; deleted_at: string | null;
+  created_at: string; updated_at: string; tags: string[];
+};
+export type Notebook = { id: number; title: string; parent_id: number | null };
+export type TagCount = { name: string; count: number };
+export type ViewMode = 'edit' | 'preview' | 'split';
+export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+
+export function fmtRelative(iso: string): string {
+  const d = new Date(iso + 'Z');
+  if (Number.isNaN(d.getTime())) return iso;
+  const diff = Date.now() - d.getTime();
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return 'Vừa xong';
+  if (min < 60) return `${min} phút trước`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} giờ trước`;
+  const day = Math.floor(h / 24);
+  if (day < 7) return `${day} ngày trước`;
+  return d.toLocaleDateString('vi-VN');
+}
+export function fmtDateTime(iso: string): string {
+  const d = new Date(iso + 'Z');
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('vi-VN');
+}
+export function plainPreview(content: string, max = 110): string {
+  const t = content.replace(/```[\s\S]*?```/g, ' ').replace(/[#>*`\[\]()!]/g, ' ').replace(/\s+/g, ' ').trim();
+  return t ? t.slice(0, max) : '— trống —';
+}
+export function countWords(text: string): { words: number; chars: number } {
+  const chars = text.length;
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  return { words, chars };
+}
+export function sortNotes(notes: Note[], sort: 'updated' | 'created' | 'title'): Note[] {
+  const arr = [...notes];
+  if (sort === 'title') return arr.sort((a, b) => a.title.localeCompare(b.title, 'vi'));
+  if (sort === 'created') return arr.sort((a, b) => (b.created_at < a.created_at ? -1 : 1));
+  return arr.sort((a, b) => (b.updated_at < a.updated_at ? -1 : 1));
+}

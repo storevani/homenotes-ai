@@ -1,0 +1,100 @@
+import { useEffect, useRef, useState } from 'react';
+import { Search, Plus, FileText, Folder, Sun, Moon, Monitor, Shield, Trash2, Star, Pin, Clock, X } from 'lucide-react';
+import { apiGet } from '../lib/api';
+import type { Note, Notebook } from '../lib/types';
+import { plainPreview } from '../lib/types';
+
+type Item = { kind: 'action' | 'note' | 'notebook'; id: string; title: string; hint: string; run: () => void };
+
+export default function CommandPalette({ open, onClose, onSelectNote, onCreateNote, onGoFilter, onGoNotebook, onSetTheme, onOpenSecurity, notebooks }: {
+  open: boolean; onClose: () => void; onSelectNote: (n: Note) => void; onCreateNote: () => void;
+  onGoFilter: (f: '' | 'recent' | 'favorites' | 'pinned' | 'trash') => void; onGoNotebook: (id: number | null) => void;
+  onSetTheme: (t: string) => void; onOpenSecurity: () => void; notebooks: Notebook[];
+}) {
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState<Note[]>([]);
+  const [idx, setIdx] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { if (open) { setQ(''); setResults([]); setIdx(0); setTimeout(() => inputRef.current?.focus(), 30); } }, [open ]);
+  useEffect(() => {
+    if (!open || !q.trim()) { setResults([]); return; }
+    const t = setTimeout(async () => {
+      try { const data = await apiGet('/api/notes?q=' + encodeURIComponent(q.trim())); setResults(data.slice(0, 8)); setIdx(0); } catch { setResults([]); }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, open]);
+
+  if (!open) return null;
+  const actions: Item[] = [
+    { kind: 'action', id: 'new', title: 'Tạo ghi chú mới', hint: 'Ctrl+N', run: () => { onCreateNote(); onClose(); } },
+    { kind: 'action', id: 'all', title: 'Đi tới: Tất cả ghi chú', hint: '', run: () => { onGoFilter(''); onClose(); } },
+    { kind: 'action', id: 'recent', title: 'Đi tới: Gần đây', hint: '', run: () => { onGoFilter('recent'); onClose(); } },
+    { kind: 'action', id: 'fav', title: 'Đi tới: Yêu thích', hint: '', run: () => { onGoFilter('favorites'); onClose(); } },
+    { kind: 'action', id: 'pinned', title: 'Đi tới: Đã ghim', hint: '', run: () => { onGoFilter('pinned'); onClose(); } },
+    { kind: 'action', id: 'trash', title: 'Đi tới: Thùng rác', hint: '', run: () => { onGoFilter('trash'); onClose(); } },
+    { kind: 'action', id: 'theme-light', title: 'Theme: Sáng', hint: '', run: () => { onSetTheme('light'); onClose(); } },
+    { kind: 'action', id: 'theme-dark', title: 'Theme: Tối', hint: '', run: () => { onSetTheme('dark'); onClose(); } },
+    { kind: 'action', id: 'theme-system', title: 'Theme: Theo hệ thống', hint: '', run: () => { onSetTheme('system'); onClose(); } },
+    { kind: 'action', id: 'security', title: 'Mở Bảo mật & 2FA', hint: '', run: () => { onOpenSecurity(); onClose(); } },
+  ];
+  const nbItems: Item[] = notebooks.map(nb => ({
+    kind: 'notebook', id: 'nb-' + nb.id, title: `Notebook: ${nb.title}`, hint: '',
+    run: () => { onGoNotebook(nb.id); onClose(); },
+  }));
+  const noteItems: Item[] = results.map(n => ({
+    kind: 'note', id: 'note-' + n.id, title: n.title, hint: plainPreview(n.content, 60),
+    run: () => { onSelectNote(n); onClose(); },
+  }));
+  const all: Item[] = q.trim()
+    ? [...noteItems, ...actions.filter(a => a.title.toLowerCase().includes(q.toLowerCase())), ...nbItems.filter(a => a.title.toLowerCase().includes(q.toLowerCase()))]
+    : [...actions, ...nbItems];
+  const safeIdx = Math.min(idx, Math.max(0, all.length - 1));
+  const iconFor = (it: Item) => {
+    if (it.kind === 'note') return <FileText size={16} className="text-muted shrink-0" />;
+    if (it.kind === 'notebook') return <Folder size={16} className="text-muted shrink-0" />;
+    if (it.id === 'new') return <Plus size={16} className="text-muted shrink-0" />;
+    if (it.id === 'fav') return <Star size={16} className="text-muted shrink-0" />;
+    if (it.id === 'pinned') return <Pin size={16} className="text-muted shrink-0" />;
+    if (it.id === 'trash') return <Trash2 size={16} className="text-muted shrink-0" />;
+    if (it.id === 'recent') return <Clock size={16} className="text-muted shrink-0" />;
+    if (it.id.startsWith('theme-')) return it.id === 'theme-light' ? <Sun size={16} className="text-muted shrink-0" /> : it.id === 'theme-dark' ? <Moon size={16} className="text-muted shrink-0" /> : <Monitor size={16} className="text-muted shrink-0" />;
+    if (it.id === 'security') return <Shield size={16} className="text-muted shrink-0" />;
+    return <Search size={16} className="text-muted shrink-0" />;
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/45 anim-fade-in" onClick={onClose} role="dialog" aria-modal="true" aria-label="Command Palette">
+      <div className="w-full max-w-xl bg-surface rounded-2xl shadow-[var(--hn-shadow)] overflow-hidden anim-scale-in" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2 px-4 border-b border-line">
+          <Search size={18} className="text-muted shrink-0" />
+          <input ref={inputRef} value={q} onChange={e => setQ(e.target.value)} placeholder="Tìm ghi chú, notebook, lệnh…"
+            className="flex-1 min-w-0 h-12 bg-transparent outline-none text-sm placeholder:text-faint"
+            onKeyDown={e => {
+              if (e.key === 'ArrowDown') { e.preventDefault(); setIdx(i => Math.min(i + 1, all.length - 1)); }
+              if (e.key === 'ArrowUp') { e.preventDefault(); setIdx(i => Math.max(i - 1, 0)); }
+              if (e.key === 'Enter' && all[safeIdx]) { e.preventDefault(); all[safeIdx].run(); }
+              if (e.key === 'Escape') onClose();
+            }} />
+          <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><X size={16} /></button>
+        </div>
+        <div className="max-h-[55vh] overflow-y-auto p-2">
+          {all.length === 0 ? (
+            <p className="text-sm text-muted px-3 py-6 text-center">Không tìm thấy gì cho “{q}”.</p>
+          ) : all.map((it, i) => (
+            <button key={it.id} type="button" onMouseEnter={() => setIdx(i)} onClick={() => it.run()}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-left text-sm ${i === safeIdx ? 'bg-selected text-accentink' : 'hover:bg-hover'}`}>
+              {iconFor(it)}
+              <span className="flex-1 min-w-0">
+                <span className="block truncate font-medium">{it.title}</span>
+                {it.hint && <span className="block truncate text-xs text-muted">{it.hint}</span>}
+              </span>
+              {it.hint && it.kind === 'action' && <kbd className="text-[11px] px-1.5 py-0.5 rounded bg-hover text-muted shrink-0">{it.hint}</kbd>}
+            </button>
+          ))}
+        </div>
+        <div className="px-4 py-2 border-t border-line text-[11px] text-faint">↑ ↓ di chuyển · Enter chọn · Esc đóng · Ctrl+K mở lại</div>
+      </div>
+    </div>
+  );
+}

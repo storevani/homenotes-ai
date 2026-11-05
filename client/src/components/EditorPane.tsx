@@ -1,0 +1,182 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  Star, Pin, Trash2, RotateCcw, Paperclip, History, Download, Clock, Link2, PenLine,
+  Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft,
+} from 'lucide-react';
+import type { Note, Notebook, ViewMode, SaveState } from '../lib/types';
+import { fmtDateTime, countWords } from '../lib/types';
+import Editor, { type EditorHandle } from './Editor';
+import MarkdownToolbar, { applyToolbarAction } from './MarkdownToolbar';
+import MarkdownPreview from './MarkdownPreview';
+import { renderMarkdown } from '../lib/markdown';
+import { IconButton, SegmentedControl, EmptyState } from './ui';
+
+export default function EditorPane({ note, draft, setDraft, setDirty, saveState, lastSaved, onSave, notebooks,
+  onChangeNotebook, onToggleFav, onTogglePin, onTrash, onRestore, onRequestDelete, view, setView,
+  focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
+  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html }: {
+  note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
+  setDirty: (b: boolean) => void; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
+  onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
+  onTrash: () => void; onRestore: () => void; onRequestDelete: () => void; view: ViewMode; setView: (v: ViewMode) => void;
+  focusMode: boolean; onToggleFocus: () => void; dark: boolean; versions: any[]; backlinks: any[]; attachments: any[];
+  showVersions: boolean; setShowVersions: (b: boolean) => void; onRestoreVersion: (vid: number) => void;
+  onUploadAttachment: (f: File) => Promise<any>; onDeleteAttachment: (id: number) => void; onSelectNote: (n: any) => void;
+  onCreateNote: () => void; html: string;
+}) {
+  const editorRef = useRef<EditorHandle | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [mobilePane, setMobilePane] = useState<'edit' | 'preview'>('edit');
+  const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
+  useEffect(() => {
+    const h = () => setIsDesktop(window.innerWidth >= 768);
+    window.addEventListener('resize', h); return () => window.removeEventListener('resize', h);
+  }, []);
+  // Ctrl+B / Ctrl+I inside the editor pane.
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (!note) return;
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) { e.preventDefault(); applyToolbarAction(editorRef.current, 'bold'); }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'i' || e.key === 'I')) { e.preventDefault(); applyToolbarAction(editorRef.current, 'italic'); }
+    };
+    window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
+  }, [note]);
+
+  if (!note) {
+    return (
+      <main className="flex-1 flex flex-col overflow-hidden bg-bg">
+        <EmptyState icon={<PenLine size={22} />} title="Chưa chọn ghi chú"
+          body="Chọn một ghi chú trong danh sách, hoặc tạo ghi chú mới để bắt đầu viết."
+          action={<button type="button" onClick={onCreateNote} className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium">Ghi chú mới</button>} />
+      </main>
+    );
+  }
+
+  const nbName = notebooks.find(n => n.id === note.notebook_id)?.title ?? 'Không notebook';
+  const counts = countWords(draft.content);
+  const showEditor = view === 'edit' || (view === 'split' && (isDesktop || mobilePane === 'edit'));
+  const showPreview = view === 'preview' || (view === 'split' && (isDesktop || mobilePane === 'preview'));
+  const savePill = saveState === 'saving'
+    ? <span className="inline-flex items-center gap-1.5 text-xs text-muted"><Loader2 size={13} className="animate-spin" /> Đang lưu…</span>
+    : saveState === 'error'
+      ? <button type="button" onClick={onSave} className="inline-flex items-center gap-1.5 text-xs text-danger font-medium"><AlertTriangle size={13} /> Lưu lỗi — Thử lại</button>
+      : saveState === 'saved'
+        ? <span className="inline-flex items-center gap-1.5 text-xs text-success"><Check size={13} /> Đã lưu{lastSaved ? ` · ${lastSaved}` : ''}</span>
+        : <span className="text-xs text-muted">Chưa lưu…</span>;
+
+  const handleFiles = async (files: FileList | File[]) => {
+    for (const f of Array.from(files)) {
+      const att = await onUploadAttachment(f);
+      if (att) editorRef.current?.insertAtCursor(`\n![${att.original_name}](/api/attachments/${att.id}/download)\n`);
+    }
+  };
+  const onPaste = (e: React.ClipboardEvent) => { const files = e.clipboardData?.files; if (files && files.length > 0) { e.preventDefault(); void handleFiles(files); } };
+  const onDrop = (e: React.DragEvent) => { e.preventDefault(); if (e.dataTransfer.files.length > 0) void handleFiles(e.dataTransfer.files); };
+
+  return (
+    <main className="flex-1 flex flex-col overflow-hidden bg-bg min-w-0">
+      {/* Header */}
+      <div className="px-3 sm:px-5 pt-3 pb-2 border-b border-line bg-surface shrink-0">
+        <div className="flex items-center gap-2 text-xs text-muted">
+          {!focusMode && <button type="button" className="lg:hidden inline-flex items-center gap-1 min-h-[32px]" onClick={() => onSelectNote(null)}><ChevronLeft size={14} /> Danh sách</button>}
+          <span className="truncate">{nbName} <span className="text-faint">/</span> {note.title}</span>
+          <span className="ml-auto shrink-0">{savePill}</span>
+        </div>
+        <div className="flex items-center gap-2 mt-1.5">
+          <input value={draft.title} onChange={e => { setDraft({ ...draft, title: e.target.value }); setDirty(true); }}
+            className="flex-1 min-w-0 bg-transparent outline-none font-bold tracking-tight text-xl sm:text-2xl placeholder:text-faint" placeholder="Tiêu đề ghi chú…" aria-label="Tiêu đề ghi chú" />
+          <IconButton title={note.is_favorite ? 'Bỏ yêu thích' : 'Yêu thích'} onClick={onToggleFav} active={note.is_favorite}><Star size={17} className={note.is_favorite ? 'fill-amber-500 text-amber-500' : ''} /></IconButton>
+          <IconButton title={note.is_pinned ? 'Bỏ ghim' : 'Ghim'} onClick={onTogglePin} active={note.is_pinned}><Pin size={17} className={note.is_pinned ? 'text-accent' : ''} /></IconButton>
+          <IconButton title={focusMode ? 'Thoát Focus Mode (Esc)' : 'Focus Mode'} onClick={onToggleFocus} active={focusMode}>{focusMode ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</IconButton>
+          <div className="relative">
+            <IconButton title="Menu thao tác" onClick={() => setMenuOpen(o => !o)}><MoreHorizontal size={17} /></IconButton>
+            {menuOpen && (
+              <div className="absolute right-0 top-10 z-30 w-52 rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-fade-in">
+                {note.deleted_at ? (
+                  <>
+                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onRestore(); }}><RotateCcw size={14} /> Khôi phục khỏi thùng rác</button>
+                    <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-danger hover:bg-dangersoft" onClick={() => { setMenuOpen(false); onRequestDelete(); }}><Trash2 size={14} /> Xóa vĩnh viễn</button>
+                  </>
+                ) : (
+                  <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onTrash(); }}><Trash2 size={14} /> Chuyển vào thùng rác</button>
+                )}
+                <a href={`/api/notes/${note.id}/export`} className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => setMenuOpen(false)}><Download size={14} /> Export .md</a>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-2 mt-2 flex-wrap">
+          <select value={note.notebook_id ?? ''} onChange={e => onChangeNotebook(e.target.value ? Number(e.target.value) : null)} aria-label="Chọn notebook"
+            className="min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm focus:border-accent focus:outline-none max-w-[180px]">
+            <option value="">Không notebook</option>{notebooks.map(nb => <option key={nb.id} value={nb.id}>{nb.title}</option>)}
+          </select>
+          <input value={draft.tags} onChange={e => { setDraft({ ...draft, tags: e.target.value }); setDirty(true); }} placeholder="Tags, cách nhau bằng dấu phẩy"
+            className="flex-1 min-w-[140px] min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm placeholder:text-faint focus:border-accent focus:outline-none" aria-label="Tags" />
+          <SegmentedControl value={view} onChange={setView} ariaLabel="Chế độ xem"
+            options={[{ value: 'edit', label: 'Editor' }, { value: 'preview', label: 'Preview' }, { value: 'split', label: 'Split' }]} />
+        </div>
+        {!isDesktop && view === 'split' && (
+          <div className="mt-2">
+            <SegmentedControl value={mobilePane} onChange={setMobilePane} ariaLabel="Chế độ xem trên điện thoại"
+              options={[{ value: 'edit', label: 'Soạn thảo' }, { value: 'preview', label: 'Xem trước' }]} />
+          </div>
+        )}
+      </div>
+
+      {/* Toolbar (editor only) */}
+      {showEditor && <MarkdownToolbar editorRef={editorRef} onPickImage={() => fileRef.current?.click()} />}
+      <input ref={fileRef} type="file" className="hidden" accept="image/*,.pdf,.txt,.md" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} />
+
+      {/* Body */}
+      <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
+        <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
+          {showEditor && (
+            <div className={`${view === 'split' && isDesktop ? 'w-1/2 border-r border-line' : 'flex-1'} h-full min-w-0`}>
+              <Editor ref={editorRef} value={draft.content} dark={dark} onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
+            </div>
+          )}
+          {showPreview && (
+            <div className={`${view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
+              <MarkdownPreview html={html} dark={dark} />
+              {backlinks.length > 0 && (
+                <div className="border-t border-line bg-surface px-5 py-3 shrink-0">
+                  <h3 className="font-semibold text-sm flex gap-1.5 items-center"><Link2 size={15} /> Backlinks</h3>
+                  {backlinks.map((b: any) => <button key={b.id} type="button" className="block text-accentink underline text-sm mt-1" onClick={() => onSelectNote(b)}>{b.title}</button>)}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Footer */}
+      <div className="border-t border-line bg-surface px-3 sm:px-5 py-2 flex items-center gap-3 flex-wrap text-xs text-muted shrink-0">
+        <span>{counts.words} từ · {counts.chars} ký tự</span>
+        <span className="inline-flex items-center gap-1"><Clock size={12} /> Tạo {fmtDateTime(note.created_at)}</span>
+        <label className="inline-flex items-center gap-1 cursor-pointer text-accentink font-medium min-h-[32px]"><Paperclip size={13} /> Đính kèm ({attachments.length})<input type="file" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} /></label>
+        {attachments.map((a: any) => (
+          <span key={a.id} className="inline-flex items-center gap-1 bg-hover rounded-full px-2 py-1 text-xs">
+            <a href={`/api/attachments/${a.id}/download`} className="underline truncate max-w-[140px]">{a.original_name}</a>
+            <button type="button" aria-label={`Xóa đính kèm ${a.original_name}`} onClick={() => onDeleteAttachment(a.id)} className="min-w-[20px] min-h-[20px]">×</button>
+          </span>
+        ))}
+        <button type="button" onClick={() => setShowVersions(!showVersions)} className="inline-flex items-center gap-1 min-h-[32px]"><History size={13} /> Lịch sử ({versions.length})</button>
+        <a href={`/api/notes/${note.id}/export`} className="inline-flex items-center gap-1 text-accentink min-h-[32px]"><Download size={13} /> Export .md</a>
+        <span className="ml-auto hidden sm:inline">Ctrl+S để lưu · Ctrl+K để tìm nhanh</span>
+      </div>
+      {showVersions && (
+        <div className="max-h-48 overflow-auto border-t border-line bg-sidebar p-3 text-sm shrink-0">
+          <p className="font-semibold mb-1">Version history — snapshot lưu khi nội dung/tiêu đề thay đổi:</p>
+          {versions.length === 0 && <p className="text-muted">Chưa có phiên bản cũ.</p>}
+          {versions.map((v: any) => (
+            <div key={v.id} className="flex justify-between gap-2 py-1.5 border-b border-line">
+              <span className="truncate">{v.title} — {fmtDateTime(v.created_at)}</span>
+              <button type="button" className="text-accentink shrink-0 font-medium" onClick={() => onRestoreVersion(v.id)}>Khôi phục</button>
+            </div>
+          ))}
+        </div>
+      )}
+    </main>
+  );
+}

@@ -1,37 +1,114 @@
-import { useEffect, useRef } from 'react';
-import { EditorState } from '@codemirror/state';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { EditorState, Compartment } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
+import { closeBrackets } from '@codemirror/autocomplete';
+import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
 
-export default function Editor({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const ref = useRef<HTMLDivElement>(null);
+export type EditorHandle = {
+  focus: () => void;
+  insertAtCursor: (text: string) => void;
+  wrapSelection: (before: string, after?: string, placeholder?: string) => void;
+  prefixLines: (fn: (line: string, i: number) => string) => void;
+  wrapBlock: (before: string, after: string) => void;
+};
+
+function themeFor(dark: boolean) {
+  return EditorView.theme({
+    '&': { height: '100%', background: 'transparent', color: dark ? '#F4F4F5' : '#18181B' },
+    '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: '14px', lineHeight: '1.75' },
+    '.cm-content': { caretColor: dark ? '#A99BFF' : '#6D5DF6' },
+    '.cm-cursor': { borderLeftColor: dark ? '#A99BFF' : '#6D5DF6' },
+    '.cm-activeLine': { background: dark ? 'rgba(255,255,255,0.04)' : 'rgba(109,93,246,0.06)' },
+    '.cm-selectionBackground': { background: dark ? 'rgba(139,124,255,0.3)' : 'rgba(109,93,246,0.2)' },
+  });
+}
+
+const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean }>(function Editor({ value, onChange, dark }, ref) {
+  const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const themeComp = useRef(new Compartment());
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
+
   useEffect(() => {
-    if (!ref.current) return;
+    if (!hostRef.current) return;
     const view = new EditorView({
       state: EditorState.create({
         doc: value,
         extensions: [
           markdown(),
+          syntaxHighlighting(defaultHighlightStyle),
+          closeBrackets(),
           EditorView.lineWrapping,
+          themeComp.current.of(themeFor(dark)),
           EditorView.updateListener.of(u => { if (u.docChanged) onChangeRef.current(u.state.doc.toString()); }),
           keymap.of([{ key: 'Tab', run: (v) => { v.dispatch(v.state.replaceSelection('  ')); return true; } }]),
-          EditorView.theme({ '&': { height: '100%' }, '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, monospace', fontSize: '14px' } }),
         ],
       }),
-      parent: ref.current,
+      parent: hostRef.current,
     });
     viewRef.current = view;
     return () => view.destroy();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // External value change (note switch / version restore): replace doc if different
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: themeComp.current.reconfigure(themeFor(dark)) });
+  }, [dark]);
+
   useEffect(() => {
     const v = viewRef.current;
     if (v && v.state.doc.toString() !== value) {
       v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value } });
     }
   }, [value]);
-  return <div ref={ref} className="h-full overflow-auto bg-white dark:bg-zinc-900" />;
-}
+
+  useImperativeHandle(ref, () => ({
+    focus: () => viewRef.current?.focus(),
+    insertAtCursor: (text: string) => {
+      const v = viewRef.current; if (!v) return;
+      const { from, to } = v.state.selection.main;
+      v.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
+      v.focus();
+    },
+    wrapSelection: (before: string, after = before, placeholder = '') => {
+      const v = viewRef.current; if (!v) return;
+      const { from, to } = v.state.selection.main;
+      if (from === to) {
+        const ins = before + placeholder + after;
+        v.dispatch({ changes: { from, insert: ins }, selection: { anchor: from + before.length, head: from + before.length + placeholder.length } });
+      } else {
+        const sel = v.state.doc.sliceString(from, to);
+        v.dispatch({ changes: { from, to, insert: before + sel + after }, selection: { anchor: from + before.length, head: to + before.length } });
+      }
+      v.focus();
+    },
+    prefixLines: (fn: (line: string, i: number) => string) => {
+      const v = viewRef.current; if (!v) return;
+      const doc = v.state.doc;
+      const { from, to } = v.state.selection.main;
+      const startLine = doc.lineAt(from).number;
+      const endLine = doc.lineAt(to).number;
+      const changes: { from: number; to: number; insert: string }[] = [];
+      for (let ln = startLine, i = 0; ln <= endLine; ln++, i++) {
+        const line = doc.line(ln);
+        changes.push({ from: line.from, to: line.to, insert: fn(line.text, i) });
+      }
+      v.dispatch({ changes });
+      v.focus();
+    },
+    wrapBlock: (before: string, after: string) => {
+      const v = viewRef.current; if (!v) return;
+      const { from, to } = v.state.selection.main;
+      const sel = v.state.doc.sliceString(from, to);
+      const ins = sel ? `${before}\n${sel}\n${after}` : `${before}\n\n${after}`;
+      const pos = sel ? from : from + before.length + 1;
+      v.dispatch({ changes: { from, to, insert: ins }, selection: { anchor: pos } });
+      v.focus();
+    },
+  }));
+
+  return <div ref={hostRef} className="h-full overflow-auto bg-surface" />;
+});
+
+export default Editor;
