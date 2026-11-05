@@ -128,6 +128,23 @@ INSERT OR IGNORE INTO settings (key, value) VALUES ('require_2fa', '0');
 `);
 }
 
+// Migration 003 (v0.5): per-user ownership of notes/notebooks. Before v0.5
+// notes had no owner, so ANY logged-in account could read/download every
+// note and attachment. Existing rows are backfilled to the first user
+// (the admin); new rows always record their creator. Attachment access is
+// then checked through the owning note.
+function migrate003() {
+  if (!hasColumn('notes', 'user_id')) db.exec('ALTER TABLE notes ADD COLUMN user_id INTEGER REFERENCES users(id)');
+  if (!hasColumn('notebooks', 'user_id')) db.exec('ALTER TABLE notebooks ADD COLUMN user_id INTEGER REFERENCES users(id)');
+  const first = row<{ id: number }>('SELECT id FROM users ORDER BY id ASC LIMIT 1');
+  if (first) {
+    db.prepare('UPDATE notes SET user_id=? WHERE user_id IS NULL').run(first.id);
+    db.prepare('UPDATE notebooks SET user_id=? WHERE user_id IS NULL').run(first.id);
+  }
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_notes_user ON notes(user_id);
+CREATE INDEX IF NOT EXISTS idx_notebooks_user ON notebooks(user_id);`);
+}
+
 export function migrate() {
   const current = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
   if (current < 1) {
@@ -137,6 +154,10 @@ export function migrate() {
   if (current < 2) {
     migrate002();
     db.exec('PRAGMA user_version = 2;');
+  }
+  if (current < 3) {
+    migrate003();
+    db.exec('PRAGMA user_version = 3;');
   }
 }
 migrate();
