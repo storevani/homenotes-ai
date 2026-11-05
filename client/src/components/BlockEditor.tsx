@@ -5,18 +5,51 @@
 // just by opening them (programmatic setContent is suppressed from
 // onChange; only user transactions emit).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useEditor, EditorContent } from '@tiptap/react';
+import { useEditor, EditorContent, ReactNodeViewRenderer, NodeViewContent, NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import {
   Bold, Italic, Strikethrough, Code, Heading1, Heading2, Heading3,
   List, ListOrdered, ListTodo, Quote, Code2, Table as TableIcon, Image as ImageIcon,
-  Minus, MessageSquareQuote, ChevronDown, Undo2, Redo2, Link2, GripVertical,
+  Minus, MessageSquareQuote, ChevronDown, ChevronRight, Undo2, Redo2, Link2, GripVertical,
   Plus, Sparkles, AlertTriangle, X, Copy, Check,
 } from 'lucide-react';
 import {
   createBlockEditorExtensions, splitFrontmatter, joinFrontmatter, detectUnsupported,
+  Toggle,
   type UnsupportedWarning,
 } from '../lib/blockEditor';
 import { api, apiGet } from '../lib/api';
+
+// Toggle node view (v0.8.1): the native <details> cannot be opened by
+// clicking inside ProseMirror, so in v0.8 a toggle's body was hidden AND
+// unreachable in block mode. The node view renders its own header — a
+// disclosure button plus an editable summary input — and an editable body.
+// The node itself (name, attrs, markdown I/O) is unchanged, so round-trip
+// serialization is identical; only the editor DOM differs. In the editor
+// the toggle starts OPEN so its content is visible and editable; the
+// collapsed state belongs to the Markdown Preview (native <details>).
+function ToggleView({ node, updateAttributes }: NodeViewProps) {
+  const [open, setOpen] = useState(true);
+  const [summary, setSummary] = useState<string>(node.attrs.summary ?? '');
+  useEffect(() => { setSummary(node.attrs.summary ?? ''); }, [node.attrs.summary]);
+  const commit = (v: string) => { if (v !== (node.attrs.summary ?? '')) updateAttributes({ summary: v }); };
+  return (
+    <NodeViewWrapper className="hn-toggle-node">
+      <div className="hn-toggle-head" contentEditable={false}>
+        <button type="button" aria-label={open ? 'Thu gọn toggle' : 'Mở rộng toggle'} aria-expanded={open}
+          onClick={() => setOpen(o => !o)}>
+          {open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        </button>
+        <input aria-label="Tiêu đề toggle" value={summary} placeholder="Tiêu đề toggle…"
+          onChange={e => setSummary(e.target.value)}
+          onBlur={() => commit(summary)}
+          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); e.stopPropagation(); }} />
+      </div>
+      <div className="hn-toggle-body" style={{ display: open ? undefined : 'none' }} contentEditable={open ? undefined : false}>
+        <NodeViewContent />
+      </div>
+    </NodeViewWrapper>
+  );
+}
 
 type SlashItem = { id: string; label: string; hint: string; icon: React.ReactNode; run: (ed: any) => void };
 
@@ -63,7 +96,16 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
   // through this ref at event time.
   const moveBlockRef = useRef<(from: number, to: number) => void>(() => {});
 
-  const extensions = useMemo(() => createBlockEditorExtensions(), []);
+  // The Toggle node gets a NodeView (editable summary + open/close) only
+  // in the editor component — createBlockEditorExtensions() (used by the
+  // round-trip test too) keeps the plain node, so the gate still measures
+  // the same markdown I/O.
+  const extensions = useMemo(() => {
+    const exts = createBlockEditorExtensions();
+    const i = exts.findIndex(e => e.name === 'toggle');
+    if (i >= 0) exts[i] = Toggle.extend({ addNodeView() { return ReactNodeViewRenderer(ToggleView); } });
+    return exts;
+  }, []);
 
   // immediatelyRender: false — the editor is created in an effect after
   // mount instead of during render. Tiptap v3 schedules a 1 ms destroy

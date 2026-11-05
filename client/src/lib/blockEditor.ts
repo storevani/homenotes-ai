@@ -43,6 +43,7 @@ import { TaskItem } from '@tiptap/extension-task-item';
 import { History } from '@tiptap/extension-history';
 import { Markdown, MarkdownManager } from '@tiptap/markdown';
 import { Marked } from 'marked';
+import { CALLOUT_META, calloutIconDom, type CalloutType as SharedCalloutType } from './callout';
 
 export const CALLOUT_TYPES = ['NOTE', 'TIP', 'IMPORTANT', 'WARNING', 'CAUTION'] as const;
 export type CalloutType = (typeof CALLOUT_TYPES)[number];
@@ -70,7 +71,25 @@ export const Callout = Node.create({
   },
 
   renderHTML({ node }) {
-    return ['div', { 'data-callout': node.attrs.type, class: 'hn-callout' }, 0];
+    // Fixed, non-editable header (icon + type label + optional title) so
+    // the callout's type is visible in the editor — v0.8 showed only the
+    // body, hiding both the type and the title. The header is
+    // contenteditable=false, so ProseMirror's parser skips it and the
+    // content hole (0) below still owns the node's content. Serialization
+    // to markdown is unaffected (renderMarkdown, not renderHTML).
+    const type = (node.attrs.type || 'NOTE') as SharedCalloutType;
+    const meta = CALLOUT_META[type] ?? CALLOUT_META.NOTE;
+    const head: any[] = [
+      'div',
+      { contenteditable: 'false', class: 'hn-callout-head' },
+      calloutIconDom(type),
+      ['span', { class: 'hn-callout-label' }, meta.label],
+    ];
+    if (node.attrs.title) head.push(['span', { class: 'hn-callout-title' }, node.attrs.title]);
+    // The content hole (0) MUST be the only child of its parent node
+    // (ProseMirror throws otherwise) — so the body lives in its own
+    // wrapper div, like the Toggle's summary + content div.
+    return ['div', { 'data-callout': type, class: 'hn-callout' }, head, ['div', { class: 'hn-callout-body' }, 0]];
   },
 
   markdownTokenName: 'callout',
@@ -298,8 +317,10 @@ export function detectUnsupported(md: string): UnsupportedWarning[] {
   const out: UnsupportedWarning[] = [];
   const { frontmatter, body } = splitFrontmatter(md);
   if (frontmatter) out.push({ kind: 'frontmatter', detail: 'Khối frontmatter được giữ nguyên, không sửa trong Block Editor.' });
-  if (/<details[\s>]/.test(body)) out.push({ kind: 'toggle', detail: 'Khối <details> được giữ dạng toggle.' });
-  if (/> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/.test(body)) out.push({ kind: 'callout', detail: 'Callout GitHub Alert được giữ nguyên dạng.' });
+  // NOTE (v0.8.1): <details> toggle and GitHub Alert callouts are NOT
+  // listed here — they are first-class nodes now (editable summary/body
+  // for toggles, editable body + visible type/title for callouts), not
+  // kept-as-text syntax. Only the callout title is still source-only.
   const katexBlock = body.match(/\$\$[\s\S]*?\$\$/g);
   if (katexBlock) out.push({ kind: 'katex-block', detail: `${katexBlock.length} khối KaTeX ($$…$$) — giữ dạng text, xem lại trong Preview.` });
   const katexInline = body.replace(/\$\$[\s\S]*?\$\$/g, '').match(/\$[^$\n]+\$/g);

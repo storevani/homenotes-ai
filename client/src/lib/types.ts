@@ -51,6 +51,8 @@ export function plainPreview(content: string, max = 110): string {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ') // images (incl. attachment images)
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // links -> keep only the text
     .replace(/\[\[([^\]]+)\]\]/g, '$1') // wiki links -> title
+    .replace(/\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/g, ' ') // GitHub Alert markers (v0.8.1: never show raw [!NOTE])
+    .replace(/<details>|<\/details>|<summary>|<\/summary>/gi, ' ') // toggle tags
     .replace(/https?:\/\/\S+/g, ' ') // bare URLs
     .replace(/\/api\/\S+/g, ' ') // stray API paths (defense in depth)
     .replace(/^[|:\- ]+$/gm, ' ') // table separator lines (|---|---|)

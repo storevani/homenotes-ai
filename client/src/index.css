@@ -123,6 +123,23 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .prose th, .prose td { border: 1px solid var(--hn-line); padding: 0.5rem 0.75rem; text-align: left; white-space: nowrap; }
 .prose th { background: var(--hn-hover); font-weight: 650; }
 .prose blockquote { border-left: 3px solid var(--hn-accent); padding: 0.25rem 0 0.25rem 1rem; margin: 0.8em 0; color: var(--hn-muted); }
+/* GitHub Alert callouts (Preview) — rendered by transformAlerts in lib/markdown.ts */
+.prose .hn-alert { border: 1px solid var(--hn-line); border-left: 4px solid #2563EB; border-radius: 10px; padding: 10px 14px; margin: 0.8em 0; background: rgba(37, 99, 235, 0.06); }
+.prose .hn-alert > p { margin: 0.4em 0; }
+.prose .hn-alert > .hn-alert-title { display: flex; align-items: center; gap: 6px; margin: 0 0 2px; font-size: 0.85rem; font-weight: 650; color: #2563EB; }
+.prose .hn-alert-title svg { flex-shrink: 0; }
+.prose .hn-alert-usertitle { font-weight: 600; color: var(--hn-ink); text-transform: none; letter-spacing: normal; }
+.prose .hn-alert-tip { border-left-color: #16A34A; background: rgba(22, 163, 74, 0.07); }
+.prose .hn-alert-tip .hn-alert-title { color: #16A34A; }
+.prose .hn-alert-important { border-left-color: #7C3AED; background: rgba(124, 58, 237, 0.07); }
+.prose .hn-alert-important .hn-alert-title { color: #7C3AED; }
+.prose .hn-alert-warning { border-left-color: #D97706; background: rgba(217, 119, 6, 0.08); }
+.prose .hn-alert-warning .hn-alert-title { color: #D97706; }
+.prose .hn-alert-caution { border-left-color: #DC2626; background: rgba(220, 38, 38, 0.07); }
+.prose .hn-alert-caution .hn-alert-title { color: #DC2626; }
+.prose details { border: 1px solid var(--hn-line); border-radius: 10px; padding: 10px 14px; margin: 0.8em 0; }
+.prose details summary { cursor: pointer; font-weight: 600; }
+.prose details summary:hover { color: var(--hn-accent-ink); }
 .prose a { color: var(--hn-accent-ink); text-decoration: underline; text-underline-offset: 2px; }
 .prose img { max-width: 100%; border-radius: 10px; }
 .prose hr { border: none; border-top: 1px solid var(--hn-line); margin: 1.2em 0; }
@@ -185,10 +202,30 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .hn-block-editor-wrap .ProseMirror ul[data-type="taskList"] li > label { flex-shrink: 0; margin-top: 0.15em; }
 .hn-block-editor-wrap .ProseMirror ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
 .hn-block-editor-wrap .ProseMirror .hn-callout { border: 1px solid var(--hn-line); border-left: 4px solid var(--hn-accent); border-radius: 10px; padding: 10px 14px; margin: 0 0 0.75em; background: var(--hn-surface); }
+.hn-block-editor-wrap .ProseMirror .hn-callout[data-callout="NOTE"] { border-left-color: #2563EB; }
 .hn-block-editor-wrap .ProseMirror .hn-callout[data-callout="TIP"] { border-left-color: #16A34A; }
 .hn-block-editor-wrap .ProseMirror .hn-callout[data-callout="IMPORTANT"] { border-left-color: #7C3AED; }
 .hn-block-editor-wrap .ProseMirror .hn-callout[data-callout="WARNING"] { border-left-color: #D97706; }
 .hn-block-editor-wrap .ProseMirror .hn-callout[data-callout="CAUTION"] { border-left-color: #DC2626; }
+/* Callout header (type label + icon + optional title) — fixed, non-editable
+   content rendered by the Callout node; the body below stays editable. */
+.hn-block-editor-wrap .ProseMirror .hn-callout-head { display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: #2563EB; margin-bottom: 2px; user-select: none; }
+.hn-block-editor-wrap .ProseMirror .hn-callout-head svg { flex-shrink: 0; }
+.hn-block-editor-wrap .ProseMirror .hn-callout[data-callout="TIP"] .hn-callout-head { color: #16A34A; }
+.hn-block-editor-wrap .ProseMirror .hn-callout[data-callout="IMPORTANT"] .hn-callout-head { color: #7C3AED; }
+.hn-block-editor-wrap .ProseMirror .hn-callout[data-callout="WARNING"] .hn-callout-head { color: #D97706; }
+.hn-block-editor-wrap .ProseMirror .hn-callout[data-callout="CAUTION"] .hn-callout-head { color: #DC2626; }
+.hn-block-editor-wrap .ProseMirror .hn-callout-title { text-transform: none; letter-spacing: normal; font-size: 12px; font-weight: 600; color: var(--hn-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Toggle node view (Block Editor) — the native <details> cannot be opened
+   by clicking inside ProseMirror, so the editor renders its own header
+   (disclosure button + editable summary) and an editable body. */
+.hn-block-editor-wrap .ProseMirror .hn-toggle-node { border: 1px solid var(--hn-line); border-radius: 10px; padding: 10px 14px; margin: 0 0 0.75em; }
+.hn-block-editor-wrap .ProseMirror .hn-toggle-head { display: flex; align-items: center; gap: 2px; }
+.hn-block-editor-wrap .ProseMirror .hn-toggle-head button { min-width: 26px; min-height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; color: var(--hn-muted); background: transparent; border: none; cursor: pointer; padding: 0; }
+.hn-block-editor-wrap .ProseMirror .hn-toggle-head button:hover { background: var(--hn-hover); color: var(--hn-ink); }
+.hn-block-editor-wrap .ProseMirror .hn-toggle-head input { flex: 1; min-width: 0; background: transparent; border: none; outline: none; font-weight: 600; font-size: 15px; color: var(--hn-ink); padding: 2px 4px; border-radius: 6px; }
+.hn-block-editor-wrap .ProseMirror .hn-toggle-head input:focus { background: var(--hn-hover); }
+.hn-block-editor-wrap .ProseMirror .hn-toggle-body > :last-child { margin-bottom: 0; }
 .hn-block-editor-wrap .ProseMirror details { border: 1px solid var(--hn-line); border-radius: 10px; padding: 10px 14px; margin: 0 0 0.75em; }
 .hn-block-editor-wrap .ProseMirror details summary { cursor: pointer; font-weight: 600; }
 .hn-block-editor-wrap .ProseMirror p.is-editor-empty:first-child::before { content: "Gõ / để chèn khối…"; color: var(--hn-faint); pointer-events: none; float: left; height: 0; }
