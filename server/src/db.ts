@@ -145,6 +145,33 @@ function migrate003() {
 CREATE INDEX IF NOT EXISTS idx_notebooks_user ON notebooks(user_id);`);
 }
 
+// Migration 004 (Phase D): encrypted backup engine. The `settings` table
+// already exists (migration 002); only the `backups` history table is new,
+// plus seeded defaults for schedule/retention. Backup passphrases and
+// derived keys are NEVER stored here (see backup.ts: the auto-backup key is
+// stored server-key-encrypted under `backup_auto_key_enc`).
+function migrate004() {
+  db.exec(`CREATE TABLE IF NOT EXISTS backups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  file_name TEXT NOT NULL,
+  storage TEXT NOT NULL DEFAULT 'local',
+  drive_file_id TEXT,
+  size INTEGER NOT NULL DEFAULT 0,
+  counts_json TEXT NOT NULL DEFAULT '{}',
+  checksum TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'ok',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_backups_created ON backups(created_at);`);
+  const seed = (k: string, v: string) => {
+    if (!row('SELECT value FROM settings WHERE key=?', k))
+      db.prepare('INSERT INTO settings (key, value) VALUES (?,?)').run(k, v);
+  };
+  seed('backup_schedule', 'off');
+  seed('backup_custom_minutes', '360');
+  seed('backup_retention', '7');
+}
+
 export function migrate() {
   const current = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
   if (current < 1) {
@@ -158,6 +185,10 @@ export function migrate() {
   if (current < 3) {
     migrate003();
     db.exec('PRAGMA user_version = 3;');
+  }
+  if (current < 4) {
+    migrate004();
+    db.exec('PRAGMA user_version = 4;');
   }
 }
 migrate();

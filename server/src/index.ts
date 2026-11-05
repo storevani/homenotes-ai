@@ -11,6 +11,14 @@ import {
   consumeRecoveryCode, createChallenge, getChallenge, consumeChallenge, failChallenge,
   getSetting, setSetting,
 } from './totp.js';
+import {
+  BACKUP_DIR, APP_VERSION, createBackupFromKey, createBackupFromPassphrase,
+  decryptBackupFile, decryptBackupFileWithKey, verifyPayload,
+  restoreFromPayload, generateRecoveryKey, deriveBackupKey, encryptWithServerKey,
+  decryptWithServerKey, datasetFingerprint,
+} from './backup.js';
+import { GoogleDriveProvider, driveAuthUrl, exchangeDriveCode } from './drive.js';
+import type { DriveTokens } from './drive.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -105,7 +113,7 @@ function serializeNote(n: any) {
 function cleanTitle(t: unknown): string { return String(t ?? '').trim().slice(0, 200) || 'Untitled'; }
 
 // ---- public ----
-app.get('/api/health', (_req, res) => res.json({ ok: true, version: '0.5.0', db: 'sqlite' }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, version: APP_VERSION, db: 'sqlite' }));
 app.get('/api/setup-status', (_req, res) => {
   const c = row<{ n: number }>('SELECT COUNT(*) n FROM users')!;
   res.json({ needsSetup: c.n === 0 });
@@ -554,7 +562,7 @@ app.get('/api/export/all', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
   const notes = all<any>('SELECT * FROM notes WHERE deleted_at IS NULL AND user_id=?', a.user.id).map(serializeNote);
   res.setHeader('Content-Disposition', 'attachment; filename="homenotes-export.json"');
-  res.json({ app: 'homenotes-ai', version: '0.5.0', exportedAt: new Date().toISOString(), notes });
+  res.json({ app: 'homenotes-ai', version: APP_VERSION, exportedAt: new Date().toISOString(), notes });
 });
 app.get('/api/export/zip', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
@@ -576,6 +584,331 @@ app.get('/api/export/zip', requireAuth, (req, res) => {
   archive.finalize();
 });
 
+// ---- encrypted backup (Phase D) ----
+// Backups contain EVERY user's data, so all backup endpoints are admin-only
+// (first-created user). The passphrase is used transiently in memory and is
+// never stored, logged, or included in a backup file.
+function requireAdmin(req: any, res: any, next: any) {
+  const a = (req as any).auth as Authed;
+  if (!isAdmin(a.user.id)) return res.status(403).json({ error: 'admin only' });
+  next();
+}
+function getAutoKey(): { key: Buffer; salt: Buffer } | null {
+  const enc = getSetting('backup_auto_key_enc');
+  const saltB64 = getSetting('backup_auto_salt');
+  if (!enc || !saltB64) return null;
+  try { return { key: decryptWithServerKey(enc), salt: Buffer.from(saltB64, 'base64') }; } catch { return null; }
+}
+function insertBackupRow(rec: { fileName: string; size: number; manifest: any }, storage: string, driveFileId: string | null = null): number {
+  const r = db.prepare('INSERT INTO backups (file_name, storage, drive_file_id, size, counts_json, checksum, status) VALUES (?,?,?,?,?,?,?)')
+    .run(rec.fileName, storage, driveFileId, rec.size, JSON.stringify(rec.manifest.counts), rec.manifest.payloadSha256, 'ok');
+  return Number(r.lastInsertRowid);
+}
+function getDriveClient(): { clientId: string; clientSecret: string } | null {
+  const enc = getSetting('drive_client_enc');
+  if (!enc) return null;
+  try { return JSON.parse(decryptWithServerKey(enc).toString('utf8')); } catch { return null; }
+}
+function getDriveTokens(): DriveTokens | null {
+  const enc = getSetting('drive_token_enc');
+  if (!enc) return null;
+  try { return JSON.parse(decryptWithServerKey(enc).toString('utf8')) as DriveTokens; } catch { return null; }
+}
+function saveDriveTokens(t: DriveTokens) {
+  setSetting('drive_token_enc', encryptWithServerKey(Buffer.from(JSON.stringify(t), 'utf8')));
+  setSetting('drive_status', 'connected');
+}
+function getDriveProvider(): GoogleDriveProvider | null {
+  const client = getDriveClient();
+  if (!client || !getDriveTokens()) return null;
+  return new GoogleDriveProvider(client.clientId, client.clientSecret, getDriveTokens, saveDriveTokens);
+}
+function driveRedirectUri(req: any): string {
+  const base = (process.env.HOMENOTES_PUBLIC_URL || '').replace(/\/$/, '');
+  if (base) return `${base}/api/drive/callback`;
+  return `${req.protocol}://${req.get('host')}/api/drive/callback`;
+}
+async function enforceRetention() {
+  const retention = Math.max(3, parseInt(getSetting('backup_retention') || '7', 10) || 7);
+  const rows = all<any>('SELECT * FROM backups ORDER BY created_at DESC');
+  if (rows.length <= retention) return;
+  // Never delete all backups: the newest `retention` rows (min 3) always stay.
+  for (const r of rows.slice(retention)) {
+    try { fs.unlinkSync(path.join(BACKUP_DIR, path.basename(r.file_name))); } catch {}
+    if (r.drive_file_id) {
+      try { const p = getDriveProvider(); if (p) await p.remove(r.drive_file_id); } catch (e) { log('retention drive delete failed', { id: r.id }); }
+    }
+    db.prepare('DELETE FROM backups WHERE id=?').run(r.id);
+    log('backup retention deleted', { id: r.id, file: r.file_name });
+  }
+}
+async function runAutoBackup(reason: string) {
+  const keyRec = getAutoKey();
+  if (!keyRec) {
+    setSetting('backup_last_error', 'Auto backup chưa có khóa: hãy thiết lập passphrase trong Settings → Backup & Restore.');
+    log('auto backup skipped (no key)', { reason });
+    return;
+  }
+  try {
+    const rec = createBackupFromKey(keyRec.key, keyRec.salt);
+    const id = insertBackupRow(rec, 'local');
+    setSetting('backup_last_run', new Date().toISOString());
+    setSetting('backup_last_ok', new Date().toISOString());
+    setSetting('backup_last_error', '');
+    await enforceRetention();
+    const provider = getDriveProvider();
+    if (provider) {
+      try {
+        const data = fs.readFileSync(path.join(BACKUP_DIR, rec.fileName));
+        const driveId = await provider.upload(rec.fileName, data);
+        db.prepare('UPDATE backups SET drive_file_id=?, storage=? WHERE id=?').run(driveId, 'local+drive', id);
+      } catch (e: any) { log('auto backup drive upload failed', { error: String(e?.message || e) }); }
+    }
+    log('auto backup ok', { file: rec.fileName, reason });
+  } catch (e: any) {
+    setSetting('backup_last_error', String(e?.message || e));
+    log('auto backup failed', { error: String(e?.message || e) });
+  }
+}
+let backupTimer: any = null;
+function backupIntervalMs(): number | null {
+  const s = getSetting('backup_schedule') || 'off';
+  if (s === '6h') return 6 * 3600 * 1000;
+  if (s === 'daily') return 24 * 3600 * 1000;
+  if (s === 'weekly') return 7 * 24 * 3600 * 1000;
+  if (s === 'custom') {
+    const m = parseInt(getSetting('backup_custom_minutes') || '360', 10);
+    return m >= 15 && m <= 43200 ? m * 60 * 1000 : null;
+  }
+  return null;
+}
+function scheduleBackup() {
+  if (backupTimer) clearTimeout(backupTimer);
+  const interval = backupIntervalMs();
+  if (!interval) return;
+  const lastRun = getSetting('backup_last_run');
+  const next = lastRun ? new Date(lastRun).getTime() + interval : Date.now() + interval;
+  // Missed schedule (e.g. server was down): catch up 60s after startup.
+  const delay = Math.max(60_000, next - Date.now());
+  backupTimer = setTimeout(async () => { await runAutoBackup('schedule'); scheduleBackup(); }, delay);
+  log('backup scheduled', { inMs: delay });
+}
+
+app.get('/api/backup/status', requireAuth, requireAdmin, (_req, res) => {
+  const driveTokens = getDriveTokens();
+  const count = row<{ n: number }>('SELECT COUNT(*) n FROM backups')!.n;
+  res.json({
+    drive: { connected: !!driveTokens, email: getSetting('drive_email') || null, status: getSetting('drive_status') || 'disconnected' },
+    schedule: getSetting('backup_schedule') || 'off',
+    customMinutes: Number(getSetting('backup_custom_minutes') || 360),
+    retention: Number(getSetting('backup_retention') || 7),
+    autoKeySet: !!getAutoKey(),
+    lastRun: getSetting('backup_last_run') || null,
+    lastOk: getSetting('backup_last_ok') || null,
+    lastError: getSetting('backup_last_error') || null,
+    count,
+  });
+});
+app.get('/api/backup/list', requireAuth, requireAdmin, (_req, res) => {
+  res.json(all('SELECT id, file_name, storage, drive_file_id, size, counts_json, checksum, status, created_at FROM backups ORDER BY created_at DESC LIMIT 100'));
+});
+app.get('/api/backup/recovery-key', requireAuth, requireAdmin, (_req, res) => {
+  // Generated fresh on each call, never stored or logged. The UI shows it
+  // once and the user must save it outside the server.
+  res.json({ key: generateRecoveryKey() });
+});
+app.post('/api/backup/create', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  const passphrase = typeof req.body?.passphrase === 'string' ? req.body.passphrase : '';
+  let rec: ReturnType<typeof createBackupFromKey>;
+  try {
+    if (passphrase) rec = createBackupFromPassphrase(passphrase);
+    else {
+      const keyRec = getAutoKey();
+      if (!keyRec) return res.status(400).json({ error: 'no passphrase given and no auto-backup key set' });
+      rec = createBackupFromKey(keyRec.key, keyRec.salt);
+    }
+  } catch (e: any) {
+    return res.status(400).json({ error: e.message });
+  }
+  const id = insertBackupRow(rec, 'local');
+  setSetting('backup_last_run', new Date().toISOString());
+  setSetting('backup_last_ok', new Date().toISOString());
+  setSetting('backup_last_error', '');
+  await enforceRetention();
+  let driveFileId: string | null = null;
+  let driveError: string | null = null;
+  const provider = getDriveProvider();
+  if (provider) {
+    try {
+      const data = fs.readFileSync(path.join(BACKUP_DIR, rec.fileName));
+      driveFileId = await provider.upload(rec.fileName, data);
+      db.prepare('UPDATE backups SET drive_file_id=?, storage=? WHERE id=?').run(driveFileId, 'local+drive', id);
+    } catch (e: any) { driveError = String(e?.message || e); log('backup drive upload failed', { error: driveError }); }
+  }
+  log('backup created', { id, file: rec.fileName, size: rec.size, drive: !!driveFileId });
+  res.status(201).json({ id, fileName: rec.fileName, size: rec.size, counts: rec.manifest.counts, checksum: rec.manifest.payloadSha256, fingerprint: datasetFingerprint(rec.manifest), createdAt: rec.createdAt, driveFileId, driveError });
+});
+app.get('/api/backup/:id/download', requireAuth, requireAdmin, (req, res) => {
+  const b = row<any>('SELECT * FROM backups WHERE id=?', Number(req.params.id));
+  if (!b) return res.status(404).json({ error: 'not found' });
+  const full = path.join(BACKUP_DIR, path.basename(b.file_name));
+  if (!full.startsWith(BACKUP_DIR) || !fs.existsSync(full)) return res.status(404).json({ error: 'backup file missing on disk' });
+  res.download(full, b.file_name);
+});
+app.post('/api/backup/:id/verify', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const b = row<any>('SELECT * FROM backups WHERE id=?', Number(req.params.id));
+  if (!b) return res.status(404).json({ error: 'not found' });
+  const full = path.join(BACKUP_DIR, path.basename(b.file_name));
+  if (!fs.existsSync(full)) return res.status(404).json({ error: 'backup file missing on disk' });
+  const buf = fs.readFileSync(full);
+  let payload: any;
+  try {
+    const passphrase = typeof req.body?.passphrase === 'string' ? req.body.passphrase : '';
+    if (passphrase) payload = decryptBackupFile(buf, passphrase);
+    else {
+      const keyRec = getAutoKey();
+      if (!keyRec) return res.status(400).json({ error: 'passphrase required (no auto-backup key set)' });
+      payload = decryptBackupFileWithKey(buf, keyRec.key);
+    }
+  } catch (e: any) {
+    return res.status(400).json({ error: e.message });
+  }
+  const v = verifyPayload(payload);
+  if (!v.ok) return res.status(400).json({ error: 'verification failed: ' + v.errors.join('; ') });
+  res.json({ ok: true, manifest: payload.manifest, fingerprint: datasetFingerprint(payload) });
+});
+const restoreUpload = multer({ dest: path.join(BACKUP_DIR, '.tmp'), limits: { fileSize: 200 * 1024 * 1024 } });
+app.post('/api/backup/restore', requireAuth, requireAdmin, requireCsrf, restoreUpload.single('file'), (req, res) => {
+  const passphrase = String(req.body?.passphrase || '');
+  if (passphrase.length < 8) {
+    if ((req as any).file) try { fs.unlinkSync((req as any).file.path); } catch {}
+    return res.status(400).json({ error: 'passphrase required (at least 8 characters)' });
+  }
+  let buf: Buffer;
+  try {
+    if ((req as any).file) {
+      buf = fs.readFileSync((req as any).file.path);
+      try { fs.unlinkSync((req as any).file.path); } catch {}
+    } else if (req.body?.backupId) {
+      const b = row<any>('SELECT * FROM backups WHERE id=?', Number(req.body.backupId));
+      if (!b) return res.status(404).json({ error: 'backup not found' });
+      const full = path.join(BACKUP_DIR, path.basename(b.file_name));
+      if (!fs.existsSync(full)) return res.status(404).json({ error: 'backup file missing on disk' });
+      buf = fs.readFileSync(full);
+    } else {
+      return res.status(400).json({ error: 'backup file or backupId required' });
+    }
+  } catch (e: any) {
+    return res.status(400).json({ error: 'cannot read backup: ' + e.message });
+  }
+  let payload: any;
+  try {
+    payload = decryptBackupFile(buf, passphrase);
+  } catch (e: any) {
+    return res.status(400).json({ error: e.message });
+  }
+  const v = verifyPayload(payload);
+  if (!v.ok) return res.status(400).json({ error: 'verification failed: ' + v.errors.join('; ') });
+  try {
+    restoreFromPayload(payload);
+  } catch (e: any) {
+    return res.status(500).json({ error: 'restore failed: ' + e.message });
+  }
+  // All sessions (including this one) are revoked by design: the UI must
+  // send the user back to the login screen.
+  clearCookie(res, 'hn_session');
+  log('backup restored', { counts: payload.manifest.counts });
+  res.json({ ok: true, loggedOut: true, counts: payload.manifest.counts, fingerprint: datasetFingerprint(payload) });
+});
+app.delete('/api/backup/:id', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
+  const b = row<any>('SELECT * FROM backups WHERE id=?', Number(req.params.id));
+  if (!b) return res.status(404).json({ error: 'not found' });
+  const total = row<{ n: number }>('SELECT COUNT(*) n FROM backups')!.n;
+  if (total <= 1) return res.status(400).json({ error: 'cannot delete the last remaining backup' });
+  try { fs.unlinkSync(path.join(BACKUP_DIR, path.basename(b.file_name))); } catch {}
+  if (b.drive_file_id) {
+    try { const p = getDriveProvider(); if (p) await p.remove(b.drive_file_id); } catch {}
+  }
+  db.prepare('DELETE FROM backups WHERE id=?').run(b.id);
+  res.json({ ok: true });
+});
+app.post('/api/backup/settings', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const schedule = String(req.body?.schedule || 'off');
+  if (!['off', '6h', 'daily', 'weekly', 'custom'].includes(schedule))
+    return res.status(400).json({ error: 'invalid schedule' });
+  const customMinutes = Number(req.body?.customMinutes ?? 360);
+  if (schedule === 'custom' && (!Number.isInteger(customMinutes) || customMinutes < 15 || customMinutes > 43200))
+    return res.status(400).json({ error: 'custom interval must be 15..43200 minutes' });
+  const retention = Number(req.body?.retention ?? 7);
+  if (!Number.isInteger(retention) || retention < 3 || retention > 100)
+    return res.status(400).json({ error: 'retention must be 3..100 backups' });
+  setSetting('backup_schedule', schedule);
+  setSetting('backup_custom_minutes', String(customMinutes));
+  setSetting('backup_retention', String(retention));
+  scheduleBackup();
+  res.json({ ok: true, schedule, customMinutes, retention });
+});
+app.post('/api/backup/setup-auto', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const passphrase = String(req.body?.passphrase || '');
+  if (passphrase.length < 8) return res.status(400).json({ error: 'passphrase must be at least 8 characters' });
+  // The derived key is stored encrypted under the server key, so scheduled
+  // backups can run unattended. The passphrase itself is never stored; any
+  // backup file remains restorable with the passphrase alone.
+  const salt = crypto.randomBytes(16);
+  const key = deriveBackupKey(passphrase, salt);
+  setSetting('backup_auto_salt', salt.toString('base64'));
+  setSetting('backup_auto_key_enc', encryptWithServerKey(key));
+  res.json({ ok: true });
+});
+app.post('/api/backup/auto-key/clear', requireAuth, requireAdmin, requireCsrf, (_req, res) => {
+  db.prepare("DELETE FROM settings WHERE key IN ('backup_auto_salt','backup_auto_key_enc')").run();
+  res.json({ ok: true });
+});
+
+// ---- Google Drive (Phase D: adapter implemented, NOT tested live) ----
+app.get('/api/drive/status', requireAuth, requireAdmin, (_req, res) => {
+  const tokens = getDriveTokens();
+  res.json({
+    connected: !!tokens,
+    email: getSetting('drive_email') || null,
+    status: getSetting('drive_status') || 'disconnected',
+    clientConfigured: !!getDriveClient(),
+    note: 'Drive chưa được test với tài khoản Google thật (Phase D).',
+  });
+});
+app.post('/api/drive/setup', requireAuth, requireAdmin, requireCsrf, (req, res) => {
+  const clientId = String(req.body?.clientId || '').trim();
+  const clientSecret = String(req.body?.clientSecret || '').trim();
+  if (!clientId || !clientSecret) return res.status(400).json({ error: 'clientId and clientSecret required' });
+  // Client secret is stored server-key-encrypted, never in plaintext.
+  setSetting('drive_client_enc', encryptWithServerKey(Buffer.from(JSON.stringify({ clientId, clientSecret }), 'utf8')));
+  res.json({ ok: true });
+});
+app.get('/api/drive/auth-url', requireAuth, requireAdmin, (req, res) => {
+  const client = getDriveClient();
+  if (!client) return res.status(400).json({ error: 'drive client not configured — save OAuth client ID/secret first' });
+  res.json({ url: driveAuthUrl(client.clientId, driveRedirectUri(req)) });
+});
+app.get('/api/drive/callback', async (req, res) => {
+  const code = String(req.query.code || '');
+  const error = String(req.query.error || '');
+  if (error || !code) return res.status(400).send(`<p>Google Drive authorization failed: ${error || 'missing code'}</p><p><a href="/">Về HomeNotes</a></p>`);
+  const client = getDriveClient();
+  if (!client) return res.status(400).send('<p>Drive client chưa được cấu hình.</p><p><a href="/">Về HomeNotes</a></p>');
+  try {
+    const tokens = await exchangeDriveCode(client.clientId, client.clientSecret, code, driveRedirectUri(req));
+    saveDriveTokens(tokens);
+    res.send('<p>Đã kết nối Google Drive. Bạn có thể đóng tab này và quay lại HomeNotes → Backup &amp; Restore.</p><script>setTimeout(()=>window.close(), 1500)</script>');
+  } catch (e: any) {
+    setSetting('drive_status', 'error');
+    res.status(500).send(`<p>Kết nối Drive thất bại: ${String(e?.message || e)}</p><p><a href="/">Về HomeNotes</a></p>`);
+  }
+});
+app.post('/api/drive/disconnect', requireAuth, requireAdmin, requireCsrf, (_req, res) => {
+  db.prepare("DELETE FROM settings WHERE key IN ('drive_token_enc','drive_email','drive_status','drive_folder_id')").run();
+  res.json({ ok: true });
+});
+
 // ---- static frontend (production build) ----
 const CLIENT = path.resolve(process.cwd(), 'dist-client');
 if (fs.existsSync(CLIENT)) {
@@ -587,4 +920,4 @@ app.use((err: any, _req: any, res: any, _next: any) => {
   res.status(err?.status || 500).json({ error: err?.message || 'server error' });
 });
 
-app.listen(PORT, HOST, () => { log('listening', { host: HOST, port: PORT, dataDir: DATA_DIR }); });
+app.listen(PORT, HOST, () => { log('listening', { host: HOST, port: PORT, dataDir: DATA_DIR }); scheduleBackup(); });
