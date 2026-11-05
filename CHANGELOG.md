@@ -1,5 +1,43 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.4.0] — 2026-11-05 — UI Redesign (local, chưa push, chưa deploy)
+### Changed
+- Viết lại toàn bộ giao diện từ App.tsx nguyên khối thành App Shell +
+  components (`Sidebar`, `NoteList`, `EditorPane`, `MarkdownToolbar`,
+  `CommandPalette`, `LoginView`, `SecurityPanel`, `Toast`,
+  `ConfirmDialog`…); backend, schema và API giữ nguyên, mọi nút đang hoạt
+  động vẫn hoạt động.
+- Design system Tailwind v4 tự viết (không thêm shadcn): tokens Light
+  bg #FAFAFC / sidebar #F5F6F9 / surface #FFFFFF / text #18181B/#71717A
+  / border #E4E4E7; Dark bg #101114 / sidebar #17181C / surface #1D1F24
+  / text #F4F4F5/#A1A1AA / border #2B2D33; accent Indigo/Violet tiết chế;
+  icon Lucide thống nhất, không emoji; theme Light/Dark/System.
+- Sidebar 252px thu gọn được (drawer + overlay trên mobile), cây
+  notebook có menu đổi tên/xóa bằng modal xác nhận; Note List 320px với
+  sort client-side (updated/created/title), skeleton, empty state, quick
+  actions pin/favorite/trash; nhóm Coming Soon gọn (AI/Homelab Phase E,
+  Backup & Restore Phase D — disabled, ghi rõ phase).
+- Editor: header breadcrumb + tiêu đề lớn + trạng thái auto-save tinh tế
+  (đang lưu/đã lưu/lưu lỗi + thử lại, vẫn hỗ trợ Ctrl+S), Focus Mode (Esc
+  thoát), toolbar markdown thật sự chèn vào CodeMirror, footer word/char
+  count + đính kèm + lịch sử version + backlinks; preview typography đẹp
+  (heading, table cuộn ngang, code block + nút Copy, quote border accent).
+- Mobile thật: header 1 hàng 56px, drawer, list full màn hình, editor chỉ
+  1 pane tại 1 thời điểm (split trên mobile tự thành Soạn thảo/Xem trước);
+  không tràn ngang ở 360–1920 (đã kiểm chứng bằng Playwright).
+- Command Palette kiểu Linear/Raycast (Ctrl+K): search FTS5 thật, tạo
+  note, điều hướng filter/notebook, chuyển theme, mở Security.
+- Trạng thái: toast thay `alert()`, modal thay `confirm()` (xóa vĩnh viễn,
+  xóa notebook, tắt 2FA, đăng xuất tất cả); Backup & Restore hiển thị
+  trạng thái thật của Phase D + link Export có sẵn.
+- Sửa lỗi phát hiện khi test: nhãn segmented tiếng Anh, thiếu class
+  `hn-preview` khiến CSS preview không áp dụng, trùng segmented trên
+  mobile + split, nút "Danh sách" gãy dòng.
+### Chưa làm (không tuyên bố xong)
+- Phase D, Phase E vẫn chưa triển khai; sort vẫn client-side; Docker
+  build chưa test (Muse VM không có Docker); chưa merge, chưa push, chưa
+  deploy docker220 (cần phê duyệt riêng).
+
 ## [0.3.0] — 2026-11-05 — Phase C (local, chưa push, chưa deploy)
 ### Added
 - Argon2id cho mật khẩu mới và đổi mật khẩu (m=19456, t=2, p=1); user cũ

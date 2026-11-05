@@ -41,8 +41,12 @@ docker compose up -d --build
 
 ## Cấu trúc
 - `server/src/` — Express API, `node:sqlite`, migrations trong `db.ts`.
-- `client/src/` — React app: `App.tsx`, `components/Editor.tsx` (CodeMirror 6),
+- `client/src/` — React app: `App.tsx` (shell/orchestrator) +
+  `components/` (Sidebar, NoteList, EditorPane, MarkdownToolbar,
+  CommandPalette, LoginView, SecurityPanel, Editor CodeMirror 6),
   `lib/markdown.ts` (marked + DOMPurify + highlight.js + KaTeX + Mermaid).
+  Phím tắt: Ctrl+K Command Palette, Ctrl+S lưu, Esc thoát Focus Mode.
+  Chi tiết giao diện xem `docs/UI-REDESIGN.md`.
 - `docs/` — deployment, backup-restore, test report.
 - Dữ liệu thật lưu ở `DATA_DIR` (mặc định `./data`): `homenotes.db` + `attachments/`.
   Thư mục `data/` và `.env` KHÔNG commit (xem `.gitignore`).
