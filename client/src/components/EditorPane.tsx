@@ -2,21 +2,25 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Star, Pin, Trash2, RotateCcw, Paperclip, History, Download, Clock, Link2, PenLine,
   Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff, Sparkles,
+  ImagePlus, LayoutTemplate, ImageOff,
 } from 'lucide-react';
-import type { Note, Notebook, ViewMode, SaveState } from '../lib/types';
+import type { Note, Notebook, ViewMode, SaveState, Ancestor } from '../lib/types';
 import { fmtDateTime, countWords } from '../lib/types';
 import Editor, { type EditorHandle } from './Editor';
 import MarkdownToolbar, { applyToolbarAction } from './MarkdownToolbar';
 import MarkdownPreview from './MarkdownPreview';
 import { renderMarkdown } from '../lib/markdown';
 import { IconButton, SegmentedControl, EmptyState } from './ui';
+import IconPicker from './IconPicker';
+import { PageIcon } from './PageIcon';
 
 import { isImageMime } from '../lib/types';
 
 export default function EditorPane({ note, draft, setDraft, setDirty, saveState, lastSaved, onSave, notebooks,
   onChangeNotebook, onToggleFav, onTogglePin, onTrash, onRestore, onRequestDelete, view, setView,
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
-  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI }: {
+  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI,
+  ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
   setDirty: (b: boolean) => void; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
@@ -27,10 +31,14 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   onCreateNote: () => void; html: string; online: boolean;
   localDraft: { title: string; content: string; tags: string; savedAt: number } | null;
   onRestoreLocalDraft: () => void; onDiscardLocalDraft: () => void; onToggleTask: (index: number) => void; onOpenAI: () => void;
+  ancestors: Ancestor[]; onChangeIcon: (icon: string | null) => void;
+  onSetCover: (f: File) => void; onClearCover: () => void; onSaveAsTemplate: () => void;
 }) {
   const editorRef = useRef<EditorHandle | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const coverRef = useRef<HTMLInputElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<'edit' | 'preview'>('edit');
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   useEffect(() => {
@@ -59,6 +67,8 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
 
   const nbName = notebooks.find(n => n.id === note.notebook_id)?.title ?? 'Không notebook';
   const counts = countWords(draft.content);
+  const cover = note.cover_attachment_id ? attachments.find((a: any) => a.id === note.cover_attachment_id && isImageMime(a.mime)) : null;
+  const parents = ancestors.filter(a => a.id !== note.id);
   const showEditor = view === 'edit' || (view === 'split' && (isDesktop || mobilePane === 'edit'));
   const showPreview = view === 'preview' || (view === 'split' && (isDesktop || mobilePane === 'preview'));
   const savePill = !online
@@ -88,14 +98,42 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
 
   return (
     <main className="flex-1 flex flex-col overflow-hidden bg-bg min-w-0">
+      {/* Cover image */}
+      {cover && (
+        <div className="relative shrink-0 group">
+          <img src={`/api/attachments/${cover.id}/download`} alt="Ảnh bìa" className="w-full h-36 sm:h-44 object-cover" />
+          <div className="absolute right-3 top-3 hidden group-hover:flex gap-1.5">
+            <button type="button" onClick={() => coverRef.current?.click()} className="min-h-[32px] px-3 rounded-lg bg-black/60 text-white text-xs font-medium">Đổi ảnh bìa</button>
+            <button type="button" onClick={onClearCover} className="min-h-[32px] px-3 rounded-lg bg-black/60 text-white text-xs font-medium inline-flex items-center gap-1"><ImageOff size={13} /> Xóa ảnh bìa</button>
+          </div>
+        </div>
+      )}
+      <input ref={coverRef} type="file" className="hidden" accept="image/*" onChange={async e => { const f = e.target.files?.[0]; if (f) onSetCover(f); e.target.value = ''; }} />
       {/* Header */}
       <div className="px-3 sm:px-5 pt-3 pb-2 border-b border-line bg-surface shrink-0">
         <div className="flex items-center gap-2 text-xs text-muted">
           {!focusMode && <button type="button" className="lg:hidden inline-flex items-center gap-1 min-h-[32px] whitespace-nowrap shrink-0" onClick={() => onSelectNote(null)}><ChevronLeft size={14} /> Danh sách</button>}
-          <span className="truncate">{nbName} <span className="text-faint">/</span> {note.title}</span>
+          <span className="truncate">
+            {nbName}
+            {parents.map(p => (
+              <span key={p.id}>
+                <span className="text-faint"> / </span>
+                <button type="button" className="hover:text-ink hover:underline" onClick={() => onSelectNote({ id: p.id, title: p.title })}>{p.title}</button>
+              </span>
+            ))}
+            <span className="text-faint"> / </span> {note.title}
+          </span>
           <span className="ml-auto shrink-0">{savePill}</span>
         </div>
         <div className="flex items-center gap-2 mt-1.5">
+          <div className="relative shrink-0">
+            <button type="button" title="Đổi biểu tượng trang" aria-label="Đổi biểu tượng trang"
+              onClick={() => setIconPickerOpen(o => !o)}
+              className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover">
+              <PageIcon icon={note.icon} size={22} />
+            </button>
+            {iconPickerOpen && <IconPicker value={note.icon} onChange={icon => { onChangeIcon(icon); }} onClose={() => setIconPickerOpen(false)} />}
+          </div>
           <input value={draft.title} onChange={e => { setDraft({ ...draft, title: e.target.value }); setDirty(true); }}
             className="flex-1 min-w-0 bg-transparent outline-none font-bold tracking-tight text-xl sm:text-2xl placeholder:text-faint" placeholder="Tiêu đề ghi chú…" aria-label="Tiêu đề ghi chú" />
           <IconButton title={note.is_favorite ? 'Bỏ yêu thích' : 'Yêu thích'} onClick={onToggleFav} active={note.is_favorite}><Star size={17} className={note.is_favorite ? 'fill-amber-500 text-amber-500' : ''} /></IconButton>
@@ -115,6 +153,8 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
                   <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onTrash(); }}><Trash2 size={14} /> Chuyển vào thùng rác</button>
                 )}
                 <a href={`/api/notes/${note.id}/export`} className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => setMenuOpen(false)}><Download size={14} /> Export .md</a>
+                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); coverRef.current?.click(); }}><ImagePlus size={14} /> {cover ? 'Đổi ảnh bìa' : 'Thêm ảnh bìa'}</button>
+                <button type="button" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onSaveAsTemplate(); }}><LayoutTemplate size={14} /> Lưu làm mẫu</button>
               </div>
             )}
           </div>

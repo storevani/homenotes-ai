@@ -244,8 +244,9 @@ export function verifyPayload(payload: any): { ok: boolean; errors: string[] } {
     templates: d.templates?.length ?? 0,
   };
   for (const [k, v] of Object.entries(counts)) {
-    // Old backups (schema < 5) have no Phase E counts in the manifest —
-    // skip those keys instead of failing the restore.
+    // Old backups (schema < 5) have no Phase E counts in the manifest, and
+    // templates did not exist before schema 6 — only compare keys the
+    // manifest actually has.
     if (m.counts?.[k] === undefined) continue;
     if (m.counts?.[k] !== v) errors.push(`count mismatch for ${k}: manifest ${m.counts?.[k]} vs data ${v}`);
   }
@@ -343,10 +344,14 @@ export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
     target.prepare('DELETE FROM note_tags').run();
     target.prepare('DELETE FROM tags').run();
     target.prepare('DELETE FROM attachments').run();
-    // Only clear templates when the backup actually carries them — old
-    // backups (schema < 6) have no templates key; wiping here would delete
-    // the seeded templates on restore.
-    if (d.templates !== undefined) target.prepare('DELETE FROM note_templates').run();
+    // Templates did not exist before schema 6: an old backup has no
+    // templates key at all — leave the seeded templates alone instead of
+    // wiping them. A schema-6 backup always carries the key (possibly an
+    // empty array when the user deleted every template), and then the
+    // table is replaced like every other table.
+    if (d.templates !== undefined) {
+      target.prepare('DELETE FROM note_templates').run();
+    }
     target.prepare('DELETE FROM notes').run();
     target.prepare('DELETE FROM notebooks').run();
     target.prepare('DELETE FROM users').run();
@@ -367,6 +372,8 @@ export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
     // New columns default safely for pre-schema-6 backups (rows without
     // them): nested-page fields are null, sort_order 0, properties '{}'.
     ins('notes', ['id', 'notebook_id', 'parent_note_id', 'title', 'content', 'icon', 'cover_attachment_id', 'sort_order', 'properties_json', 'is_pinned', 'is_favorite', 'deleted_at', 'user_id', 'created_at', 'updated_at'], d.notes, { sort_order: 0, properties_json: '{}' });
+    // Templates: only present in schema-6+ backups (see the conditional
+    // DELETE above); ins() no-ops on undefined for old backups.
     ins('note_templates', ['id', 'title', 'icon', 'content', 'created_at'], d.templates);
     ins('tags', ['id', 'name'], d.tags);
     ins('note_tags', ['note_id', 'tag_id'], d.noteTags);

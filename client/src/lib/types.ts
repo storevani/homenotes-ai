@@ -1,9 +1,21 @@
 export type Note = {
-  id: number; notebook_id: number | null; title: string; content: string;
+  id: number; notebook_id: number | null; parent_note_id: number | null;
+  title: string; content: string; icon: string | null; cover_attachment_id: number | null;
+  sort_order: number; properties_json: Record<string, unknown>;
   is_pinned: boolean; is_favorite: boolean; deleted_at: string | null;
   created_at: string; updated_at: string; tags: string[];
 };
 export type Notebook = { id: number; title: string; parent_id: number | null };
+// Lightweight tree payload (GET /api/notes/tree): everything the sidebar
+// and breadcrumbs need, without content.
+export type TreeNote = {
+  id: number; notebook_id: number | null; parent_note_id: number | null;
+  title: string; icon: string | null; sort_order: number;
+  is_pinned: boolean; is_favorite: boolean; updated_at: string;
+};
+export type Template = { id: number; title: string; icon: string | null; content: string; created_at: string };
+export type Ancestor = { id: number; title: string; icon: string | null };
+export type EditorMode = 'source' | 'block';
 export type TagCount = { name: string; count: number };
 export type ViewMode = 'edit' | 'preview' | 'split';
 export type SaveState = 'idle' | 'saving' | 'saved' | 'error';

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
 import { renderMarkdown } from './lib/markdown';
-import type { Note, Notebook, TagCount, ViewMode, SaveState } from './lib/types';
+import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor } from './lib/types';
 import { sortNotes } from './lib/types';
 import Sidebar from './components/Sidebar';
 import NoteList from './components/NoteList';
@@ -12,6 +12,7 @@ import SecurityPanel from './components/SecurityPanel';
 import BackupPanel from './components/BackupPanel';
 import AIPanel from './components/AIPanel';
 import HomelabView from './components/HomelabView';
+import TemplatesModal from './components/TemplatesModal';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
 import { Menu, Plus, Search, Moon, Sun, Monitor, PanelLeft, LogOut } from 'lucide-react';
 
@@ -107,6 +108,11 @@ export default function App() {
   const [noteListCollapsed, setNoteListCollapsed] = useState(false);
   const [mainView, setMainView] = useState<'notes' | 'homelab'>('notes');
   const [aiOpen, setAiOpen] = useState(false);
+  // AppFlowy workspace: nested-page tree + templates.
+  const [treeNotes, setTreeNotes] = useState<TreeNote[]>([]);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [moveTarget, setMoveTarget] = useState<TreeNote | null>(null);
   const saveTimer = useRef<any>(null);
   const toastTimer = useRef<any>(null);
   const saveSeq = useRef(0);
@@ -145,6 +151,33 @@ export default function App() {
     } catch (e: any) { toastMsg('Không tải được notebooks/tags: ' + e.message, 'err'); }
   }, [toastMsg]);
 
+  // Sidebar page tree (nested pages): lightweight, no content.
+  const loadTree = useCallback(async () => {
+    try { setTreeNotes(await apiGet('/api/notes/tree')); }
+    catch (e: any) { toastMsg('Không tải được cây trang: ' + e.message, 'err'); }
+  }, [toastMsg]);
+  const loadTemplates = useCallback(async () => {
+    try { setTemplates(await apiGet('/api/templates')); }
+    catch (e: any) { toastMsg('Không tải được mẫu: ' + e.message, 'err'); }
+  }, [toastMsg]);
+
+  // Ancestor chain of the selected note, computed from the tree (root first,
+  // including the note itself). Used for the editor breadcrumb.
+  const ancestors: Ancestor[] = useMemo(() => {
+    if (!selected) return [];
+    const byId = new Map(treeNotes.map(t => [t.id, t]));
+    const chain: Ancestor[] = [];
+    let cur: TreeNote | undefined = byId.get(selected.id);
+    const seen = new Set<number>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      chain.unshift({ id: cur.id, title: cur.title, icon: cur.icon });
+      cur = cur.parent_note_id !== null ? byId.get(cur.parent_note_id) : undefined;
+    }
+    if (chain.length === 0) chain.push({ id: selected.id, title: selected.title, icon: selected.icon ?? null });
+    return chain;
+  }, [selected, treeNotes]);
+
   const loadNotes = useCallback(async () => {
     const params = new URLSearchParams();
     if (tagFilter) params.set('tag', tagFilter);
@@ -165,7 +198,7 @@ export default function App() {
       catch { try { const s = await apiGet('/api/setup-status'); setNeedsSetup(s.needsSetup); } catch {} }
     })();
   }, []);
-  useEffect(() => { if (user) loadAll(); }, [user, loadAll]);
+  useEffect(() => { if (user) { loadAll(); loadTree(); loadTemplates(); } }, [user, loadAll, loadTree, loadTemplates]);
   useEffect(() => { if (user) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [user, loadNotes]);
   useEffect(() => {
     if (selected) {
@@ -211,12 +244,12 @@ export default function App() {
       setSelected(updated); setDirty(false); setSaveState('saved'); setLastSaved(new Date().toLocaleTimeString('vi-VN'));
       try { localStorage.removeItem(`hn-draft-${selected.id}`); } catch {}
       setLocalDraft(null);
-      loadNotes(); loadAll();
+      loadNotes(); loadAll(); loadTree();
     } catch (e: any) {
       if (seq !== saveSeq.current) return;
       setSaveState('error'); toastMsg('Lưu thất bại: ' + e.message, 'err');
     }
-  }, [selected, draft, loadNotes, loadAll, toastMsg]);
+  }, [selected, draft, loadNotes, loadAll, loadTree, toastMsg]);
 
   // Local draft backup: debounce 500ms after each edit; cleared on success.
   useEffect(() => {
@@ -306,8 +339,61 @@ export default function App() {
   async function createNote() {
     try {
       const n = await apiPost('/api/notes', { title: 'Ghi chú mới', content: '', notebook_id: notebookFilter });
-      await loadNotes(); setSelected(n); toastMsg('Đã tạo ghi chú');
+      await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo ghi chú');
     } catch (err: any) { toastMsg('Không tạo được ghi chú: ' + err.message, 'err'); }
+  }
+  // AppFlowy workspace: nested pages, templates, icon/cover.
+  async function selectNoteById(id: number) {
+    try { const n = await apiGet(`/api/notes/${id}`); setSelected(n); setSidebarOpen(false); }
+    catch (err: any) { toastMsg('Không mở được ghi chú: ' + err.message, 'err'); }
+  }
+  async function createChildNote(parentId: number) {
+    try {
+      const n = await apiPost('/api/notes', { title: 'Trang con mới', content: '', parent_note_id: parentId });
+      await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo trang con');
+    } catch (err: any) { toastMsg('Không tạo được trang con: ' + err.message, 'err'); }
+  }
+  async function moveNote(dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null) {
+    try {
+      await apiPost(`/api/notes/${dragId}/move`, { parent_note_id: parentId, before_id: beforeId, after_id: afterId });
+      loadTree(); loadNotes(); toastMsg('Đã di chuyển trang');
+    } catch (err: any) { toastMsg('Không di chuyển được: ' + err.message, 'err'); }
+  }
+  async function createFromTemplate(t: Template) {
+    try {
+      const n = await apiPost('/api/notes/from-template', { templateId: t.id, notebook_id: notebookFilter });
+      await loadNotes(); loadTree(); setSelected(n); toastMsg(`Đã tạo ghi chú từ mẫu “${t.title}”`);
+    } catch (err: any) { toastMsg('Không tạo được từ mẫu: ' + err.message, 'err'); }
+  }
+  async function saveAsTemplate(title: string) {
+    if (!selected) return;
+    try {
+      await apiPost('/api/templates', { fromNoteId: selected.id, title });
+      loadTemplates(); toastMsg('Đã lưu mẫu');
+    } catch (err: any) { toastMsg('Không lưu được mẫu: ' + err.message, 'err'); }
+  }
+  async function changeIcon(icon: string | null) {
+    if (!selected) return;
+    try {
+      const u = await apiPut(`/api/notes/${selected.id}`, { icon });
+      setSelected(u); loadTree();
+    } catch (err: any) { toastMsg('Không đổi được biểu tượng: ' + err.message, 'err'); }
+  }
+  async function setCover(file: File) {
+    if (!selected) return;
+    const att = await uploadAttachment(file);
+    if (!att) return;
+    try {
+      const u = await apiPut(`/api/notes/${selected.id}`, { cover_attachment_id: att.id });
+      setSelected(u); loadMeta(selected.id); toastMsg('Đã đặt ảnh bìa');
+    } catch (err: any) { toastMsg('Không đặt được ảnh bìa: ' + err.message, 'err'); }
+  }
+  async function clearCover() {
+    if (!selected) return;
+    try {
+      const u = await apiPut(`/api/notes/${selected.id}`, { cover_attachment_id: null });
+      setSelected(u); toastMsg('Đã xóa ảnh bìa');
+    } catch (err: any) { toastMsg('Không xóa được ảnh bìa: ' + err.message, 'err'); }
   }
   async function createNotebook() {
     if (!newNotebook.trim()) return;
@@ -366,7 +452,7 @@ export default function App() {
   }
   async function trashNote(n: Note) {
     if (selected?.id === n.id && dirty) { try { await saveNote(); } catch {} }
-    try { await apiPost(`/api/notes/${n.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); if (selected?.id === n.id) setSelected(null); loadNotes(); }
+    try { await apiPost(`/api/notes/${n.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); if (selected?.id === n.id) setSelected(null); loadNotes(); loadTree(); }
     catch (err: any) { toastMsg('Không chuyển được vào thùng rác: ' + err.message, 'err'); }
   }
 
@@ -422,7 +508,10 @@ export default function App() {
               onRenameNotebook={nb => setRenameNb({ nb, title: nb.title })}
               onDeleteNotebook={nb => setConfirm({ type: 'delete-notebook', nb })}
               onOpenBackup={() => setBackupOpen(true)}
-              onOpenAI={() => setAiOpen(true)} onOpenHomelab={() => setMainView('homelab')} mainView={mainView} onGoNotes={() => setMainView('notes')} />
+              onOpenAI={() => setAiOpen(true)} onOpenHomelab={() => setMainView('homelab')} mainView={mainView} onGoNotes={() => setMainView('notes')}
+              treeNotes={treeNotes} selectedNoteId={selected?.id ?? null} onSelectNote={n => selectNoteById(n.id)}
+              onMoveNote={moveNote} onCreateChildNote={createChildNote} onOpenMoveMenu={n => setMoveTarget(n)}
+              templates={templates} onCreateFromTemplate={createFromTemplate} onOpenTemplates={() => setTemplatesOpen(true)} />
             <ResizeHandle onResize={dx => {
               if (sidebarCollapsed) return;
               setSidebarWidth(prev => {
@@ -469,16 +558,18 @@ export default function App() {
             onChangeNotebook={async id => { if (!selected) return; const u = await apiPut(`/api/notes/${selected.id}`, { notebook_id: id }); setSelected(u); loadNotes(); }}
             onToggleFav={() => selected && toggleNoteFlag(selected, 'is_favorite')}
             onTogglePin={() => selected && toggleNoteFlag(selected, 'is_pinned')}
-            onTrash={async () => { if (!selected) return; await saveNote(); await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); setSelected(null); loadNotes(); }}
-            onRestore={async () => { if (!selected) return; await apiPost(`/api/notes/${selected.id}/restore`, {}); toastMsg('Đã khôi phục'); loadNotes(); setSelected(null); }}
+            onTrash={async () => { if (!selected) return; await saveNote(); await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); setSelected(null); loadNotes(); loadTree(); }}
+            onRestore={async () => { if (!selected) return; await apiPost(`/api/notes/${selected.id}/restore`, {}); toastMsg('Đã khôi phục'); loadNotes(); loadTree(); setSelected(null); }}
             onRequestDelete={() => setConfirm({ type: 'delete-note' })}
             view={view} setView={setView} focusMode={focusMode} onToggleFocus={() => setFocusMode(f => !f)} dark={dark}
             versions={versions} backlinks={backlinks} attachments={attachments} showVersions={showVersions} setShowVersions={setShowVersions}
             onRestoreVersion={async vid => { if (!selected) return; const u = await apiPost(`/api/notes/${selected.id}/versions/${vid}/restore`, {}); setSelected(u); setDraft({ title: u.title, content: u.content, tags: u.tags.join(', ') }); loadMeta(selected.id); toastMsg('Đã khôi phục phiên bản'); }}
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
-            onSelectNote={n => setSelected(n)} onCreateNote={createNote} html={html} online={online}
-            localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)} />
+            onSelectNote={n => { if (n) selectNoteById(n.id); else setSelected(null); }} onCreateNote={createNote} html={html} online={online}
+            localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
+            ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
+            onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }} />
         </div>
           </>
         )}
@@ -504,11 +595,40 @@ export default function App() {
         onToggleRequire2fa={async v => { try { const r = await apiPost('/api/admin/require-2fa', { require2fa: v }); setSecStatus((s: any) => ({ ...s, require2fa: r.require2fa })); } catch (err: any) { setSecErr(err.message); } }} />
       <BackupPanel open={backupOpen} onClose={() => setBackupOpen(false)} toast={toastMsg} />
 
+      <TemplatesModal open={templatesOpen} onClose={() => setTemplatesOpen(false)} templates={templates}
+        currentNoteTitle={selected?.title ?? null} onUse={t => { setTemplatesOpen(false); createFromTemplate(t); }}
+        onDelete={async id => { try { await apiDel(`/api/templates/${id}`); loadTemplates(); } catch (err: any) { toastMsg('Không xóa được mẫu: ' + err.message, 'err'); } }}
+        onSaveCurrent={title => saveAsTemplate(title)} />
+
+      {/* "Move to" dialog (mobile fallback for drag-drop): pick a destination. */}
+      <Modal open={!!moveTarget} onClose={() => setMoveTarget(null)} title={`Di chuyển “${moveTarget?.title ?? ''}” tới…`}>
+        <div className="max-h-[60dvh] overflow-y-auto -mx-1 px-1">
+          <p className="text-xs text-muted mb-2">Chọn vị trí mới. Trang sẽ trở thành trang con của đích đã chọn (hoặc về gốc của notebook).</p>
+          {notebooks.map(nb => (
+            <div key={nb.id}>
+              <button type="button" className="w-full text-left px-2.5 py-2 rounded-lg text-sm font-medium hover:bg-hover"
+                onClick={async () => { if (!moveTarget) return; const t = moveTarget; setMoveTarget(null); await moveNote(t.id, null, null, null); }}>
+                ⤴ Gốc của notebook “{nb.title}”
+              </button>
+              {treeNotes.filter(t => t.notebook_id === nb.id).map(t => (
+                <MoveDestRow key={t.id} note={t} depth={0} treeNotes={treeNotes} moveTarget={moveTarget}
+                  onPick={async parentId => { if (!moveTarget) return; const mt = moveTarget; setMoveTarget(null); await moveNote(mt.id, parentId, null, null); }} />
+              ))}
+            </div>
+          ))}
+          <button type="button" className="w-full text-left px-2.5 py-2 rounded-lg text-sm font-medium hover:bg-hover"
+            onClick={async () => { if (!moveTarget) return; const t = moveTarget; setMoveTarget(null); await moveNote(t.id, null, null, null); }}>
+            ⤴ Không notebook (gốc)
+          </button>
+        </div>
+      </Modal>
+
       <ConfirmDialog open={confirm?.type === 'delete-note'} title="Xóa vĩnh viễn ghi chú?"
-        body={<>Ghi chú “{selected?.title}” và các file đính kèm của nó sẽ bị xóa vĩnh viễn và không thể khôi phục.</>}
+        body={<>Ghi chú “{selected?.title}” và các file đính kèm của nó sẽ bị xóa vĩnh viễn và không thể khôi phục.
+          {selected && treeNotes.some(t => t.parent_note_id === selected.id) && <> Các trang con của nó cũng sẽ bị xóa vĩnh viễn cùng lúc.</>}</>}
         confirmLabel="Xóa vĩnh viễn" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { if (!selected) return; await apiDel(`/api/notes/${selected.id}`); setConfirm(null); loadNotes(); setSelected(null); toastMsg('Đã xóa vĩnh viễn'); }} />
+        onConfirm={async () => { if (!selected) return; await apiDel(`/api/notes/${selected.id}`); setConfirm(null); loadNotes(); loadTree(); setSelected(null); toastMsg('Đã xóa vĩnh viễn'); }} />
       <ConfirmDialog open={confirm?.type === 'delete-notebook'} title="Xóa notebook?"
         body={<>Notebook “{confirm && confirm.type === 'delete-notebook' ? confirm.nb.title : ''}” sẽ bị xóa. Các ghi chú trong đó chuyển về “Không notebook”, notebook con chuyển về gốc. Hành động này không thể hoàn tác.</>}
         confirmLabel="Xóa notebook" danger
@@ -535,6 +655,39 @@ export default function App() {
       </Modal>
 
       <Toast msg={toast.msg} kind={toast.kind} />
+    </div>
+  );
+}
+
+// One row of the "Move to" destination picker: the note itself plus its
+// children (indented). The moved page and its own descendants are disabled
+// — moving there would create a cycle (the server rejects it too).
+function MoveDestRow({ note, depth, treeNotes, moveTarget, onPick }: {
+  note: TreeNote; depth: number; treeNotes: TreeNote[]; moveTarget: TreeNote | null;
+  onPick: (parentId: number) => void;
+}) {
+  const isSelfOrDescendant = (() => {
+    if (!moveTarget) return false;
+    if (note.id === moveTarget.id) return true;
+    let cur = note.parent_note_id;
+    const seen = new Set<number>();
+    while (cur !== null && !seen.has(cur)) {
+      if (cur === moveTarget.id) return true;
+      seen.add(cur);
+      cur = treeNotes.find(t => t.id === cur)?.parent_note_id ?? null;
+    }
+    return false;
+  })();
+  const kids = treeNotes.filter(t => t.parent_note_id === note.id).sort((a, b) => (a.sort_order - b.sort_order) || (a.id - b.id));
+  return (
+    <div>
+      <button type="button" disabled={isSelfOrDescendant}
+        className="w-full text-left px-2.5 py-2 rounded-lg text-sm hover:bg-hover disabled:opacity-40 disabled:cursor-not-allowed"
+        style={{ paddingLeft: 10 + depth * 16 }}
+        onClick={() => onPick(note.id)}>
+        {isSelfOrDescendant ? '— ' : '▸ '}{note.title}
+      </button>
+      {kids.map(k => <MoveDestRow key={k.id} note={k} depth={depth + 1} treeNotes={treeNotes} moveTarget={moveTarget} onPick={onPick} />)}
     </div>
   );
 }

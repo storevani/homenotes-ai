@@ -2,15 +2,19 @@ import { useState } from 'react';
 import {
   NotebookPen, Search, Plus, Folder, FolderOpen, ChevronRight, ChevronDown, MoreHorizontal,
   Star, Pin, Trash2, Clock, FileText, Hash, Shield, Sparkles, Server, HardDrive, X, LogOut, Pencil,
+  LayoutTemplate, FilePlus2,
 } from 'lucide-react';
-import type { Notebook, TagCount } from '../lib/types';
+import type { Notebook, TagCount, TreeNote, Template } from '../lib/types';
 import { SectionLabel } from './ui';
+import PageTree from './PageTree';
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 
 export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, newNotebook, setNewNotebook, onCreateNotebook,
   filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenSecurity, onImport, user, onLogout,
-  mobileOpen, onCloseMobile, collapsed, width, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI, onOpenHomelab, mainView, onGoNotes }: {
+  mobileOpen, onCloseMobile, collapsed, width, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI, onOpenHomelab, mainView, onGoNotes,
+  treeNotes, selectedNoteId, onSelectNote, onMoveNote, onCreateChildNote, onOpenMoveMenu,
+  templates, onCreateFromTemplate, onOpenTemplates }: {
   notebooks: Notebook[]; notebookFilter: number | null; onSelectNotebook: (id: number | null) => void;
   newNotebook: string; setNewNotebook: (v: string) => void; onCreateNotebook: () => void;
   filter: Filter; setFilter: (f: Filter) => void; tags: TagCount[]; tagFilter: string; setTagFilter: (t: string) => void;
@@ -18,19 +22,25 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
   user: any; onLogout: () => void; mobileOpen: boolean; onCloseMobile: () => void; collapsed: boolean; width: number;
   onRenameNotebook: (nb: Notebook) => void; onDeleteNotebook: (nb: Notebook) => void; onOpenBackup: () => void;
   onOpenAI: () => void; onOpenHomelab: () => void; mainView: 'notes' | 'homelab'; onGoNotes: () => void;
+  treeNotes: TreeNote[]; selectedNoteId: number | null; onSelectNote: (n: TreeNote) => void;
+  onMoveNote: (dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null) => void;
+  onCreateChildNote: (parentId: number) => void; onOpenMoveMenu: (n: TreeNote) => void;
+  templates: Template[]; onCreateFromTemplate: (t: Template) => void; onOpenTemplates: () => void;
 }) {
   const [collapsedNodes, setCollapsedNodes] = useState<Set<number>>(new Set());
   const [menuFor, setMenuFor] = useState<number | null>(null);
+  const [newMenuOpen, setNewMenuOpen] = useState(false);
   const toggleNode = (id: number) => setCollapsedNodes(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
   const navItem = (active: boolean) => `w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm ${active ? 'bg-selected text-accentink font-medium' : 'text-ink hover:bg-hover'}`;
   const tree = (parent: number | null, depth: number): React.ReactNode[] => notebooks.filter(n => n.parent_id === parent).map(n => {
     const kids = notebooks.filter(k => k.parent_id === n.id);
     const isCollapsed = collapsedNodes.has(n.id);
+    const pages = treeNotes.filter(t => t.notebook_id === n.id);
     return (
       <div key={n.id}>
         <div className={`group flex items-center gap-0.5 rounded-[10px] pr-1 ${notebookFilter === n.id ? 'bg-selected' : 'hover:bg-hover'}`}>
-          {kids.length > 0 ? (
+          {(kids.length > 0 || pages.length > 0) ? (
             <button type="button" aria-label={isCollapsed ? 'Mở rộng' : 'Thu gọn'} onClick={() => toggleNode(n.id)} className="min-w-[24px] min-h-[28px] inline-flex items-center justify-center text-muted">
               {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
             </button>
@@ -39,7 +49,7 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
             className={`flex-1 min-w-0 text-left px-1.5 py-2 text-sm truncate ${notebookFilter === n.id ? 'text-accentink font-medium' : ''}`}
             style={{ paddingLeft: depth * 12 }}>
             <span className="inline-flex items-center gap-2 truncate">
-              {kids.length > 0 && !isCollapsed ? <FolderOpen size={15} className="shrink-0 text-muted" /> : <Folder size={15} className="shrink-0 text-muted" />}
+              {(kids.length > 0 || pages.length > 0) && !isCollapsed ? <FolderOpen size={15} className="shrink-0 text-muted" /> : <Folder size={15} className="shrink-0 text-muted" />}
               <span className="truncate">{n.title}</span>
             </span>
           </button>
@@ -56,7 +66,17 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
             )}
           </div>
         </div>
-        {!isCollapsed && tree(n.id, depth + 1)}
+        {!isCollapsed && (
+          <>
+            {tree(n.id, depth + 1)}
+            {pages.length > 0 && (
+              <div className="ml-1">
+                <PageTree notes={pages} selectedId={selectedNoteId} onSelect={n2 => { onSelectNote(n2); onCloseMobile(); }}
+                  onMove={onMoveNote} onCreateChild={onCreateChildNote} onOpenMoveMenu={onOpenMoveMenu} />
+              </div>
+            )}
+          </>
+        )}
       </div>
     );
   });
@@ -67,10 +87,40 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
         <div className="flex items-center gap-2 px-1 pb-3">
           <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
           <span className="font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.7</span>
+          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8</span>
         </div>
       )}
-      <PrimaryRow onCreateNote={onCreateNote} collapsed={collapsed} />
+      <div className="relative">
+        <div className="flex gap-1.5">
+          <button type="button" onClick={onCreateNote} title="Ghi chú mới"
+            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-2 rounded-[10px] bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-medium">
+            <Plus size={16} />{!collapsed && 'Ghi chú mới'}
+          </button>
+          <button type="button" aria-label="Thêm lựa chọn tạo mới" title="Tạo từ mẫu / trang con"
+            onClick={() => setNewMenuOpen(o => !o)}
+            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-[10px] bg-accent hover:brightness-110 text-white">
+            <ChevronDown size={16} />
+          </button>
+        </div>
+        {newMenuOpen && (
+          <div className="absolute left-0 right-0 top-11 z-30 rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-fade-in">
+            <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateNote(); }}><FileText size={14} /> Ghi chú mới</button>
+            {selectedNoteId !== null && (
+              <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateChildNote(selectedNoteId); }}><FilePlus2 size={14} /> Trang con của ghi chú đang chọn</button>
+            )}
+            <div className="my-1 border-t border-line" />
+            <p className="px-2.5 pt-1 pb-0.5 text-[11px] font-medium text-muted">Mới từ mẫu</p>
+            {templates.length === 0 && <p className="px-2.5 py-1.5 text-xs text-muted">Chưa có mẫu nào.</p>}
+            {templates.map(t => (
+              <button key={t.id} type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onCreateFromTemplate(t); }}>
+                <LayoutTemplate size={14} className="text-muted shrink-0" /><span className="truncate">{t.title}</span>
+              </button>
+            ))}
+            <div className="my-1 border-t border-line" />
+            <button type="button" className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setNewMenuOpen(false); onOpenTemplates(); }}><LayoutTemplate size={14} /> Quản lý mẫu…</button>
+          </div>
+        )}
+      </div>
       <nav aria-label="Điều hướng chính">
         <SectionLabel>Điều hướng</SectionLabel>
         <button type="button" className={navItem(notebookFilter === null && filter === '')} onClick={() => { onSelectNotebook(null); setFilter(''); onGoNotes(); onCloseMobile(); }}><FileText size={16} className="shrink-0 text-muted" />{!collapsed && 'Tất cả ghi chú'}</button>
@@ -89,6 +139,14 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
               onKeyDown={e => { if (e.key === 'Enter') onCreateNotebook(); }} />
             <button type="button" onClick={onCreateNotebook} className="min-h-[36px] px-3 rounded-[10px] bg-hover text-sm font-medium shrink-0">Thêm</button>
           </div>
+          {treeNotes.some(t => t.notebook_id === null) && (
+            <>
+              <SectionLabel>Không notebook</SectionLabel>
+              <PageTree notes={treeNotes.filter(t => t.notebook_id === null)} selectedId={selectedNoteId}
+                onSelect={n2 => { onSelectNote(n2); onCloseMobile(); }}
+                onMove={onMoveNote} onCreateChild={onCreateChildNote} onOpenMoveMenu={onOpenMoveMenu} />
+            </>
+          )}
           <SectionLabel>Tags</SectionLabel>
           {tags.length === 0 && <p className="text-sm text-muted px-2.5 py-1">Chưa có tag nào.</p>}
           {tags.map(t => (
@@ -98,6 +156,9 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
             </button>
           ))}
           <SectionLabel>Công cụ</SectionLabel>
+          <button type="button" onClick={onOpenTemplates} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover">
+            <LayoutTemplate size={16} className="text-muted shrink-0" /> Mẫu ghi chú
+          </button>
           <label className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover cursor-pointer">
             <Search size={16} className="text-muted shrink-0" /> Import Markdown (.md)
             <input type="file" accept=".md,.txt" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ''; }} />
@@ -141,14 +202,5 @@ export default function Sidebar({ notebooks, notebookFilter, onSelectNotebook, n
         {content}
       </aside>
     </>
-  );
-}
-
-function PrimaryRow({ onCreateNote, collapsed }: { onCreateNote: () => void; collapsed: boolean }) {
-  return (
-    <button type="button" onClick={onCreateNote} title="Ghi chú mới"
-      className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 rounded-[10px] bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-medium">
-      <Plus size={16} />{!collapsed && 'Ghi chú mới'}
-    </button>
   );
 }
