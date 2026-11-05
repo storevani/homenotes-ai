@@ -3,7 +3,7 @@ import { api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
 import { renderMarkdown } from './lib/markdown';
 import Editor from './components/Editor';
 import mermaid from 'mermaid';
-import { Search, Plus, Star, Pin, Trash2, RotateCcw, Upload, Download, Menu, X, BookOpen, Tag as TagIcon, Clock, Settings, Sparkles, Server, Moon, Sun, Monitor, Paperclip, History, Link2, Check } from 'lucide-react';
+import { Search, Plus, Star, Pin, Trash2, RotateCcw, Upload, Download, Menu, X, BookOpen, Tag as TagIcon, Clock, Settings, Sparkles, Server, Moon, Sun, Monitor, Paperclip, History, Link2, Check, Shield, KeyRound, Copy } from 'lucide-react';
 
 type Note = { id: number; notebook_id: number | null; title: string; content: string; is_pinned: boolean; is_favorite: boolean; deleted_at: string | null; created_at: string; updated_at: string; tags: string[] };
 type Notebook = { id: number; title: string; parent_id: number | null };
@@ -46,6 +46,22 @@ export default function App() {
   const [attachments, setAttachments] = useState<any[]>([]);
   const [showVersions, setShowVersions] = useState(false);
   const [newNotebook, setNewNotebook] = useState('');
+  // Phase C — security / 2FA state (secrets and recovery codes live only in
+  // memory; they are never written to localStorage).
+  const [loginStep, setLoginStep] = useState<'password' | '2fa' | 'setup2fa'>('password');
+  const [loginChallenge, setLoginChallenge] = useState('');
+  const [loginCode, setLoginCode] = useState('');
+  const [securityOpen, setSecurityOpen] = useState(false);
+  const [secStatus, setSecStatus] = useState<any>(null);
+  const [secSessions, setSecSessions] = useState<any[]>([]);
+  const [setupData, setSetupData] = useState<any>(null);
+  const [setupCode, setSetupCode] = useState('');
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [secErr, setSecErr] = useState('');
+  const [secMsg, setSecMsg] = useState('');
+  const [disableForm, setDisableForm] = useState({ password: '', code: '' });
+  const [regenForm, setRegenForm] = useState({ password: '', code: '' });
+  const [pwForm, setPwForm] = useState({ current: '', next: '', code: '' });
   const previewRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<any>(null);
 
@@ -120,7 +136,63 @@ export default function App() {
   async function doSetup(e: React.FormEvent) { e.preventDefault(); setAuthErr(''); try { await apiPost('/api/setup', setupForm); setNeedsSetup(false); toastMsg('Đã tạo tài khoản admin. Hãy đăng nhập.'); } catch (err: any) { setAuthErr(err.message); } }
   async function doLogin(e: React.FormEvent) {
     e.preventDefault(); setAuthErr('');
-    try { const r = await apiPost('/api/login', loginForm); setUser(r.user); setCsrf(r.csrfToken); } catch (err: any) { setAuthErr(err.message); }
+    try {
+      const r = await apiPost('/api/login', loginForm);
+      if (r.needs2fa) { setLoginChallenge(r.challenge); setLoginStep('2fa'); return; }
+      if (r.needsSetup2fa) { setLoginChallenge(r.challenge); setLoginStep('setup2fa'); return; }
+      setUser(r.user); setCsrf(r.csrfToken);
+    } catch (err: any) { setAuthErr(err.message); }
+  }
+  async function doLogin2fa(e: React.FormEvent) {
+    e.preventDefault(); setAuthErr('');
+    try {
+      const r = await apiPost('/api/login/2fa', { challenge: loginChallenge, code: loginCode });
+      setUser(r.user); setCsrf(r.csrfToken); setLoginStep('password'); setLoginCode('');
+    } catch (err: any) { setAuthErr(err.message); }
+  }
+  // Security panel helpers (authenticated, or forced-setup via challenge).
+  async function openSecurity() {
+    setSecurityOpen(true); setSecErr(''); setSecMsg(''); setRecoveryCodes(null); setSetupData(null);
+    try {
+      const [st, ss] = await Promise.all([apiGet('/api/2fa/status'), apiGet('/api/sessions')]);
+      setSecStatus(st); setSecSessions(ss);
+      if (st.isAdmin) { try { const a = await apiGet('/api/admin/require-2fa'); setSecStatus((s: any) => ({ ...s, require2fa: a.require2fa })); } catch {} }
+    } catch (err: any) { setSecErr(err.message); }
+  }
+  async function startSetup() {
+    setSecErr('');
+    try {
+      const headers = loginChallenge ? { 'X-Setup-Challenge': loginChallenge } : undefined;
+      const r = await api('/api/2fa/setup/start', { method: 'POST', headers, body: '{}' });
+      setSetupData(r);
+    } catch (err: any) { setSecErr(err.message); }
+  }
+  async function verifySetup() {
+    setSecErr('');
+    try {
+      const headers = loginChallenge ? { 'X-Setup-Challenge': loginChallenge } : undefined;
+      const r = await api('/api/2fa/setup/verify', { method: 'POST', headers, body: JSON.stringify({ code: setupCode }) });
+      setRecoveryCodes(r.recoveryCodes); setSetupData(null); setSetupCode('');
+      if (r.user) { setUser(r.user); setCsrf(r.csrfToken); setLoginStep('password'); setLoginChallenge(''); toastMsg('Đã bật 2FA. Hãy lưu recovery codes.'); }
+      else { const st = await apiGet('/api/2fa/status'); setSecStatus(st); setSecMsg('Đã bật 2FA. Hãy lưu 10 recovery codes bên dưới — chúng chỉ hiện một lần.'); }
+    } catch (err: any) { setSecErr(err.message); }
+  }
+  function downloadRecoveryCodes(codes: string[]) {
+    const blob = new Blob([codes.join('\n') + '\n'], { type: 'text/plain' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'homenotes-recovery-codes.txt'; a.click(); URL.revokeObjectURL(a.href);
+  }
+  function recoveryCodesBlock(codes: string[] | null) {
+    if (!codes) return null;
+    return (
+      <div className="mt-3 border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-900/20 rounded-lg p-3">
+        <p className="text-sm font-semibold text-amber-800 dark:text-amber-200">⚠️ Recovery codes — chỉ hiển thị một lần. Lưu ngay, mỗi mã chỉ dùng được một lần.</p>
+        <div className="grid grid-cols-2 gap-1 mt-2 font-mono text-sm">{codes.map(c => <span key={c}>{c}</span>)}</div>
+        <div className="flex gap-2 mt-3">
+          <button className="px-3 py-1.5 rounded-lg bg-zinc-800 text-white text-sm flex gap-1 items-center" onClick={() => { navigator.clipboard.writeText(codes.join('\n')); toastMsg('Đã copy recovery codes'); }}><Copy size={14} /> Copy tất cả</button>
+          <button className="px-3 py-1.5 rounded-lg bg-zinc-200 dark:bg-zinc-700 text-sm" onClick={() => downloadRecoveryCodes(codes)}>Tải file .txt</button>
+        </div>
+      </div>
+    );
   }
   async function doLogout() { try { await apiPost('/api/logout', {}); } catch {} setUser(null); setSelected(null); }
   async function createNote() {
@@ -150,12 +222,39 @@ export default function App() {
           <h1 className="text-2xl font-bold">📝 HomeNotes AI</h1>
           <p className="text-sm text-zinc-500 mt-1">{needsSetup ? 'Thiết lập tài khoản admin lần đầu (chỉ khi chưa có user nào).' : 'Đăng nhập để sử dụng ghi chú của bạn.'}</p>
           {authErr && <div className="mt-3 text-sm bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300 rounded-lg px-3 py-2">{authErr}</div>}
-          <form onSubmit={needsSetup ? doSetup : doLogin} className="mt-4 space-y-3">
-            <input className="w-full border rounded-lg px-3 py-2 dark:bg-zinc-800 dark:border-zinc-700" placeholder="Username" value={needsSetup ? setupForm.username : loginForm.username} onChange={e => needsSetup ? setSetupForm({ ...setupForm, username: e.target.value }) : setLoginForm({ ...loginForm, username: e.target.value })} autoFocus />
-            <input type="password" className="w-full border rounded-lg px-3 py-2 dark:bg-zinc-800 dark:border-zinc-700" placeholder="Mật khẩu (tối thiểu 8 ký tự khi setup)" value={needsSetup ? setupForm.password : loginForm.password} onChange={e => needsSetup ? setSetupForm({ ...setupForm, password: e.target.value }) : setLoginForm({ ...loginForm, password: e.target.value })} />
-            <button className="w-full bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg py-2 font-medium">{needsSetup ? 'Tạo tài khoản admin' : 'Đăng nhập'}</button>
-          </form>
-          <p className="text-xs text-zinc-500 mt-4">Phase B: mật khẩu dùng scrypt. 2FA (TOTP) là Phase C — chưa triển khai, không có nút 2FA giả.</p>
+          {secErr && <div className="mt-3 text-sm bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300 rounded-lg px-3 py-2">{secErr}</div>}
+          {loginStep === '2fa' ? (
+            <form onSubmit={doLogin2fa} className="mt-4 space-y-3">
+              <p className="text-sm text-zinc-500">Tài khoản đã bật 2FA. Nhập mã 6 số từ app Authenticator, hoặc một recovery code chưa dùng.</p>
+              <input className="w-full border rounded-lg px-3 py-2 dark:bg-zinc-800 dark:border-zinc-700 font-mono tracking-widest" placeholder="Mã 2FA / recovery code" value={loginCode} onChange={e => setLoginCode(e.target.value)} autoFocus />
+              <button className="w-full bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg py-2 font-medium">Xác minh và đăng nhập</button>
+              <button type="button" className="w-full text-sm text-zinc-500" onClick={() => { setLoginStep('password'); setLoginCode(''); }}>← Quay lại bước mật khẩu</button>
+            </form>
+          ) : loginStep === 'setup2fa' ? (
+            <div className="mt-4 space-y-3">
+              <p className="text-sm text-zinc-500">Quản trị viên đã bật chính sách bắt buộc 2FA. Bạn cần thiết lập 2FA trước khi vào ứng dụng.</p>
+              {!setupData && !recoveryCodes && <button className="w-full bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg py-2 font-medium" onClick={startSetup}>Bắt đầu thiết lập 2FA</button>}
+              {setupData && (
+                <>
+                  <img src={setupData.qrDataUrl} alt="QR code 2FA" className="w-48 h-48 mx-auto bg-white rounded-lg p-2" />
+                  <p className="text-sm text-zinc-500 text-center">Quét bằng Google/Microsoft Authenticator hoặc 2FAS. Nếu không quét được, nhập tay secret:</p>
+                  <p className="font-mono text-sm break-all bg-zinc-100 dark:bg-zinc-800 rounded-lg px-3 py-2">{setupData.secret}</p>
+                  <input className="w-full border rounded-lg px-3 py-2 dark:bg-zinc-800 dark:border-zinc-700 font-mono tracking-widest" placeholder="Mã 6 số từ app" value={setupCode} onChange={e => setSetupCode(e.target.value)} />
+                  <button className="w-full bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg py-2 font-medium" onClick={verifySetup}>Xác minh và bật 2FA</button>
+                </>
+              )}
+              {recoveryCodesBlock(recoveryCodes)}
+            </div>
+          ) : (
+            <>
+              <form onSubmit={needsSetup ? doSetup : doLogin} className="mt-4 space-y-3">
+                <input className="w-full border rounded-lg px-3 py-2 dark:bg-zinc-800 dark:border-zinc-700" placeholder="Username" value={needsSetup ? setupForm.username : loginForm.username} onChange={e => needsSetup ? setSetupForm({ ...setupForm, username: e.target.value }) : setLoginForm({ ...loginForm, username: e.target.value })} autoFocus />
+                <input type="password" className="w-full border rounded-lg px-3 py-2 dark:bg-zinc-800 dark:border-zinc-700" placeholder="Mật khẩu (tối thiểu 8 ký tự khi setup)" value={needsSetup ? setupForm.password : loginForm.password} onChange={e => needsSetup ? setSetupForm({ ...setupForm, password: e.target.value }) : setLoginForm({ ...loginForm, password: e.target.value })} />
+                <button className="w-full bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg py-2 font-medium">{needsSetup ? 'Tạo tài khoản admin' : 'Đăng nhập'}</button>
+              </form>
+              <p className="text-xs text-zinc-500 mt-4">Phase C: mật khẩu Argon2id. 2FA TOTP tương thích Google/Microsoft Authenticator, 2FAS.</p>
+            </>
+          )}
         </div>
       </div>
     );
@@ -180,6 +279,7 @@ export default function App() {
           <Search size={16} className="text-zinc-400" />
           <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Tìm kiếm FTS5… (Ctrl+K)" className="bg-transparent outline-none text-sm w-48 md:w-64" onKeyDown={e => { if (e.ctrlKey && e.key === 'k') e.preventDefault(); }} />
         </div>
+        <button title="Bảo mật & 2FA" className="p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800" onClick={openSecurity}><Shield size={18} /></button>
         <button title="Theme" className="p-2 rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800" onClick={() => setTheme(theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light')}>
           {theme === 'dark' ? <Moon size={18} /> : theme === 'light' ? <Sun size={18} /> : <Monitor size={18} />}
         </button>
@@ -211,11 +311,12 @@ export default function App() {
           <a href="/api/export/all" className="block px-3 py-1.5 rounded-lg text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 flex gap-2 items-center"><Download size={14} /> Export tất cả (JSON)</a>
           <a href="/api/export/zip" className="block px-3 py-1.5 rounded-lg text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 flex gap-2 items-center"><Download size={14} /> Export tất cả (ZIP .md)</a>
           <div className="mt-4 space-y-1">
+            <button onClick={openSecurity} className="w-full text-left px-3 py-1.5 rounded-lg text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800 flex gap-2 items-center"><Shield size={14} /> Bảo mật & 2FA</button>
             <button disabled title="Chưa triển khai (Phase E)" className="w-full text-left px-3 py-1.5 rounded-lg text-sm opacity-50 cursor-not-allowed flex gap-2 items-center"><Sparkles size={14} /> AI Assistant — Chưa triển khai (Phase E)</button>
             <button disabled title="Chưa triển khai (Phase E)" className="w-full text-left px-3 py-1.5 rounded-lg text-sm opacity-50 cursor-not-allowed flex gap-2 items-center"><Server size={14} /> Homelab — Chưa triển khai (Phase E)</button>
-            <button disabled title="Chưa triển khai (Phase C/D)" className="w-full text-left px-3 py-1.5 rounded-lg text-sm opacity-50 cursor-not-allowed flex gap-2 items-center"><Settings size={14} /> Backup Google Drive & 2FA — Chưa triển khai (Phase C/D)</button>
+            <button disabled title="Chưa triển khai (Phase D)" className="w-full text-left px-3 py-1.5 rounded-lg text-sm opacity-50 cursor-not-allowed flex gap-2 items-center"><Settings size={14} /> Backup Google Drive — Chưa triển khai (Phase D)</button>
           </div>
-          <p className="text-xs text-zinc-400 mt-6 px-1">Phase B MVP · SQLite + FTS5 · Auto-save bật.<br />Nhấn Ctrl+S để lưu ngay.</p>
+          <p className="text-xs text-zinc-400 mt-6 px-1">Phase C · Argon2id + TOTP 2FA · SQLite + FTS5 · Auto-save bật.<br />Nhấn Ctrl+S để lưu ngay.</p>
         </aside>
 
         {/* Note list */}
@@ -292,6 +393,83 @@ export default function App() {
           )}
         </main>
       </div>
+      {securityOpen && user && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4 overflow-y-auto" onClick={() => setSecurityOpen(false)}>
+          <div className="w-full max-w-lg bg-white dark:bg-zinc-900 rounded-2xl shadow-xl p-6 my-8" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold flex gap-2 items-center"><Shield size={19} /> Bảo mật & 2FA</h2>
+              <button onClick={() => setSecurityOpen(false)}><X size={20} /></button>
+            </div>
+            {secErr && <div className="mt-3 text-sm bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300 rounded-lg px-3 py-2">{secErr}</div>}
+            {secMsg && <div className="mt-3 text-sm bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300 rounded-lg px-3 py-2">{secMsg}</div>}
+            <p className="text-sm text-zinc-500 mt-2">
+              Trạng thái 2FA: <b>{secStatus ? (secStatus.enabled ? 'ĐÃ BẬT' : 'CHƯA BẬT') : '…'}</b>
+              {secStatus?.require2fa ? ' · Chính sách bắt buộc 2FA đang BẬT.' : ''}
+            </p>
+            {!secStatus?.enabled ? (
+              <div className="mt-4 space-y-3">
+                <p className="text-sm text-zinc-500">Bật 2FA bằng app Authenticator (Google, Microsoft, 2FAS…). 2FA chỉ kích hoạt sau khi bạn nhập đúng mã hiện tại.</p>
+                {!setupData && <button className="w-full bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg py-2 text-sm font-medium" onClick={startSetup}>Bắt đầu bật 2FA</button>}
+                {setupData && (
+                  <>
+                    <img src={setupData.qrDataUrl} alt="QR code 2FA" className="w-48 h-48 mx-auto bg-white rounded-lg p-2" />
+                    <p className="text-sm text-zinc-500 text-center">Quét QR, hoặc nhập tay secret (chỉ hiện trong lúc thiết lập):</p>
+                    <p className="font-mono text-sm break-all bg-zinc-100 dark:bg-zinc-800 rounded-lg px-3 py-2">{setupData.secret}</p>
+                    <input className="w-full border rounded-lg px-3 py-2 dark:bg-zinc-800 dark:border-zinc-700 font-mono tracking-widest" placeholder="Mã 6 số từ app" value={setupCode} onChange={e => setSetupCode(e.target.value)} />
+                    <button className="w-full bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg py-2 text-sm font-medium" onClick={verifySetup}>Xác minh và bật 2FA</button>
+                  </>
+                )}
+              </div>
+            ) : (
+              <div className="mt-4 space-y-4">
+                <div>
+                  <h3 className="font-semibold text-sm">Tạo lại recovery codes</h3>
+                  <p className="text-xs text-zinc-500">Cần mật khẩu + mã TOTP (hoặc recovery code còn hiệu lực). Bộ cũ sẽ vô hiệu ngay.</p>
+                  <div className="flex gap-2 mt-2">
+                    <input type="password" className="flex-1 border rounded-lg px-3 py-2 text-sm dark:bg-zinc-800 dark:border-zinc-700" placeholder="Mật khẩu" value={regenForm.password} onChange={e => setRegenForm({ ...regenForm, password: e.target.value })} />
+                    <input className="flex-1 border rounded-lg px-3 py-2 text-sm dark:bg-zinc-800 dark:border-zinc-700 font-mono" placeholder="Mã TOTP" value={regenForm.code} onChange={e => setRegenForm({ ...regenForm, code: e.target.value })} />
+                    <button className="px-3 rounded-lg bg-indigo-600 text-white text-sm" onClick={async () => { setSecErr(''); try { const r = await apiPost('/api/2fa/recovery/regenerate', regenForm); setRecoveryCodes(r.recoveryCodes); setSecMsg('Đã tạo bộ recovery codes mới.'); } catch (err: any) { setSecErr(err.message); } }}>Tạo lại</button>
+                  </div>
+                </div>
+                <div>
+                  <h3 className="font-semibold text-sm text-red-600">Tắt 2FA</h3>
+                  <p className="text-xs text-zinc-500">Cần mật khẩu + mã TOTP (hoặc recovery code). Tắt 2FA sẽ xóa secret và recovery codes, đồng thời đăng xuất tất cả thiết bị (kể cả thiết bị này).</p>
+                  <div className="flex gap-2 mt-2">
+                    <input type="password" className="flex-1 border rounded-lg px-3 py-2 text-sm dark:bg-zinc-800 dark:border-zinc-700" placeholder="Mật khẩu" value={disableForm.password} onChange={e => setDisableForm({ ...disableForm, password: e.target.value })} />
+                    <input className="flex-1 border rounded-lg px-3 py-2 text-sm dark:bg-zinc-800 dark:border-zinc-700 font-mono" placeholder="Mã TOTP" value={disableForm.code} onChange={e => setDisableForm({ ...disableForm, code: e.target.value })} />
+                    <button className="px-3 rounded-lg bg-red-600 text-white text-sm" onClick={async () => { if (!confirm('Tắt 2FA và đăng xuất tất cả thiết bị?')) return; setSecErr(''); try { const r = await apiPost('/api/2fa/disable', disableForm); if (r.loggedOut) { setUser(null); setSelected(null); setSecurityOpen(false); toastMsg('Đã tắt 2FA, hãy đăng nhập lại.'); } } catch (err: any) { setSecErr(err.message); } }}>Tắt 2FA</button>
+                  </div>
+                </div>
+              </div>
+            )}
+            {recoveryCodesBlock(recoveryCodes)}
+            <div className="mt-6 border-t dark:border-zinc-800 pt-4">
+              <h3 className="font-semibold text-sm flex gap-1 items-center"><KeyRound size={15} /> Đổi mật khẩu (Argon2id)</h3>
+              <p className="text-xs text-zinc-500">Nếu đã bật 2FA, đổi mật khẩu cũng cần mã TOTP hoặc recovery code.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-2">
+                <input type="password" className="border rounded-lg px-3 py-2 text-sm dark:bg-zinc-800 dark:border-zinc-700" placeholder="Mật khẩu hiện tại" value={pwForm.current} onChange={e => setPwForm({ ...pwForm, current: e.target.value })} />
+                <input type="password" className="border rounded-lg px-3 py-2 text-sm dark:bg-zinc-800 dark:border-zinc-700" placeholder="Mật khẩu mới (≥8 ký tự)" value={pwForm.next} onChange={e => setPwForm({ ...pwForm, next: e.target.value })} />
+                <input className="border rounded-lg px-3 py-2 text-sm dark:bg-zinc-800 dark:border-zinc-700 font-mono" placeholder="Mã 2FA (nếu đã bật)" value={pwForm.code} onChange={e => setPwForm({ ...pwForm, code: e.target.value })} />
+              </div>
+              <button className="mt-2 px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm" onClick={async () => { setSecErr(''); try { await apiPost('/api/change-password', { currentPassword: pwForm.current, newPassword: pwForm.next, code: pwForm.code }); setPwForm({ current: '', next: '', code: '' }); setSecMsg('Đã đổi mật khẩu. Các phiên khác đã bị đăng xuất.'); } catch (err: any) { setSecErr(err.message); } }}>Đổi mật khẩu</button>
+            </div>
+            <div className="mt-6 border-t dark:border-zinc-800 pt-4">
+              <h3 className="font-semibold text-sm">Phiên đăng nhập</h3>
+              {secSessions.map((s: any) => <p key={s.id} className="text-xs text-zinc-500 py-0.5">{new Date(s.created_at + 'Z').toLocaleString('vi-VN')} — {s.user_agent || '—'} — hết hạn {new Date(s.expires_at + 'Z').toLocaleString('vi-VN')}</p>)}
+              <button className="mt-2 px-3 py-2 rounded-lg bg-zinc-200 dark:bg-zinc-700 text-sm" onClick={async () => { try { await apiPost('/api/logout-all', {}); setUser(null); setSelected(null); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }}>Đăng xuất tất cả thiết bị</button>
+            </div>
+            {secStatus?.isAdmin && (
+              <div className="mt-6 border-t dark:border-zinc-800 pt-4">
+                <h3 className="font-semibold text-sm">Chính sách (quản trị viên — tài khoản đầu tiên)</h3>
+                <label className="flex items-center gap-2 text-sm mt-2">
+                  <input type="checkbox" checked={!!secStatus.require2fa} onChange={async e => { try { const r = await apiPost('/api/admin/require-2fa', { require2fa: e.target.checked }); setSecStatus((s: any) => ({ ...s, require2fa: r.require2fa })); } catch (err: any) { setSecErr(err.message); } }} />
+                  Bắt buộc 2FA: tài khoản chưa bật 2FA sẽ phải thiết lập 2FA trước khi có phiên đầy đủ.
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
       {toast && <div className="fixed bottom-4 right-4 bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 px-4 py-2 rounded-lg shadow-lg text-sm z-50">{toast}</div>}
     </div>
   );
