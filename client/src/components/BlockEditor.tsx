@@ -4,7 +4,7 @@
 // to markdown on every real user edit. Unedited notes are NEVER rewritten
 // just by opening them (programmatic setContent is suppressed from
 // onChange; only user transactions emit).
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useEditor, EditorContent, ReactNodeViewRenderer, NodeViewContent, NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import {
   Bold, Italic, Strikethrough, Code, Heading1, Heading2, Heading3,
@@ -51,7 +51,7 @@ function ToggleView({ node, updateAttributes }: NodeViewProps) {
   );
 }
 
-type SlashItem = { id: string; label: string; hint: string; icon: React.ReactNode; run: (ed: any) => void };
+type SlashItem = { id: string; label: string; hint: string; icon: React.ReactNode; aliases?: string[]; run: (ed: any) => void };
 
 const AI_ACTIONS = [
   { id: 'summarize', label: 'Tóm tắt ghi chú' },
@@ -77,7 +77,17 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
   // stale slash=null would disable slash keyboard navigation entirely).
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
   const [warnings, setWarnings] = useState<UnsupportedWarning[]>([]);
-  const [slash, setSlash] = useState<{ query: string; index: number; top: number; left: number } | null>(null);
+  const [slash, setSlash] = useState<{ query: string; index: number; top: number; caretTop: number; left: number } | null>(null);
+  const slashMenuRef = useRef<HTMLDivElement>(null);
+  const [slashMenuH, setSlashMenuH] = useState(0);
+  // Measure the slash menu's real height after each open/filter change so
+  // the flip-above-caret decision below uses the true height, not only
+  // the row estimate.
+  useLayoutEffect(() => {
+    if (!slash) { if (slashMenuH) setSlashMenuH(0); return; }
+    const h = slashMenuRef.current?.offsetHeight ?? 0;
+    if (h && h !== slashMenuH) setSlashMenuH(h);
+  }, [slash, slashMenuH]);
   const [bubble, setBubble] = useState<{ top: number; left: number } | null>(null);
   const [linkInput, setLinkInput] = useState<string | null>(null);
   const [dragHandle, setDragHandle] = useState<{ top: number; pos: number } | null>(null);
@@ -190,12 +200,15 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
     if (!ed) return;
     const { $from } = ed.state.selection;
     if ($from.parent.type.name !== 'paragraph') { setSlash(null); return; }
+    // No slash menu inside inline code (or a code fence — the parent check
+    // above already covers code blocks, whose parent is a codeBlock node).
+    if ($from.marks().some((m: any) => m.type.name === 'code')) { setSlash(null); return; }
     const textBefore = $from.parent.textBetween(0, $from.parentOffset, '\n', '\n');
     const m = textBefore.match(/^\/([a-z0-9]*)$/i);
     if (!m) { setSlash(null); return; }
     try {
       const coords = ed.view.coordsAtPos($from.pos);
-      setSlash(s => ({ query: m[1].toLowerCase(), index: 0, top: coords.bottom + 6, left: Math.min(coords.left, window.innerWidth - 280) }));
+      setSlash(s => ({ query: m[1].toLowerCase(), index: 0, top: coords.bottom + 6, caretTop: coords.top, left: Math.min(coords.left, window.innerWidth - 280) }));
     } catch { setSlash(null); }
   }, []);
 
@@ -210,32 +223,34 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
     { id: 'h1', label: 'Tiêu đề 1', hint: 'Tiêu đề lớn', icon: <Heading1 size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleHeading({ level: 1 }).run(); } },
     { id: 'h2', label: 'Tiêu đề 2', hint: 'Tiêu đề vừa', icon: <Heading2 size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleHeading({ level: 2 }).run(); } },
     { id: 'h3', label: 'Tiêu đề 3', hint: 'Tiêu đề nhỏ', icon: <Heading3 size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleHeading({ level: 3 }).run(); } },
-    { id: 'bullet', label: 'Danh sách', hint: 'Bullet list', icon: <List size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleBulletList().run(); } },
-    { id: 'ordered', label: 'Danh sách số', hint: 'Numbered list', icon: <ListOrdered size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleOrderedList().run(); } },
-    { id: 'task', label: 'Checklist', hint: 'Task list', icon: <ListTodo size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleTaskList().run(); } },
-    { id: 'quote', label: 'Trích dẫn', hint: 'Blockquote', icon: <Quote size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleBlockquote().run(); } },
-    { id: 'code', label: 'Khối code', hint: 'Code block', icon: <Code2 size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleCodeBlock().run(); } },
+    { id: 'bullet', label: 'Danh sách', hint: 'Bullet list', icon: <List size={15} />, aliases: ['list'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleBulletList().run(); } },
+    { id: 'ordered', label: 'Danh sách số', hint: 'Numbered list', icon: <ListOrdered size={15} />, aliases: ['list', 'numbered'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleOrderedList().run(); } },
+    { id: 'task', label: 'Checklist', hint: 'Task list', icon: <ListTodo size={15} />, aliases: ['todo', 'checklist'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleTaskList().run(); } },
+    { id: 'quote', label: 'Trích dẫn', hint: 'Blockquote', icon: <Quote size={15} />, aliases: ['blockquote'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleBlockquote().run(); } },
+    { id: 'code', label: 'Khối code', hint: 'Code block', icon: <Code2 size={15} />, aliases: ['codeblock', 'fence'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleCodeBlock().run(); } },
     { id: 'table', label: 'Bảng', hint: '3×3, có header', icon: <TableIcon size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); } },
-    { id: 'image', label: 'Ảnh', hint: 'Tải ảnh lên', icon: <ImageIcon size={15} />, run: ed => { deleteSlashQuery(ed); fileRef.current?.click(); } },
-    { id: 'divider', label: 'Đường kẻ', hint: 'Horizontal rule', icon: <Minus size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().setHorizontalRule().run(); } },
-    { id: 'callout', label: 'Callout', hint: 'GitHub Alert [!NOTE]', icon: <MessageSquareQuote size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertContent({ type: 'callout', attrs: { type: 'NOTE', title: null }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Ghi chú…' }] }] }).run(); } },
-    { id: 'toggle', label: 'Toggle', hint: 'Khối <details>', icon: <ChevronDown size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertContent({ type: 'toggle', attrs: { summary: 'Chi tiết' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Nội dung…' }] }] }).run(); } },
+    { id: 'image', label: 'Ảnh', hint: 'Tải ảnh lên', icon: <ImageIcon size={15} />, aliases: ['img'], run: ed => { deleteSlashQuery(ed); fileRef.current?.click(); } },
+    { id: 'divider', label: 'Đường kẻ', hint: 'Horizontal rule', icon: <Minus size={15} />, aliases: ['hr'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().setHorizontalRule().run(); } },
+    { id: 'callout', label: 'Callout', hint: 'GitHub Alert [!NOTE]', icon: <MessageSquareQuote size={15} />, aliases: ['note', 'alert'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertContent({ type: 'callout', attrs: { type: 'NOTE', title: null }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Ghi chú…' }] }] }).run(); } },
+    { id: 'toggle', label: 'Toggle', hint: 'Khối <details>', icon: <ChevronDown size={15} />, aliases: ['details', 'collapse'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertContent({ type: 'toggle', attrs: { summary: 'Chi tiết' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Nội dung…' }] }] }).run(); } },
     { id: 'ai', label: 'Hỏi AI…', hint: aiAvailable === false ? 'AI chưa khả dụng' : 'Tóm tắt, sửa, dịch…', icon: <Sparkles size={15} />, run: ed => { deleteSlashQuery(ed); setAiOpen(true); } },
   ], [deleteSlashQuery, aiAvailable]);
 
-  // Ranked filter: an exact id match (e.g. query "ai" -> the AI item) and
-  // a label prefix match outrank a plain substring hit (e.g. "details"
-  // contains "ai", which used to put Toggle above the AI item).
+  // Ranked filter: an exact id/alias match (e.g. query "todo" -> the
+  // Checklist item, "ai" -> the AI item) and a label/alias prefix match
+  // outrank a plain substring hit (e.g. "details" contains "ai", which
+  // used to put Toggle above the AI item).
   const filteredSlash = useCallback((query: string) => {
     if (!query) return slashItems;
     const q = query.toLowerCase();
     return slashItems
-      .map(item => ({
-        item,
-        score: item.id === q ? 0
-          : item.label.toLowerCase().startsWith(q) ? 1
-          : (item.label + ' ' + item.hint + ' ' + item.id).toLowerCase().includes(q) ? 2 : -1,
-      }))
+      .map(item => {
+        const aliases = item.aliases ?? [];
+        const score = item.id === q || aliases.includes(q) ? 0
+          : item.label.toLowerCase().startsWith(q) || aliases.some(a => a.startsWith(q)) ? 1
+          : (item.label + ' ' + item.hint + ' ' + item.id + ' ' + aliases.join(' ')).toLowerCase().includes(q) ? 2 : -1;
+        return { item, score };
+      })
       .filter(x => x.score >= 0)
       .sort((a, b) => a.score - b.score)
       .map(x => x.item);
@@ -362,6 +377,23 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
   }
 
   const items = slash ? filteredSlash(slash.query) : [];
+  // Slash menu placement (v0.8.1): flip above the caret when there is not
+  // enough room below, clamp to the viewport, scroll internally when tall
+  // (14 two-line items are ~750px). Height is measured after mount; the
+  // row estimate (~54px/item) covers the first frame.
+  const slashEffH = slashMenuH || Math.min(items.length * 54 + 8, 480);
+  let slashTop = slash?.top ?? 0;
+  let slashMaxH = 480;
+  if (slash) {
+    const below = window.innerHeight - slash.top - 8;
+    const above = slash.caretTop - 6 - 8;
+    if (slashEffH > below && above > below) {
+      slashTop = Math.max(8, slash.caretTop - 6 - slashEffH);
+      slashMaxH = Math.max(80, Math.min(480, above));
+    } else {
+      slashMaxH = Math.max(80, Math.min(480, below));
+    }
+  }
   const tb = (active: boolean) => `min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg ${active ? 'bg-selected text-accentink' : 'text-muted hover:bg-hover'}`;
 
   return (
@@ -436,8 +468,8 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
 
       {/* Slash commands menu */}
       {slash && items.length > 0 && (
-        <div className="fixed z-50 w-[260px] rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-menu-in"
-          style={{ top: slash.top, left: slash.left }}>
+        <div ref={slashMenuRef} className="fixed z-50 w-[260px] rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-menu-in overflow-y-auto"
+          style={{ top: slashTop, left: slash.left, maxHeight: slashMaxH }}>
           {items.map((item, i) => (
             <button key={item.id} type="button"
               className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-left ${i === slash.index ? 'bg-selected' : 'hover:bg-hover'}`}
