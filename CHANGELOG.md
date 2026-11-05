@@ -1,5 +1,22 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.8.0] — 2026-11-05 — AppFlowy workspace: Templates + Nested Pages + Icon/Cover + Block Editor (rebased lên default v0.7.0, chưa merge, chưa deploy)
+> Nhánh `feature/appflowy-workspace` base Phase D v0.6.0, rebase lên default `e10a9ff` (v0.7.0, đã merge Phase D+E) sau khi A–G xong. Rebase giữ cả hai phía ở mọi conflict (xem docs/TEST-REPORT-appflowy.md §Rebase). AI trong Block Editor nay nối endpoint Phase E thật (trước rebase hiển thị "AI chưa khả dụng").
+### Added — Templates + Nested Pages + Icon/Cover (migration 006, `user_version` → 6)
+- Migration 006 (additive-only, trong transaction): `notes.parent_note_id` (nullable, FK notes), `notes.icon`, `notes.cover_attachment_id` (FK attachments), `notes.sort_order`, `notes.properties_json` (mặc định `'{}'`), bảng `note_templates` + index `idx_notes_parent`. Seed 8 mẫu (ghi chú hằng ngày, nhật ký kỹ thuật, tài liệu cấu hình Linux, checklist bảo trì server, biên bản sự cố, kế hoạch công việc, tài liệu dự án, Markdown documentation), placeholder `{{date}}`.
+- API: `GET/POST/DELETE /api/templates`, `POST /api/notes/from-template`, `GET /api/notes/tree`, `GET /api/notes/:id/ancestors`, `POST /api/notes/:id/move` (đổi parent + before/after, chặn cycle bằng CTE đệ quy, 400 khi vi phạm). Trash/restore theo subtree (xóa cha → cả cây vào trash, khôi phục cùng nhau); xóa vĩnh viễn xóa cả subtree + file đính kèm.
+- UI: Sidebar cây PageTree (thu gọn từng nút, kéo-thả desktop, menu "Move to", nút "Ghi chú mới" tách dropdown), breadcrumb `notebook / cha / … / note`, modal quản lý mẫu, IconPicker (Lucide + emoji — emoji chỉ làm page icon do user chọn), cover qua luồng attachment sẵn có.
+### Added — Block Editor (Tiptap 3.32.2, MIT-only, lazy-load)
+- `client/src/lib/blockEditor.ts`: custom node Callout (GitHub Alert) + Toggle (`<details>`), frontmatter giữ nguyên verbatim, `detectUnsupported` (KaTeX, wiki-link, mermaid, raw HTML). Chế độ song song với CodeMirror source mode (mặc định `source`, opt-in từng note qua `properties_json.editor_mode`), chuyển mode không mất nội dung, auto-save + version snapshot như cũ.
+- Slash Commands `/` (heading, list, checklist, quote, code, table, image, divider, callout, toggle, Hỏi AI), bubble menu khi bôi đen, drag handle desktop (nút "+" trên mobile), undo/redo, AI modal nối `POST /api/ai/run` (preview trước khi chèn/thay thế, không fake khi endpoint thiếu), import `.md` có cảnh báo diff round-trip.
+- Round-trip gate **PASS 26/26** (23 fixture tổng hợp + 3 note dữ liệu thật, cả hai pipeline manager + full Editor).
+### Fixed (tìm được khi tích hợp/test, xem báo cáo)
+- Crash `editor.commands` trên editor đã destroy do timer 1 ms của Tiptap v3 → `immediatelyRender: false` + guard `isDestroyed`. Stale closure trong `useEditor` (onChange cũ ghi đè title mới, phím tắt slash không chạy) → latest-ref pattern. Probe AI bị SPA fallback (HTML 200) lừa → validate JSON object. Versions panel stale sau autosave → `loadMeta` sau mỗi lần lưu. Drag-and-drop làm hỏng nội dung note (ProseMirror chèn text/plain vị trí block) → chỉ set custom format + xử lý trong `editorProps.handleDrop`. Drag nhầm khối con → `topLevelRange` (luôn khối cấp cao nhất). Restore backup cũ xóa mất template seed → chỉ xóa `note_templates` khi backup có key `templates`.
+### Test (xem docs/TEST-REPORT-appflowy.md)
+- API 39/39, UI 12/12, Block 24/24, round-trip 26/26, migration v0.6→0.8 18/18, Phase E API 58/58, Phase C regression (A + rate + enforce + mig v6 + smoke) — tất cả PASS sau rebase trên build 0.8.0.
+### Chưa làm (không tuyên bố xong)
+- Chưa deploy docker220, chưa merge vào default. AI thật cần Ollama (chưa cài ở đâu). Docker build chưa test (Muse VM không có Docker). TOTP secret vẫn chưa mã hóa trong SQLite; rate limit in-memory reset khi restart.
+
 ## [0.7.0] — 2026-11-05 — Phase E: AI Provider Adapter + AI Sidebar + Homelab Module (local, chưa push, chưa merge, chưa deploy)
 > Nhánh `feature/phase-e-ai-homelab` tạo từ `feature/phase-d-backup` (v0.6.0) nên chứa cả Phase D. Khi merge, merge D trước rồi E fast-forward theo. AI thật CHƯA chạy với Ollama ở đâu cả — xem mục "Chưa làm".
 ### Added — AI (server/src/ai.ts, server/src/index.ts, client/src/components/AIPanel.tsx)

@@ -131,6 +131,23 @@ Mở block mode không ghi lại note chưa sửa (content + số version không
 - `467782e` AppFlowy D+E spike: Tiptap 3.32.2 block editor config, round-trip script + gate PASS 26/26
 - `6e8f129` AppFlowy F+G: integrate Block Editor (parallel mode, slash, drag-drop, AI modal) — wiring + CSS + History ext + test report + 10 bug fixes found while testing (xem §F/§G)
 
-## Rebase (ghi sau khi làm)
+## Rebase (đã làm 2026-11-05)
 
-- Branch này base trên Phase D v0.6.0. Sau khi A–G xong và kiểm tra xong, rebase lên default mới `e10a9ff` (v0.7.0, đã merge Phase D+E), xử lý conflict (dự kiến ở `App.tsx`/`Sidebar.tsx` do Phase E thêm AI panel + Homelab, và `CURRENT_SCHEMA_VERSION`/`APP_VERSION`), chạy lại toàn bộ test rồi mới push branch `feature/appflowy-workspace` (chỉ push branch này, KHÔNG merge vào default, KHÔNG deploy docker220).
+- Branch base trên Phase D v0.6.0 đã rebase thành công lên default mới `e10a9ff` (v0.7.0, đã merge Phase D+E). Branch `feature/appflowy-workspace` giờ ở `459a14f`, 5 commit: `5e7c71e` (survey) → `51a75ef` (A+B backend) → `8b7594b` (A+B+C frontend) → `87bda4c` (D+E spike) → `459a14f` (F+G).
+- Conflict đã resolve (giữ cả hai phía khi cả hai đều là tính năng thật, không chọn một bên):
+  - `package.json`: version 0.8.0 (AppFlowy, cao hơn 0.7.0 của Phase E).
+  - `server/src/db.ts`: hợp nhất migration 005 (Phase E: ai_chats/ai_messages/hl_*) + migration 006 (AppFlowy); `migrate()` chạy cả hai — 005 theo version `< 5`, 006 theo column `parent_note_id` còn thiếu, `user_version = max(cur, 6)`.
+  - `server/src/backup.ts`: `CURRENT_SCHEMA_VERSION` 6, `APP_VERSION` 0.8.0; backup payload + manifest counts + `AUTO_INCREMENT_TABLES` + restore chứa **cả** bảng Phase E **và** `note_templates`; `verifyPayload` bỏ qua count key mà manifest cũ không có; restore chỉ xóa `note_templates` khi backup có key `templates` (fix d1e3433 suýt bị auto-merge làm mất — đã khôi phục thủ công).
+  - `server/src/index.ts`: auto-merge sạch (endpoint templates/tree/move + endpoint AI/Homelab đều còn).
+  - `client/src/App.tsx`: giữ cả hai bộ props ở Sidebar (Phase E: `onOpenAI/onOpenHomelab/mainView/onGoNotes`; AppFlowy: `treeNotes/onSelectNote/onMoveNote/onCreateChildNote/templates/onCreateFromTemplate/onOpenTemplates`) và EditorPane (Phase E: `onOpenAI`; AppFlowy: `ancestors/onChangeIcon/onSetCover/onClearCover/onSaveAsTemplate`); cộng thêm `editorMode/onSetEditorMode/blockKey` ở commit F+G.
+  - `client/src/components/Sidebar.tsx`: giữ cả hai bộ props + nav AI Assistant/Homelab + PageTree/templates; badge version v0.8.
+  - `client/src/components/EditorPane.tsx`: giữ cả hai bộ props (Phase E: `onOpenAI` + icon `Sparkles` + nút AI Assistant; AppFlowy: icon/cover/breadcrumb/editorMode/blockKey).
+  - `scripts/test-phase-e.mjs`: assertion health version 0.7.0 → 0.8.0 (app đã lên 0.8.0 theo AppFlowy, script cũ mới hết hạn).
+- Kiểm chứng lại sau rebase (server 3008 build mới, DATA_DIR reset mới để tránh DB test cũ thiếu bảng Phase E — DB test cũ được migrate bởi build tiền-rebase có `user_version` 6 nhưng chưa từng chạy migration 005; DB production không bị ảnh hưởng vì branch này chưa bao giờ deploy):
+  - typecheck PASS, build PASS (~23 s), chunk `BlockEditor-*.js` lazy-load còn nguyên.
+  - API A–C: **39/39 PASS**; UI A–C: **12/12 PASS**; Block F/G: **24/24 PASS** (assertion AI đổi theo thực tế mới: modal hiện các action Phase E thật — "Tóm tắt ghi chú" — thay vì "AI chưa khả dụng"; không click action vì chưa có Ollama chạy).
+  - Round-trip gate: **26/26 PASS** (23 fixture + 3 note dữ liệu thật).
+  - Migration v0.6 → 0.8: **18/18 PASS** — DB v0.6 gốc migrate đúng đường mới (005 rồi 006), có đủ bảng Phase E + `note_templates`, `user_version` 6.
+  - Phase E API: **58/58 PASS** (kể cả "encrypted backup counts include Phase E tables").
+  - Phase C regression: **PASS** — `scripts/run-phase-c-tests.sh` → `ALL PHASE-C TESTS PASS` (Flow A + rate + enforce + mig lên `user_version` 6 với đủ 9 bảng Phase D+E+AppFlowy + smoke). Lưu ý: hai lần chạy đầu fail giả do server mồ côi cổng 3102 từ lần chạy trước (test spawn child server nhưng `process.exit` không kill child; health check trả lời bởi server cũ trong khi server mới đang migrate) — đã kill đúng PID 15438 rồi chạy lại thì PASS; không phải lỗi app.
+- Push: chỉ push branch `feature/appflowy-workspace`, KHÔNG merge vào default, KHÔNG deploy docker220.

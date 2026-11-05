@@ -40,7 +40,7 @@ async function loginAs(jar, username, password) {
 
 const admin = {};
 const health = await req('/api/health');
-check(health.status === 200 && health.body.version === '0.7.0', 'health version 0.7.0');
+check(health.status === 200 && health.body.version === '0.8.0', 'health version 0.8.0');
 const setup = await req('/api/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ADMIN) });
 check(setup.status === 200, 'setup admin');
 await loginAs(admin, ADMIN.username, ADMIN.password);

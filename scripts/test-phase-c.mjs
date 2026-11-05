@@ -314,13 +314,14 @@ console.log('--- Flow C: migration from Phase B DB ---');
     const db2 = new DatabaseSync(path.join(migDir, 'homenotes.db'));
     const ver = db2.prepare('PRAGMA user_version').get();
     // v0.5 adds migration 003 (per-user ownership), Phase D adds 004
-    // (backups) and Phase E adds 005 (AI chats + Homelab), so a Phase B DB
-    // now upgrades to user_version 5, not 2 or 3.
-    assert(ver.user_version === 5, 'old DB upgraded to user_version=5');
+    // (backups), Phase E adds 005 (AI chats + Homelab), and AppFlowy adds
+    // 006 (nested pages, icon/cover, note_templates), so a Phase B DB
+    // now upgrades to user_version 6, not 2, 3 or 5.
+    assert(ver.user_version === 6, 'old DB upgraded to user_version=6');
     const cols = db2.prepare('PRAGMA table_info(users)').all().map(c => c.name);
     assert(cols.includes('totp_secret') && cols.includes('totp_enabled'), 'totp columns exist after migration');
-    const eTables = db2.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ai_chats','ai_messages','hl_servers','hl_incidents','hl_checklists','hl_checklist_items','hl_status','backups')").all().map(r => r.name);
-    assert(eTables.length === 8, 'Phase D+E tables exist after migration (backups, ai_chats, ai_messages, hl_*)');
+    const eTables = db2.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ai_chats','ai_messages','hl_servers','hl_incidents','hl_checklists','hl_checklist_items','hl_status','backups','note_templates')").all().map(r => r.name);
+    assert(eTables.length === 9, 'Phase D+E+AppFlowy tables exist after migration (backups, ai_chats, ai_messages, hl_*, note_templates)');
     const noteRow = db2.prepare('SELECT title, user_id FROM notes WHERE title=?').get('Old Note');
     assert(!!noteRow, 'Phase B note preserved after migration');
     assert(noteRow.user_id === 1, 'legacy note backfilled to first user (migration 003)');
