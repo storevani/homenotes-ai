@@ -89,11 +89,54 @@ CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes BEGIN
 END;
 `];
 
+// Migration 002 (Phase C): 2FA + Argon2id-ready schema. Users table keeps its
+// password_hash column (format now argon2id; old scrypt rows are rehashed on
+// successful login, see auth.ts). TOTP secrets are stored in this SQLite file:
+// protect the DB file itself (permissions + encrypted backup in Phase D).
+function hasColumn(table: string, col: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  return cols.some((c) => c.name === col);
+}
+function migrate002() {
+  if (!hasColumn('users', 'totp_secret')) db.exec('ALTER TABLE users ADD COLUMN totp_secret TEXT');
+  if (!hasColumn('users', 'totp_pending_secret')) db.exec('ALTER TABLE users ADD COLUMN totp_pending_secret TEXT');
+  if (!hasColumn('users', 'totp_enabled')) db.exec('ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0');
+  if (!hasColumn('users', 'totp_last_step')) db.exec('ALTER TABLE users ADD COLUMN totp_last_step INTEGER');
+  db.exec(`
+CREATE TABLE IF NOT EXISTS recovery_codes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS totp_challenges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  challenge_hash TEXT NOT NULL,
+  purpose TEXT NOT NULL DEFAULT 'login',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  used INTEGER NOT NULL DEFAULT 0,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+INSERT OR IGNORE INTO settings (key, value) VALUES ('require_2fa', '0');
+`);
+}
+
 export function migrate() {
   const current = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
   if (current < 1) {
     db.exec(MIGRATIONS[0]);
     db.exec('PRAGMA user_version = 1;');
+  }
+  if (current < 2) {
+    migrate002();
+    db.exec('PRAGMA user_version = 2;');
   }
 }
 migrate();

@@ -6,6 +6,11 @@ import archiver from 'archiver';
 import multer from 'multer';
 import { db, row, all, ATTACH_DIR, DATA_DIR } from './db.js';
 import { hashPassword, verifyPassword, createSession, getSession, parseCookies, sha256 } from './auth.js';
+import {
+  generateTotpSecret, totpQrDataUrl, verifyTotpCode, createRecoveryCodes,
+  consumeRecoveryCode, createChallenge, getChallenge, consumeChallenge, failChallenge,
+  getSetting, setSetting,
+} from './totp.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -41,6 +46,24 @@ function loginBlocked(key: string): boolean {
   const e = loginFails.get(key);
   return !!e && e.count >= 5 && Date.now() < e.until;
 }
+// 2FA-step rate limit: 5 failed attempts / 5 min per IP+user (in-memory, as in Phase B)
+const twoFaFails = new Map<string, { count: number; until: number }>();
+function twoFaBlocked(key: string): boolean {
+  const e = twoFaFails.get(key);
+  return !!e && e.count >= 5 && Date.now() < e.until;
+}
+function recordTwoFaFail(key: string) {
+  const e = twoFaFails.get(key) || { count: 0, until: Date.now() + 5 * 60 * 1000 };
+  e.count += 1; e.until = Date.now() + 5 * 60 * 1000; twoFaFails.set(key, e);
+}
+// The first-created user is the admin for the require-2FA policy (single-household app).
+function isAdmin(userId: number): boolean {
+  const first = row<{ id: number }>('SELECT id FROM users ORDER BY id ASC LIMIT 1');
+  return !!first && first.id === userId;
+}
+function require2faEnabled(): boolean {
+  return getSetting('require_2fa') === '1';
+}
 function noteTags(noteId: number): string[] {
   return all<{ name: string }>('SELECT t.name FROM tags t JOIN note_tags nt ON nt.tag_id=t.id WHERE nt.note_id=? ORDER BY t.name', noteId).map(r => r.name);
 }
@@ -68,39 +91,95 @@ function serializeNote(n: any) {
 function cleanTitle(t: unknown): string { return String(t ?? '').trim().slice(0, 200) || 'Untitled'; }
 
 // ---- public ----
-app.get('/api/health', (_req, res) => res.json({ ok: true, version: '0.2.0', db: 'sqlite' }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, version: '0.3.0', db: 'sqlite' }));
 app.get('/api/setup-status', (_req, res) => {
   const c = row<{ n: number }>('SELECT COUNT(*) n FROM users')!;
   res.json({ needsSetup: c.n === 0 });
 });
-app.post('/api/setup', (req, res) => {
+app.post('/api/setup', async (req, res) => {
   const c = row<{ n: number }>('SELECT COUNT(*) n FROM users')!;
   if (c.n !== 0) return res.status(409).json({ error: 'setup already done' });
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || username.trim().length < 3 || typeof password !== 'string' || password.length < 8)
     return res.status(400).json({ error: 'username >=3 chars, password >=8 chars required' });
-  const r = db.prepare('INSERT INTO users (username, password_hash) VALUES (?,?)').run(username.trim(), hashPassword(password));
+  const r = db.prepare('INSERT INTO users (username, password_hash) VALUES (?,?)').run(username.trim(), await hashPassword(password));
   log('admin setup created', { userId: Number(r.lastInsertRowid) });
   res.json({ ok: true });
 });
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
   const { username, password } = req.body || {};
   const key = `${req.ip}:${String(username || '')}`;
   if (loginBlocked(key)) return res.status(429).json({ error: 'too many attempts, try again in 5 minutes' });
   const u = row<any>('SELECT * FROM users WHERE username=?', String(username || ''));
-  if (!u || !verifyPassword(String(password || ''), u.password_hash)) {
+  const v = u ? await verifyPassword(String(password || ''), u.password_hash) : { ok: false, needsRehash: false };
+  if (!u || !v.ok) {
     const e = loginFails.get(key) || { count: 0, until: Date.now() + 5 * 60 * 1000 };
     e.count += 1; e.until = Date.now() + 5 * 60 * 1000; loginFails.set(key, e);
     return res.status(401).json({ error: 'invalid credentials' });
   }
   loginFails.delete(key);
+  // Transparent upgrade: a legacy scrypt row that just authenticated is
+  // rehashed to Argon2id in the same request. Scrypt is never written anew.
+  if (v.needsRehash) {
+    try { db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await hashPassword(String(password || '')), u.id); } catch {}
+  }
+  if (u.totp_enabled) {
+    // Step 1 only: no full session yet. The challenge is single-use, 5 min.
+    const challenge = createChallenge(u.id, 'login');
+    return res.json({ ok: true, needs2fa: true, challenge });
+  }
+  if (require2faEnabled()) {
+    // Policy on, user not enrolled yet: force the setup flow before any session.
+    const challenge = createChallenge(u.id, 'enforce');
+    return res.json({ ok: true, needsSetup2fa: true, challenge });
+  }
   const s = createSession(u.id, req.headers['user-agent']);
   cookies(res, 'hn_session', s.token, 7 * 24 * 3600);
-  res.json({ ok: true, user: { id: u.id, username: u.username }, csrfToken: s.csrf });
+  res.json({ ok: true, user: { id: u.id, username: u.username, isAdmin: isAdmin(u.id) }, csrfToken: s.csrf });
+});
+// Step 2 of login: TOTP code or one-time recovery code, bound to a challenge.
+app.post('/api/login/2fa', async (req, res) => {
+  const { challenge, code } = req.body || {};
+  const ch = getChallenge(String(challenge || ''), 'login');
+  if (!ch) return res.status(401).json({ error: 'invalid or expired challenge' });
+  const u = row<any>('SELECT * FROM users WHERE id=?', ch.user_id);
+  if (!u || !u.totp_enabled || !u.totp_secret) { consumeChallenge(ch.id); return res.status(401).json({ error: 'invalid challenge' }); }
+  const key = `${req.ip}:${u.username}`;
+  if (twoFaBlocked(key)) return res.status(429).json({ error: 'too many 2fa attempts, try again in 5 minutes' });
+  const step = verifyTotpCode(u.totp_secret, String(code || ''), u.totp_last_step);
+  if (step !== null) {
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE users SET totp_last_step=? WHERE id=?').run(step, u.id);
+      consumeChallenge(ch.id);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    twoFaFails.delete(key);
+    const s = createSession(u.id, req.headers['user-agent']);
+    cookies(res, 'hn_session', s.token, 7 * 24 * 3600);
+    return res.json({ ok: true, user: { id: u.id, username: u.username, isAdmin: isAdmin(u.id) }, csrfToken: s.csrf });
+  }
+  // Recovery code path (one-time; consumed on success, never reusable).
+  let recovered = false;
+  db.exec('BEGIN');
+  try {
+    recovered = consumeRecoveryCode(u.id, String(code || ''));
+    if (recovered) consumeChallenge(ch.id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  if (recovered) {
+    twoFaFails.delete(key);
+    const s = createSession(u.id, req.headers['user-agent']);
+    cookies(res, 'hn_session', s.token, 7 * 24 * 3600);
+    return res.json({ ok: true, user: { id: u.id, username: u.username, isAdmin: isAdmin(u.id) }, csrfToken: s.csrf });
+  }
+  recordTwoFaFail(key);
+  failChallenge(ch.id);
+  return res.status(401).json({ error: 'invalid 2fa code' });
 });
 app.get('/api/me', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
-  res.json({ user: a.user, csrfToken: a.session.csrf_token });
+  res.json({ user: { ...a.user, isAdmin: isAdmin(a.user.id) }, csrfToken: a.session.csrf_token });
 });
 app.post('/api/logout', requireAuth, requireCsrf, (req, res) => {
   db.prepare('DELETE FROM sessions WHERE id=?').run((req as any).auth.session.id);
@@ -113,6 +192,155 @@ app.post('/api/logout-all', requireAuth, requireCsrf, (req, res) => {
 app.get('/api/sessions', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
   res.json(all('SELECT id, created_at, expires_at, user_agent FROM sessions WHERE user_id=? ORDER BY created_at DESC', a.user.id));
+});
+
+// ---- 2FA (Phase C) ----
+// Auth for setup endpoints: either a full session (requireAuth) or, for the
+// forced-enrollment flow, a valid 'enforce' challenge (no session yet).
+function enforceUser(req: any): any | null {
+  const token = req.headers['x-setup-challenge'];
+  if (!token) return null;
+  const ch = getChallenge(String(token), 'enforce');
+  if (!ch) return null;
+  const u = row<any>('SELECT * FROM users WHERE id=?', ch.user_id);
+  if (!u || u.totp_enabled || !require2faEnabled()) return null;
+  return { user: u, challenge: ch };
+}
+function setupAuth(req: any, res: any, next: any) {
+  // Full-session path: session cookie + CSRF, like other mutations.
+  const auth = getSession(parseCookies(req.headers.cookie).hn_session);
+  if (auth) {
+    const token = req.headers['x-csrf-token'];
+    if (!token || token !== (auth as any).session.csrf_token) return res.status(403).json({ error: 'csrf' });
+    (req as any).auth = auth;
+    return next();
+  }
+  // Forced-enrollment path: no session yet; the short-lived enforce
+  // challenge token (header X-Setup-Challenge) is the bearer.
+  const e = enforceUser(req);
+  if (e) { (req as any).enforce = e; return next(); }
+  return res.status(401).json({ error: 'unauthorized' });
+}
+function setupUserId(req: any): number {
+  return (req as any).auth ? (req as any).auth.user.id : (req as any).enforce.user.id;
+}
+app.get('/api/2fa/status', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  const u = row<any>('SELECT totp_enabled FROM users WHERE id=?', a.user.id)!;
+  res.json({ enabled: !!u.totp_enabled, require2fa: require2faEnabled(), isAdmin: isAdmin(a.user.id) });
+});
+// Start setup: generates a PENDING secret. It is stored on the user row but
+// is never accepted for login until setup/verify succeeds and it is promoted.
+app.post('/api/2fa/setup/start', setupAuth, async (req, res) => {
+  const userId = setupUserId(req);
+  const u = row<any>('SELECT username FROM users WHERE id=?', userId)!;
+  const secret = generateTotpSecret();
+  db.prepare('UPDATE users SET totp_pending_secret=? WHERE id=?').run(secret, userId);
+  const qr = await totpQrDataUrl(u.username, secret);
+  // The secret is shown once by the UI; the server never logs it.
+  res.json({ secret, qrDataUrl: qr });
+});
+app.post('/api/2fa/setup/verify', setupAuth, async (req, res) => {
+  const userId = setupUserId(req);
+  const { code } = req.body || {};
+  const u = row<any>('SELECT * FROM users WHERE id=?', userId)!;
+  if (!u.totp_pending_secret) return res.status(400).json({ error: 'setup not started' });
+  const step = verifyTotpCode(u.totp_pending_secret, String(code || ''), null);
+  if (step === null) return res.status(401).json({ error: 'invalid totp code' });
+  let codes: string[] = [];
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE users SET totp_secret=totp_pending_secret, totp_pending_secret=NULL, totp_enabled=1, totp_last_step=? WHERE id=?').run(step, userId);
+    codes = createRecoveryCodes(userId);
+    if (!(req as any).enforce) {
+      // Enabling 2FA keeps the current session, drops all others.
+      db.prepare('DELETE FROM sessions WHERE user_id=? AND id<>?').run(userId, (req as any).auth.session.id);
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  if ((req as any).enforce) {
+    consumeChallenge((req as any).enforce.challenge.id);
+    const s = createSession(userId, req.headers['user-agent']);
+    cookies(res, 'hn_session', s.token, 7 * 24 * 3600);
+    return res.json({ ok: true, recoveryCodes: codes, user: { id: userId, username: u.username, isAdmin: isAdmin(userId) }, csrfToken: s.csrf });
+  }
+  res.json({ ok: true, recoveryCodes: codes });
+});
+// Shared re-authentication for sensitive 2FA changes: password AND a
+// currently valid TOTP code or an unused recovery code.
+async function reauthOk(userId: number, password: string, code: string): Promise<boolean> {
+  const u = row<any>('SELECT * FROM users WHERE id=?', userId);
+  if (!u) return false;
+  const v = await verifyPassword(String(password || ''), u.password_hash);
+  if (!v.ok) return false;
+  if (!u.totp_enabled) return true;
+  const step = u.totp_secret ? verifyTotpCode(u.totp_secret, String(code || ''), u.totp_last_step) : null;
+  if (step !== null) {
+    db.prepare('UPDATE users SET totp_last_step=? WHERE id=?').run(step, userId);
+    return true;
+  }
+  return consumeRecoveryCode(userId, String(code || ''));
+}
+app.post('/api/2fa/disable', requireAuth, requireCsrf, async (req, res) => {
+  const a = (req as any).auth as Authed;
+  const { password, code } = req.body || {};
+  if (!(await reauthOk(a.user.id, String(password || ''), String(code || ''))))
+    return res.status(401).json({ error: 'reauthentication failed' });
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE users SET totp_secret=NULL, totp_pending_secret=NULL, totp_enabled=0, totp_last_step=NULL WHERE id=?').run(a.user.id);
+    db.prepare('DELETE FROM recovery_codes WHERE user_id=?').run(a.user.id);
+    db.prepare('DELETE FROM sessions WHERE user_id=?').run(a.user.id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  // All sessions (including this one) are revoked: the UI returns to login.
+  clearCookie(res, 'hn_session');
+  res.json({ ok: true, loggedOut: true });
+});
+app.post('/api/2fa/recovery/regenerate', requireAuth, requireCsrf, async (req, res) => {
+  const a = (req as any).auth as Authed;
+  const { password, code } = req.body || {};
+  const u = row<any>('SELECT totp_enabled FROM users WHERE id=?', a.user.id)!;
+  if (!u.totp_enabled) return res.status(400).json({ error: '2fa not enabled' });
+  if (!(await reauthOk(a.user.id, String(password || ''), String(code || ''))))
+    return res.status(401).json({ error: 'reauthentication failed' });
+  let codes: string[] = [];
+  db.exec('BEGIN');
+  try { codes = createRecoveryCodes(a.user.id); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+  res.json({ ok: true, recoveryCodes: codes });
+});
+app.post('/api/change-password', requireAuth, requireCsrf, async (req, res) => {
+  const a = (req as any).auth as Authed;
+  const { currentPassword, newPassword, code } = req.body || {};
+  if (typeof newPassword !== 'string' || newPassword.length < 8)
+    return res.status(400).json({ error: 'new password must be at least 8 chars' });
+  const u = row<any>('SELECT * FROM users WHERE id=?', a.user.id)!;
+  const v = await verifyPassword(String(currentPassword || ''), u.password_hash);
+  if (!v.ok) return res.status(401).json({ error: 'current password incorrect' });
+  if (u.totp_enabled) {
+    // A password change under 2FA also requires a fresh TOTP/recovery proof.
+    const step = u.totp_secret ? verifyTotpCode(u.totp_secret, String(code || ''), u.totp_last_step) : null;
+    if (step !== null) db.prepare('UPDATE users SET totp_last_step=? WHERE id=?').run(step, u.id);
+    else if (!consumeRecoveryCode(u.id, String(code || ''))) return res.status(401).json({ error: '2fa code required' });
+  }
+  db.exec('BEGIN');
+  try {
+    db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(await hashPassword(newPassword), u.id);
+    db.prepare('DELETE FROM sessions WHERE user_id=? AND id<>?').run(u.id, a.session.id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  res.json({ ok: true });
+});
+app.get('/api/admin/require-2fa', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  if (!isAdmin(a.user.id)) return res.status(403).json({ error: 'admin only' });
+  res.json({ require2fa: require2faEnabled() });
+});
+app.post('/api/admin/require-2fa', requireAuth, requireCsrf, (req, res) => {
+  const a = (req as any).auth as Authed;
+  if (!isAdmin(a.user.id)) return res.status(403).json({ error: 'admin only' });
+  setSetting('require_2fa', req.body?.require2fa ? '1' : '0');
+  res.json({ require2fa: require2faEnabled() });
 });
 
 // ---- notebooks ----
@@ -264,7 +492,7 @@ app.get('/api/notes/:id/export', requireAuth, (req, res) => {
 app.get('/api/export/all', requireAuth, (req, res) => {
   const notes = all<any>('SELECT * FROM notes WHERE deleted_at IS NULL').map(serializeNote);
   res.setHeader('Content-Disposition', 'attachment; filename="homenotes-export.json"');
-  res.json({ app: 'homenotes-ai', version: '0.2.0', exportedAt: new Date().toISOString(), notes });
+  res.json({ app: 'homenotes-ai', version: '0.3.0', exportedAt: new Date().toISOString(), notes });
 });
 app.get('/api/export/zip', requireAuth, (req, res) => {
   const notes = all<any>('SELECT * FROM notes WHERE deleted_at IS NULL');
