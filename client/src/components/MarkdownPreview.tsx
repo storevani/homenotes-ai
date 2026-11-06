@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import mermaid from 'mermaid';
 import { fmtFileSize } from '../lib/types';
 
-mermaid.initialize({ startOnLoad: false, theme: 'neutral' });
+let mermaidModule: Promise<typeof import('mermaid')> | null = null;
+function loadMermaid() {
+  if (!mermaidModule) {
+    mermaidModule = import('mermaid').then((module) => {
+      module.default.initialize({ startOnLoad: false, theme: 'neutral', securityLevel: 'strict' });
+      return module;
+    });
+  }
+  return mermaidModule;
+}
 
 type AttachmentMeta = { id: number; original_name: string; mime: string; size: number };
 
@@ -111,7 +119,9 @@ export default function MarkdownPreview({ html, dark, attachments = [], onToggle
     });
     // Mermaid diagrams.
     const t = setTimeout(async () => {
-      try { await mermaid.run({ nodes: el.querySelectorAll('.mermaid') as any }); } catch {}
+      const nodes = el.querySelectorAll('.mermaid');
+      if (nodes.length === 0) return;
+      try { const { default: mermaid } = await loadMermaid(); await mermaid.run({ nodes: nodes as any }); } catch {}
     }, 50);
     return () => clearTimeout(t);
   }, [html, dark]);

@@ -1,4 +1,7 @@
 let csrf = '';
+export class ApiError extends Error {
+  constructor(message: string, public status: number, public data: any) { super(message); }
+}
 export function setCsrf(t: string) { csrf = t; }
 export function getCsrf(): string { return csrf; }
 export async function api(path: string, opts: RequestInit = {}) {
@@ -8,7 +11,7 @@ export async function api(path: string, opts: RequestInit = {}) {
   const r = await fetch(path, { ...opts, headers, credentials: 'include' });
   const text = await r.text();
   let data: any = null; try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  if (!r.ok) throw new Error((data && data.error) || `HTTP ${r.status}`);
+  if (!r.ok) throw new ApiError((data && data.error) || `HTTP ${r.status}`, r.status, data);
   return data;
 }
 export const apiGet = (p: string) => api(p);

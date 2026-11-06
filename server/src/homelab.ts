@@ -2,7 +2,7 @@
 //
 // Design:
 // - One server = one SSH target configured by the admin (host, port, user,
-//   optional identity file, optional ProxyCommand for Tailscale). The
+//   optional identity file, optional validated ProxyJump target). The
 //   collector runs ONLY read-only commands (`uptime`, `free -m`, `df -h`,
 //   `docker ps`, `systemctl is-active …`). It never writes, never sudo,
 //   never installs anything.
@@ -60,9 +60,20 @@ export interface HLCollectResult {
   collectedAt: string;
 }
 
+export function normalizeProxyJump(value: unknown): string | null {
+  const jump = String(value ?? '').trim();
+  if (!jump) return null;
+  if (jump.length > 255 || !/^(?:[a-zA-Z0-9._-]+@)?[a-zA-Z0-9.-]+(?::[1-9]\d{0,4})?$/.test(jump)) {
+    throw new Error('ProxyJump phải có dạng user@host hoặc user@host:port');
+  }
+  const port = jump.match(/:(\d+)$/)?.[1];
+  if (port && Number(port) > 65535) throw new Error('ProxyJump port phải là 1..65535');
+  return jump;
+}
+
 function sshErrorMessage(err: any, stderr: string): string {
   // execFile's own error message embeds the FULL ssh command line
-  // (identity file path, ProxyCommand, known_hosts path). Never surface
+  // (identity file path, ProxyJump target, known_hosts path). Never surface
   // that to the UI — map to a short, user-actionable message instead.
   const raw = String(stderr || '').trim();
   const first = raw.split('\n')[0]?.slice(0, 200) || '';
@@ -81,6 +92,10 @@ function sshErrorMessage(err: any, stderr: string): string {
 
 function runSsh(s: HLServer, remoteCmd: string, timeoutMs = 20000): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
+    if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}$/.test(s.ssh_user) || !/^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,199}$/.test(s.host)) {
+      reject(new Error('SSH target không hợp lệ'));
+      return;
+    }
     const args: string[] = [
       '-o', 'BatchMode=yes',
       '-o', 'StrictHostKeyChecking=yes',
@@ -90,7 +105,7 @@ function runSsh(s: HLServer, remoteCmd: string, timeoutMs = 20000): Promise<{ st
       '-p', String(s.port || 22),
     ];
     if (s.identity_file) args.push('-i', s.identity_file);
-    if (s.proxy_command) args.push('-o', `ProxyCommand=${s.proxy_command}`);
+    if (s.proxy_command) args.push('-J', normalizeProxyJump(s.proxy_command)!);
     args.push(`${s.ssh_user}@${s.host}`, remoteCmd);
     const child = execFile('ssh', args, { timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {

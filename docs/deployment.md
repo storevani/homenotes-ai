@@ -1,38 +1,60 @@
-# Triển khai — HomeNotes AI (Phase F, CHƯA THỰC HIỆN)
+# Triển khai HomeNotes AI
 
-> Chưa deploy lên docker220. Mọi bước dưới đây cần Robert phê duyệt riêng
-> trước khi chạy trên production. Không chạy `docker system prune`, không xóa
-> volumes hiện có.
+Production Docker target: `docker220` (`192.168.99.220`). Public HTTPS traffic must pass through Traefik/CrowdSec on `proxy210` (`192.168.99.210`). This document describes deployment; this hardening change does not SSH or modify production.
 
-## Yêu cầu máy chủ mới / docker220
-- Docker + Docker Compose v2, cổng chưa bị chiếm (mặc định app: 3000 nội bộ,
-  chỉ bind 127.0.0.1 trong compose mẫu — Traefik route từ đó).
-- Volume `homenotes-data` cho `/app/data` (SQLite + attachments).
-- File `.env` từ `.env.example` (không commit `.env`).
+## Files and data
 
-## Quy tắc cookie Secure (v0.8.2 — bắt buộc đọc)
-- Server chỉ gắn cờ `Secure` cho cookie phiên khi `COOKIE_SECURE=1`
-  (`server/src/index.ts`, hàm `cookies()`). Mặc định TẮT.
-- Deploy HTTP thuần qua IP LAN (vd. `http://192.168.99.220:3020`): để
-  `COOKIE_SECURE` trống hoặc `=0`. Cookie `Secure` bị trình duyệt từ chối qua
-  HTTP trên origin không phải localhost → đăng nhập xong vẫn 401 ở mọi API
-  (đã xảy ra ở v0.8.1: "Không tạo được ghi chú: unauthorized"). Lưu ý:
-  test trên `127.0.0.1` KHÔNG tái hiện được lỗi này vì localhost được trình
-  duyệt coi là secure context — phải test qua IP/hostname không phải localhost.
-- Chỉ đặt `COOKIE_SECURE=1` khi app chạy sau HTTPS (Traefik + domain).
+- Project directory: `/root/homenotes-ai/`
+- Compose file: `/root/homenotes-ai/docker-compose.yml`
+- Secrets: `/root/homenotes-ai/.env`, never commit
+- Container data: `/app/data`
+- Existing deployment uses named volume `homenotes-data`; do not replace or delete it without a verified backup and migration plan.
 
-## Quy trình deploy (khi được phê duyệt)
-1. SSH kiểm tra: Docker, Compose, tài nguyên, cổng, network, đường dẫn dữ liệu.
-2. `docker compose config` để kiểm tra file compose trước khi up.
-3. Clone repo (sau khi đã push lên GitHub), `docker compose up -d --build`.
-4. Kiểm tra `docker compose ps`, healthcheck `/api/health`, đăng nhập,
-   tạo note thử, kiểm tra volume.
-5. Cấu hình Traefik: router HTTPS cho domain của app, middleware bảo mật,
-   CrowdSec bouncer (theo cấu hình sẵn của proxy210 — không tự sửa proxy210
-   nếu chưa được phê duyệt).
+## Network binding
 
-## Backup trước deploy / vận hành
-- Backup volume `homenotes-data` trước mọi thay đổi lớn.
-- Backup/restore đầy đủ mã hóa lên Google Drive là Phase D — hiện chưa có;
-  tạm thời dùng export JSON/ZIP thủ công + snapshot volume, và ghi rõ giới hạn
-  này cho người vận hành. Không tuyên bố disaster recovery hoàn thành.
+Compose defaults to `BIND_ADDRESS=127.0.0.1`, suitable only for access on the Docker host or an SSH tunnel. Traefik on `proxy210` cannot connect to loopback on `docker220`.
+
+For remote Traefik routing, set:
+
+```env
+BIND_ADDRESS=192.168.99.220
+PORT=3000
+TRUST_PROXY=1
+COOKIE_SECURE=1
+HOMENOTES_PUBLIC_URL=https://notes.example.com
+```
+
+Firewall port `3000` so only `192.168.99.210` and explicitly approved LAN clients can reach it. Do not expose the port directly to the Internet.
+
+## Pre-deploy checks
+
+1. Back up `homenotes-data` and verify one encrypted `.hnbak` restore path.
+2. Run `docker compose config`.
+3. Check port conflicts, free disk, current containers and volume ownership.
+4. Run `npm run typecheck`, `npm run build`, `npm run test:smoke`, and `npm run test:hardening` against a disposable instance.
+5. Inspect image audit results; do not use `npm audit fix --force` without regression tests.
+
+## Deploy
+
+```bash
+cd /root/homenotes-ai
+docker compose build --pull
+docker compose up -d
+docker compose ps
+docker compose logs --tail=100 homenotes
+```
+
+The service uses `init: true`, a 20-second graceful-stop window, health checking, and Docker JSON log rotation.
+
+## Reverse proxy
+
+Configure router, TLS, service and CrowdSec middleware on `proxy210`. Point the Traefik service to `http://192.168.99.220:3000`. Preserve existing dynamic configuration and validate before reload.
+
+## Verification
+
+- `/api/health` returns HTTP 200 and confirms SQLite is readable.
+- Login cookie contains `HttpOnly`, `SameSite=Lax`, and `Secure` under HTTPS.
+- Create/edit/search/export a disposable note.
+- Confirm stale note revision returns HTTP 409 instead of overwriting content.
+- Confirm backup creation, download and verification.
+- Inspect application, Traefik and CrowdSec logs.

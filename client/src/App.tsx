@@ -1,20 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
 import { renderMarkdown } from './lib/markdown';
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor } from './lib/types';
 import { sortNotes } from './lib/types';
 import Sidebar from './components/Sidebar';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
-import CommandPalette from './components/CommandPalette';
 import LoginView from './components/LoginView';
-import SecurityPanel from './components/SecurityPanel';
-import BackupPanel from './components/BackupPanel';
-import AIPanel from './components/AIPanel';
-import HomelabView from './components/HomelabView';
-import TemplatesModal from './components/TemplatesModal';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
 import { Menu, Plus, Search, Moon, Sun, Monitor, PanelLeft, LogOut } from 'lucide-react';
+
+const CommandPalette = lazy(() => import('./components/CommandPalette'));
+const SecurityPanel = lazy(() => import('./components/SecurityPanel'));
+const BackupPanel = lazy(() => import('./components/BackupPanel'));
+const AIPanel = lazy(() => import('./components/AIPanel'));
+const HomelabView = lazy(() => import('./components/HomelabView'));
+const TemplatesModal = lazy(() => import('./components/TemplatesModal'));
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 type ConfirmKind = { type: 'delete-note' } | { type: 'delete-notebook'; nb: Notebook } | { type: 'disable-2fa' } | { type: 'logout-all' } | null;
@@ -123,6 +124,9 @@ export default function App() {
   const saveTimer = useRef<any>(null);
   const toastTimer = useRef<any>(null);
   const saveSeq = useRef(0);
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const noteRevisions = useRef(new Map<number, number>());
+  const selectedIdRef = useRef<number | null>(null);
   const draftBackupTimer = useRef<any>(null);
 
   const clearToast = useCallback(() => {
@@ -226,6 +230,10 @@ export default function App() {
       } catch { setLocalDraft(null); }
     } else setLocalDraft(null);
   }, [selected?.id]); // eslint-disable-line
+  useEffect(() => {
+    selectedIdRef.current = selected?.id ?? null;
+    if (selected) noteRevisions.current.set(selected.id, selected.revision || 1);
+  }, [selected?.id, selected?.revision]);
 
   async function loadMeta(id: number) {
     try {
@@ -240,22 +248,32 @@ export default function App() {
 
   const saveNote = useCallback(async (d = draft) => {
     if (!selected) return;
-    // Sequence guard: overlapping saves can finish out of order (slow
-    // network, retry). Only the newest save may update UI state.
+    const noteId = selected.id;
     const seq = ++saveSeq.current;
     setSaveState('saving');
-    try {
+    const run = async () => {
       const tagsArr = d.tags.split(',').map(s => s.trim()).filter(Boolean);
-      const updated = await apiPut(`/api/notes/${selected.id}`, { title: d.title, content: d.content, tags: tagsArr });
-      if (seq !== saveSeq.current) return; // a newer save superseded this one
-      setSelected(updated); setDirty(false); setSaveState('saved'); setLastSaved(new Date().toLocaleTimeString('vi-VN'));
-      try { localStorage.removeItem(`hn-draft-${selected.id}`); } catch {}
-      setLocalDraft(null);
-      loadNotes(); loadAll(); loadTree(); loadMeta(selected.id);
-    } catch (e: any) {
-      if (seq !== saveSeq.current) return;
-      setSaveState('error'); toastMsg('Lưu thất bại: ' + e.message, 'err');
-    }
+      const expectedRevision = noteRevisions.current.get(noteId) || selected.revision || 1;
+      try {
+        const updated = await apiPut(`/api/notes/${noteId}`, { title: d.title, content: d.content, tags: tagsArr, expected_revision: expectedRevision });
+        noteRevisions.current.set(noteId, updated.revision || expectedRevision + 1);
+        if (seq !== saveSeq.current || selectedIdRef.current !== noteId) return;
+        setSelected(updated); setDirty(false); setSaveState('saved'); setLastSaved(new Date().toLocaleTimeString('vi-VN'));
+        try { localStorage.removeItem(`hn-draft-${noteId}`); } catch {}
+        setLocalDraft(null);
+        loadNotes(); loadAll(); loadTree(); loadMeta(noteId);
+      } catch (e: any) {
+        if (seq !== saveSeq.current || selectedIdRef.current !== noteId) return;
+        try { localStorage.setItem(`hn-draft-${noteId}`, JSON.stringify({ ...d, savedAt: Date.now() })); } catch {}
+        setSaveState('error');
+        toastMsg(e instanceof ApiError && e.status === 409
+          ? 'Ghi chú đã đổi ở tab hoặc thiết bị khác. Bản nháp cục bộ được giữ lại; tải lại ghi chú trước khi lưu tiếp.'
+          : 'Lưu thất bại: ' + e.message, 'err');
+      }
+    };
+    const queued = saveQueue.current.then(run, run);
+    saveQueue.current = queued.then(() => undefined, () => undefined);
+    await queued;
   }, [selected, draft, loadNotes, loadAll, loadTree, toastMsg]);
 
   // Local draft backup: debounce 500ms after each edit; cleared on success.
@@ -588,7 +606,7 @@ export default function App() {
           </>
         )}
         {mainView === 'homelab' ? (
-          <HomelabView toast={toastMsg} />
+          <Suspense fallback={<div className="flex-1 grid place-items-center text-sm text-muted">Đang tải Homelab…</div>}><HomelabView toast={toastMsg} /></Suspense>
         ) : (
           <>
         {!focusMode && !noteListCollapsed && (
@@ -641,15 +659,16 @@ export default function App() {
         )}
       </div>
 
-      <AIPanel open={aiOpen} onClose={() => setAiOpen(false)} note={selected} notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />
+      <Suspense fallback={null}>
+      {aiOpen && <AIPanel open onClose={() => setAiOpen(false)} note={selected} notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />}
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)}
+      {paletteOpen && <CommandPalette open onClose={() => setPaletteOpen(false)}
         onSelectNote={n => { selectNoteById(n.id); }} onCreateNote={createNote}
         onGoFilter={f => { setFilter(f); setNotebookFilter(null); }}
         onGoNotebook={id => { setNotebookFilter(id); setFilter(''); }}
-        onSetTheme={setTheme} onOpenSecurity={openSecurity} notebooks={notebooks} />
+        onSetTheme={setTheme} onOpenSecurity={openSecurity} notebooks={notebooks} />}
 
-      <SecurityPanel open={securityOpen} onClose={() => { setSecurityOpen(false); setRecoveryCodes(null); setSetupData(null); setSetupCode(''); }} secStatus={secStatus} secSessions={secSessions}
+      {securityOpen && <SecurityPanel open onClose={() => { setSecurityOpen(false); setRecoveryCodes(null); setSetupData(null); setSetupCode(''); }} secStatus={secStatus} secSessions={secSessions}
         authBusy={authBusy} onClearRecoveryCodes={() => setRecoveryCodes(null)}
         setupData={setupData} setupCode={setupCode} setSetupCode={setSetupCode} recoveryCodes={recoveryCodes} secErr={secErr} secMsg={secMsg}
         disableForm={disableForm} setDisableForm={setDisableForm} regenForm={regenForm} setRegenForm={setRegenForm} pwForm={pwForm} setPwForm={setPwForm}
@@ -658,13 +677,14 @@ export default function App() {
         onRequestDisable={() => setConfirm({ type: 'disable-2fa' })}
         onChangePassword={async () => { setSecErr(''); try { await apiPost('/api/change-password', { currentPassword: pwForm.current, newPassword: pwForm.next, code: pwForm.code }); setPwForm({ current: '', next: '', code: '' }); setSecMsg('Đã đổi mật khẩu. Các phiên khác đã bị đăng xuất.'); } catch (err: any) { setSecErr(err.message); } }}
         onLogoutAll={() => setConfirm({ type: 'logout-all' })}
-        onToggleRequire2fa={async v => { try { const r = await apiPost('/api/admin/require-2fa', { require2fa: v }); setSecStatus((s: any) => ({ ...s, require2fa: r.require2fa })); } catch (err: any) { setSecErr(err.message); } }} />
-      <BackupPanel open={backupOpen} onClose={() => setBackupOpen(false)} toast={toastMsg} />
+        onToggleRequire2fa={async v => { try { const r = await apiPost('/api/admin/require-2fa', { require2fa: v }); setSecStatus((s: any) => ({ ...s, require2fa: r.require2fa })); } catch (err: any) { setSecErr(err.message); } }} />}
+      {backupOpen && <BackupPanel open onClose={() => setBackupOpen(false)} toast={toastMsg} />}
 
-      <TemplatesModal open={templatesOpen} onClose={() => setTemplatesOpen(false)} templates={templates}
+      {templatesOpen && <TemplatesModal open onClose={() => setTemplatesOpen(false)} templates={templates}
         currentNoteTitle={selected?.title ?? null} onUse={t => { setTemplatesOpen(false); createFromTemplate(t); }}
         onDelete={async id => { try { await apiDel(`/api/templates/${id}`); loadTemplates(); } catch (err: any) { toastMsg('Không xóa được mẫu: ' + err.message, 'err'); } }}
-        onSaveCurrent={title => saveAsTemplate(title)} />
+        onSaveCurrent={title => saveAsTemplate(title)} />}
+      </Suspense>
 
       {/* "Move to" dialog (mobile fallback for drag-drop): pick a destination. */}
       <Modal open={!!moveTarget} onClose={() => setMoveTarget(null)} title={`Di chuyển “${moveTarget?.title ?? ''}” tới…`}>

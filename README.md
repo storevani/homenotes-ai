@@ -4,7 +4,7 @@
 Monolith đơn giản, ít tài nguyên: React + TypeScript + Vite + Tailwind (frontend),
 Express + TypeScript + SQLite (node:sqlite) + FTS5 (backend), Docker Compose.
 
-## Trạng thái — Phase A + Phase B + Phase C — 2026-11-05
+## Trạng thái — v0.8.3 + hardening — 2026-11-05
 - ✅ Phase A: kiến trúc, schema, API, docs nền tảng.
 - ✅ Phase B: login, notebooks nhiều cấp, notes CRUD, pin/favorite, tags + lọc,
   trash + restore, editor CodeMirror 6 + live preview + split view, search FTS5,
@@ -17,26 +17,26 @@ Express + TypeScript + SQLite (node:sqlite) + FTS5 (backend), Docker Compose.
   lại, đổi mật khẩu, chính sách bắt buộc 2FA (mặc định tắt).
   Xem `docs/TEST-REPORT-phase-c.md`. Phase C mới ở commit local, chưa push,
   chưa deploy.
-- ⏳ Phase D — CHƯA XONG: Google Drive backup mã hóa + restore CLI/UI.
-  Hiện chỉ có export JSON/ZIP thủ công. **Chưa được coi là disaster recovery.**
-- ⏳ Phase E — CHƯA XONG: AI Assistant, Homelab monitoring. Các nút này trong UI
-  bị disabled và ghi rõ "Chưa triển khai".
+- ✅ Phase D: backup mã hóa, restore CLI/UI, lịch backup và Google Drive adapter.
+- ✅ Phase E: AI Assistant, RAG theo user, Homelab inventory/collector SSH đọc-only.
+- ✅ Hardening: OAuth `state`, optimistic note revisions, upload magic-byte checks,
+  ProxyJump validation, DB indexes, Docker log rotation và lazy-loaded panels.
 
 ## Chạy nhanh (dev, trên Muse VM / máy dev)
 ```bash
 npm install
 npm run build        # build server + client
-DATA_DIR=./data PORT=3000 node dist-server/index.js
+DATA_DIR=./data PORT=3000 node dist-server/src/index.js
 # Mở http://127.0.0.1:3000 — lần đầu chưa có user: tạo admin qua màn hình Setup.
 # Sau đó đăng nhập, tạo notebook/note, thử search, upload, export.
 ```
 Dev frontend riêng: `npm run dev:server` (tsx) + Vite dev server port 5173 (proxy /api).
 
-## Chạy bằng Docker (chưa deploy production — cần phê duyệt riêng)
+## Chạy bằng Docker
 ```bash
 cp .env.example .env
 docker compose up -d --build
-# App lắng nghe 127.0.0.1:3000 trong compose mẫu; Traefik routing xem docs/deployment.md
+# Mặc định chỉ bind 127.0.0.1:3000; Traefik khác host xem docs/deployment.md
 ```
 
 ## Cấu trúc
