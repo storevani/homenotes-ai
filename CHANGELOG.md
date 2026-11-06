@@ -3,6 +3,8 @@
 ## [0.8.5] — 2026-11-06 — Responsive UI fixes
 > Không migration mới (DB vẫn `user_version` 7). Xem `docs/TEST-REPORT-v0.8.5.md`.
 ### Fixed
+- Backup restore: defer foreign-key checks đến lúc commit transaction, tránh lỗi `FOREIGN KEY constraint failed` khi note có cover attachment hoặc dữ liệu liên bảng được thay thế theo thứ tự tạm thời chưa hoàn chỉnh.
+- Thêm regression suite `scripts/test-features.mjs` phủ 68 kiểm tra API: workspace/note tree, version, tag/search, import/export, attachment, AI fake, homelab, trash và backup restore.
 - Drawer mobile: logo, tên ứng dụng và badge phiên bản co đúng trong 280px; tên notebook/note dài không còn tạo phần tử rộng gần 500px rồi bị cắt cưỡng bức.
 - Editor mobile: action Yêu thích, Ghim, AI và Focus chuyển vào menu `…` dưới 640px, trả lại chiều rộng cho tiêu đề note.
 - Laptop 1024px: khi mở note, danh sách note tạm ẩn đến breakpoint `xl`; nút “Danh sách” vẫn hiện để quay lại. Split view không còn bị ép thành hai cột khoảng 220px.

@@ -336,6 +336,11 @@ export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
   if (!v.ok) throw new Error('backup verification failed: ' + v.errors.join('; '));
   const d = payload.data;
   target.exec('BEGIN');
+  // Restore replaces interdependent tables in one transaction. Defer FK
+  // checks until COMMIT so notes may reference attachments/parents that are
+  // inserted later in the same restore, and old users may be removed before
+  // all dependent rows are replaced.
+  target.exec('PRAGMA defer_foreign_keys=ON');
   try {
     target.prepare('DELETE FROM sessions').run();
     target.prepare('DELETE FROM recovery_codes').run();
