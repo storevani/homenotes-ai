@@ -4,27 +4,27 @@
 
 /* ---- HomeNotes design tokens (Modern Minimal Workspace) ---- */
 :root {
-  --hn-bg: #FAFAFC;
-  --hn-sidebar: #F5F6F9;
+  --hn-bg: #F7F9FB;
+  --hn-sidebar: #F1F4F7;
   --hn-surface: #FFFFFF;
   --hn-elevated: #FFFFFF;
-  --hn-ink: #18181B;
-  --hn-muted: #71717A;
-  --hn-faint: #A1A1AA;
-  --hn-line: #E4E4E7;
-  --hn-line-strong: #D4D4D8;
-  --hn-accent: #6D5DF6;
-  --hn-accent-soft: #EDEBFF;
-  --hn-accent-ink: #5B4AE6;
-  --hn-hover: #EFEFF3;
-  --hn-selected: #ECEBFF;
+  --hn-ink: #20252B;
+  --hn-muted: #66717D;
+  --hn-faint: #98A2AD;
+  --hn-line: #E2E7EC;
+  --hn-line-strong: #D2D9E0;
+  --hn-accent: #52749A;
+  --hn-accent-soft: #E6EEF6;
+  --hn-accent-ink: #3F638B;
+  --hn-hover: #E9EEF3;
+  --hn-selected: #E3ECF5;
   --hn-success: #16A34A;
   --hn-success-soft: #DCFCE7;
   --hn-warning: #D97706;
   --hn-warning-soft: #FEF3C7;
   --hn-danger: #DC2626;
   --hn-danger-soft: #FEE2E2;
-  --hn-shadow: 0 1px 2px rgba(16, 17, 20, 0.05), 0 4px 16px rgba(16, 17, 20, 0.05);
+  --hn-shadow: 0 1px 2px rgba(32, 37, 43, 0.04), 0 8px 24px rgba(32, 37, 43, 0.06);
 }
 .dark {
   --hn-bg: #101114;
@@ -36,11 +36,11 @@
   --hn-faint: #86868F;
   --hn-line: #2B2D33;
   --hn-line-strong: #3A3D44;
-  --hn-accent: #8B7CFF;
-  --hn-accent-soft: #2C2A4A;
-  --hn-accent-ink: #A99BFF;
+  --hn-accent: #82A7CF;
+  --hn-accent-soft: #26384A;
+  --hn-accent-ink: #A9C7E7;
   --hn-hover: #26282E;
-  --hn-selected: #2C2A4A;
+  --hn-selected: #26384A;
   --hn-success: #4ADE80;
   --hn-success-soft: #14532D;
   --hn-warning: #FBBF24;
@@ -70,18 +70,24 @@
   --color-warningsoft: var(--hn-warning-soft);
   --color-danger: var(--hn-danger);
   --color-dangersoft: var(--hn-danger-soft);
-  --font-sans: Inter, ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: "Segoe UI Variable", Aptos, "Noto Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 html, body, #root { height: 100%; }
 body {
   font-family: var(--font-sans);
-  background: var(--hn-bg);
+  background: radial-gradient(circle at 75% -10%, color-mix(in srgb, var(--hn-accent-soft) 42%, transparent), transparent 34%), var(--hn-bg);
   color: var(--hn-ink);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
+button, input, select, summary, a { transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease; }
+.hn-sidebar-group > summary { list-style: none; min-height: 36px; padding: 8px 10px; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--hn-muted); font-size: 12px; font-weight: 650; letter-spacing: .02em; cursor: pointer; }
+.hn-sidebar-group > summary::-webkit-details-marker { display: none; }
+.hn-sidebar-group > summary:hover { background: var(--hn-hover); color: var(--hn-ink); }
+.hn-sidebar-group > summary::after { content: '+'; font-size: 16px; line-height: 1; color: var(--hn-faint); }
+.hn-sidebar-group[open] > summary::after { content: '−'; }
 * { scrollbar-width: thin; scrollbar-color: var(--hn-line-strong) transparent; }
 .scrollbar-none { scrollbar-width: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }

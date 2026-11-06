@@ -3,6 +3,10 @@ import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/a
 import { renderMarkdown } from './lib/markdown';
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor } from './lib/types';
 import { sortNotes } from './lib/types';
+import {
+  cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, getOfflineData,
+  getOfflineDrafts, getOfflineNote, getOfflineUser, queueOfflineDraft, removeOfflineDraft,
+} from './lib/offline';
 import Sidebar from './components/Sidebar';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
@@ -20,6 +24,8 @@ const TemplatesModal = lazy(() => import('./components/TemplatesModal'));
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 type ConfirmKind = { type: 'delete-note' } | { type: 'delete-notebook'; nb: Notebook } | { type: 'disable-2fa' } | { type: 'logout-all' } | null;
 type SearchTarget = { noteId: number; query: string; nonce: number };
+type NotebookFilter = number | 'unfiled' | null;
+type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
 
 function useTheme() {
   const [theme, setTheme] = useState<string>(() => localStorage.getItem('hn-theme') || 'system');
@@ -71,7 +77,7 @@ export default function App() {
   const [lastSaved, setLastSaved] = useState<string | null>(null);
   const [view, setView] = useState<ViewMode>('split');
   const [filter, setFilter] = useState<Filter>('');
-  const [notebookFilter, setNotebookFilter] = useState<number | null>(null);
+  const [notebookFilter, setNotebookFilter] = useState<NotebookFilter>(null);
   const [tagFilter, setTagFilter] = useState('');
   const [sort, setSort] = useState<'updated' | 'created' | 'title'>('updated');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -124,6 +130,9 @@ export default function App() {
   const [blockKey, setBlockKey] = useState(0);
   const [importWarning, setImportWarning] = useState<{ file: File; diff: string } | null>(null);
   const [folderImportBusy, setFolderImportBusy] = useState(false);
+  const [syncPending, setSyncPending] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const saveTimer = useRef<any>(null);
   const toastTimer = useRef<any>(null);
   const saveSeq = useRef(0);
@@ -131,6 +140,9 @@ export default function App() {
   const noteRevisions = useRef(new Map<number, number>());
   const selectedIdRef = useRef<number | null>(null);
   const draftBackupTimer = useRef<any>(null);
+  const syncRunning = useRef(false);
+  const syncConflictBlocked = useRef(false);
+  const userId = Number(user?.id || 0);
 
   const clearToast = useCallback(() => {
     clearTimeout(toastTimer.current);
@@ -145,7 +157,7 @@ export default function App() {
   // "admin account created" toast linger onto the 2FA screen.
   useEffect(() => { clearToast(); }, [loginStep, clearToast]);
 
-  // Offline indicator + retry the pending save when the network returns.
+  // Browser network state is advisory; failed writes still enter the queue.
   useEffect(() => {
     const on = () => setOnline(true);
     const off = () => setOnline(false);
@@ -153,27 +165,37 @@ export default function App() {
     window.addEventListener('offline', off);
     return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
   }, []);
+
   useEffect(() => {
-    if (online && dirty && selected) saveNote();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [online]);
+    const capture = (event: Event) => { event.preventDefault(); setInstallPrompt(event as InstallPromptEvent); };
+    const installed = () => setInstallPrompt(null);
+    window.addEventListener('beforeinstallprompt', capture);
+    window.addEventListener('appinstalled', installed);
+    return () => { window.removeEventListener('beforeinstallprompt', capture); window.removeEventListener('appinstalled', installed); };
+  }, []);
 
   const loadAll = useCallback(async () => {
     try {
       const [nb, tg] = await Promise.all([apiGet('/api/notebooks'), apiGet('/api/tags')]);
       setNotebooks(nb); setTags(tg);
-    } catch (e: any) { toastMsg('Không tải được notebooks/tags: ' + e.message, 'err'); }
-  }, [toastMsg]);
+      if (userId) { cacheOfflineData(userId, 'notebooks', nb); cacheOfflineData(userId, 'tags', tg); }
+    } catch (e: any) {
+      const nb = userId ? getOfflineData<Notebook[]>(userId, 'notebooks') : null;
+      const tg = userId ? getOfflineData<TagCount[]>(userId, 'tags') : null;
+      if (nb && tg) { setNotebooks(nb); setTags(tg); }
+      else toastMsg('Không tải được notebooks/tags: ' + e.message, 'err');
+    }
+  }, [toastMsg, userId]);
 
   // Sidebar page tree (nested pages): lightweight, no content.
   const loadTree = useCallback(async () => {
-    try { setTreeNotes(await apiGet('/api/notes/tree')); }
-    catch (e: any) { toastMsg('Không tải được cây trang: ' + e.message, 'err'); }
-  }, [toastMsg]);
+    try { const data = await apiGet('/api/notes/tree'); setTreeNotes(data); if (userId) cacheOfflineData(userId, 'tree', data); }
+    catch (e: any) { const data = userId ? getOfflineData<TreeNote[]>(userId, 'tree') : null; if (data) setTreeNotes(data); else toastMsg('Không tải được cây trang: ' + e.message, 'err'); }
+  }, [toastMsg, userId]);
   const loadTemplates = useCallback(async () => {
-    try { setTemplates(await apiGet('/api/templates')); }
-    catch (e: any) { toastMsg('Không tải được mẫu: ' + e.message, 'err'); }
-  }, [toastMsg]);
+    try { const data = await apiGet('/api/templates'); setTemplates(data); if (userId) cacheOfflineData(userId, 'templates', data); }
+    catch (e: any) { const data = userId ? getOfflineData<Template[]>(userId, 'templates') : null; if (data) setTemplates(data); else toastMsg('Không tải được mẫu: ' + e.message, 'err'); }
+  }, [toastMsg, userId]);
 
   // Ancestor chain of the selected note, computed from the tree (root first,
   // including the note itself). Used for the editor breadcrumb.
@@ -195,7 +217,8 @@ export default function App() {
   const loadNotes = useCallback(async () => {
     const params = new URLSearchParams();
     if (tagFilter) params.set('tag', tagFilter);
-    if (notebookFilter !== null) params.set('notebook_id', String(notebookFilter));
+    if (notebookFilter === 'unfiled') params.set('unfiled', '1');
+    else if (notebookFilter !== null) params.set('notebook_id', String(notebookFilter));
     if (filter && filter !== 'recent') params.set('filter', filter);
     try {
       if (notes.length === 0) setNotesLoading(true);
@@ -203,6 +226,7 @@ export default function App() {
       const effectiveSort = filter === 'recent' ? 'updated' : sort;
       const sorted = sortNotes(data, effectiveSort);
       setNotes(sorted);
+      if (userId) cacheOfflineData(userId, `notes-${params.toString() || 'all'}`, sorted);
       if (!selectedIdRef.current && typeof window !== 'undefined' && window.innerWidth >= 1280 && sorted.length > 0) {
         let targetId = sorted[0].id;
         try {
@@ -210,21 +234,41 @@ export default function App() {
           if (savedId && sorted.some(n => n.id === savedId)) targetId = savedId;
         } catch {}
         apiGet('/api/notes/' + targetId).then(n => {
+          if (userId) cacheOfflineNote(userId, n);
           if (!selectedIdRef.current) setSelected(n);
         }).catch(() => {});
       }
-    } catch (e: any) { toastMsg('Không tải được ghi chú: ' + e.message, 'err'); }
+    } catch (e: any) {
+      const cached = userId ? getOfflineData<Note[]>(userId, `notes-${params.toString() || 'all'}`) : null;
+      if (cached) {
+        const effectiveSort = filter === 'recent' ? 'updated' : sort;
+        const sorted = sortNotes(cached, effectiveSort);
+        setNotes(sorted);
+        if (!selectedIdRef.current && window.innerWidth >= 1280 && sorted.length > 0) {
+          const cachedNote = getOfflineNote(userId, Number(localStorage.getItem('hn-selected-id')) || sorted[0].id);
+          if (cachedNote) setSelected(cachedNote);
+        }
+      } else toastMsg('Không tải được ghi chú: ' + e.message, 'err');
+    }
     finally { setNotesLoading(false); }
-  }, [tagFilter, notebookFilter, filter, sort, notes.length, toastMsg]);
+  }, [tagFilter, notebookFilter, filter, sort, notes.length, toastMsg, userId]);
 
   useEffect(() => {
     (async () => {
-      try { const me = await apiGet('/api/me'); setUser(me.user); setCsrf(me.csrfToken); }
-      catch { try { const s = await apiGet('/api/setup-status'); setNeedsSetup(s.needsSetup); } catch {} }
+      try {
+        const me = await apiGet('/api/me'); setUser(me.user); setCsrf(me.csrfToken); cacheOfflineUser(me.user);
+      } catch {
+        if (!navigator.onLine) {
+          const cachedUser = getOfflineUser();
+          if (cachedUser) { setUser(cachedUser); setSyncPending(getOfflineDrafts(Number(cachedUser.id)).length); return; }
+        }
+        try { const s = await apiGet('/api/setup-status'); setNeedsSetup(s.needsSetup); } catch {}
+      }
     })();
   }, []);
   useEffect(() => { if (user) { loadAll(); loadTree(); loadTemplates(); } }, [user, loadAll, loadTree, loadTemplates]);
   useEffect(() => { if (user) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [user, loadNotes]);
+  useEffect(() => { if (userId) setSyncPending(getOfflineDrafts(userId).length); }, [userId]);
   useEffect(() => {
     if (selected) {
       setDraft({ title: selected.title, content: selected.content, tags: selected.tags.join(', ') });
@@ -268,9 +312,21 @@ export default function App() {
     const run = async () => {
       const tagsArr = d.tags.split(',').map(s => s.trim()).filter(Boolean);
       const expectedRevision = noteRevisions.current.get(noteId) || selected.revision || 1;
+      const storeOffline = () => {
+        if (!userId) return;
+        queueOfflineDraft(userId, { noteId, title: d.title, content: d.content, tags: d.tags, baseRevision: expectedRevision });
+        const cached: Note = { ...selected, title: d.title, content: d.content, tags: tagsArr, updated_at: new Date().toISOString() };
+        cacheOfflineNote(userId, cached);
+        setSyncPending(getOfflineDrafts(userId).length);
+        if (seq === saveSeq.current && selectedIdRef.current === noteId) {
+          setSelected(cached); setDirty(false); setSaveState('saved'); setLastSaved(new Date().toLocaleTimeString('vi-VN'));
+        }
+      };
+      if (!navigator.onLine) { storeOffline(); return; }
       try {
         const updated = await apiPut(`/api/notes/${noteId}`, { title: d.title, content: d.content, tags: tagsArr, expected_revision: expectedRevision });
         noteRevisions.current.set(noteId, updated.revision || expectedRevision + 1);
+        if (userId) { removeOfflineDraft(userId, noteId); cacheOfflineNote(userId, updated); setSyncPending(getOfflineDrafts(userId).length); syncConflictBlocked.current = false; }
         if (seq !== saveSeq.current || selectedIdRef.current !== noteId) return;
         setSelected(updated); setDirty(false); setSaveState('saved'); setLastSaved(new Date().toLocaleTimeString('vi-VN'));
         try { localStorage.removeItem(`hn-draft-${noteId}`); } catch {}
@@ -279,6 +335,7 @@ export default function App() {
       } catch (e: any) {
         if (seq !== saveSeq.current || selectedIdRef.current !== noteId) return;
         try { localStorage.setItem(`hn-draft-${noteId}`, JSON.stringify({ ...d, savedAt: Date.now() })); } catch {}
+        if (!(e instanceof ApiError) || e.status === 0 || !navigator.onLine) { storeOffline(); return; }
         setSaveState('error');
         toastMsg(e instanceof ApiError && e.status === 409
           ? 'Ghi chú đã đổi ở tab hoặc thiết bị khác. Bản nháp cục bộ được giữ lại; tải lại ghi chú trước khi lưu tiếp.'
@@ -288,7 +345,71 @@ export default function App() {
     const queued = saveQueue.current.then(run, run);
     saveQueue.current = queued.then(() => undefined, () => undefined);
     await queued;
-  }, [selected, draft, loadNotes, loadAll, loadTree, toastMsg]);
+  }, [selected, draft, loadNotes, loadAll, loadTree, toastMsg, userId]);
+
+  const syncOfflineDrafts = useCallback(async () => {
+    if (!userId || syncRunning.current || syncConflictBlocked.current || !navigator.onLine) return;
+    const pending = getOfflineDrafts(userId);
+    setSyncPending(pending.length);
+    if (pending.length === 0) { syncConflictBlocked.current = false; return; }
+    syncRunning.current = true; setSyncing(true);
+    let conflictCount = 0;
+    try {
+      const me = await apiGet('/api/me');
+      setCsrf(me.csrfToken); setUser(me.user); cacheOfflineUser(me.user);
+      for (const item of pending) {
+        const tags = item.tags.split(',').map(tag => tag.trim()).filter(Boolean);
+        try {
+          const updated = await apiPut(`/api/notes/${item.noteId}`, {
+            title: item.title, content: item.content, tags, expected_revision: item.baseRevision,
+          });
+          removeOfflineDraft(userId, item.noteId); cacheOfflineNote(userId, updated);
+          noteRevisions.current.set(item.noteId, updated.revision || item.baseRevision + 1);
+          if (selectedIdRef.current === item.noteId) {
+            setSelected(updated); setDirty(false); setSaveState('saved');
+            try { localStorage.removeItem(`hn-draft-${item.noteId}`); } catch {}
+          }
+        } catch (error: any) {
+          const current = error instanceof ApiError && error.status === 409 ? error.data?.current as Note | undefined : undefined;
+          const sameTags = current && [...current.tags].sort().join('\n') === [...tags].sort().join('\n');
+          if (current && current.title === item.title && current.content === item.content && sameTags) {
+            removeOfflineDraft(userId, item.noteId); cacheOfflineNote(userId, current);
+            noteRevisions.current.set(item.noteId, current.revision || item.baseRevision + 1);
+            if (selectedIdRef.current === item.noteId) setSelected(current);
+            continue;
+          }
+          if (current) { conflictCount++; continue; }
+          throw error;
+        }
+      }
+      setSyncPending(getOfflineDrafts(userId).length);
+      await Promise.all([loadNotes(), loadAll(), loadTree()]);
+      if (conflictCount > 0) {
+        syncConflictBlocked.current = true;
+        toastMsg(`${conflictCount} ghi chú xung đột. Bản offline vẫn được giữ; mở ghi chú để xử lý.`, 'err');
+      }
+      else toastMsg('Đã đồng bộ ghi chú offline');
+    } catch (error: any) {
+      setSyncPending(getOfflineDrafts(userId).length);
+      toastMsg('Chưa đồng bộ được: ' + error.message, 'err');
+    } finally {
+      syncRunning.current = false; setSyncing(false);
+    }
+  }, [userId, loadNotes, loadAll, loadTree, toastMsg]);
+
+  useEffect(() => {
+    if (!online || !userId) return;
+    void (async () => {
+      if (dirty && selected) await saveNote();
+      await syncOfflineDrafts();
+    })();
+  }, [online, userId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!userId || syncPending === 0) return;
+    const timer = window.setInterval(() => { if (navigator.onLine) void syncOfflineDrafts(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [userId, syncPending, syncOfflineDrafts]);
 
   // Local draft backup: debounce 500ms after each edit; cleared on success.
   useEffect(() => {
@@ -345,13 +466,13 @@ export default function App() {
       const r = await apiPost('/api/login', loginForm);
       if (r.needs2fa) { setLoginChallenge(r.challenge); setLoginStep('2fa'); return; }
       if (r.needsSetup2fa) { setLoginChallenge(r.challenge); setLoginStep('setup2fa'); return; }
-      setUser(r.user); setCsrf(r.csrfToken);
+      setUser(r.user); setCsrf(r.csrfToken); cacheOfflineUser(r.user);
     } catch (err: any) { setAuthErr(err.message); }
     finally { setAuthBusy(false); }
   }
   async function doLogin2fa(e: React.FormEvent) {
     e.preventDefault(); setAuthErr(''); setAuthBusy(true);
-    try { const r = await apiPost('/api/login/2fa', { challenge: loginChallenge, code: loginCode }); setUser(r.user); setCsrf(r.csrfToken); setLoginStep('password'); setLoginCode(''); }
+    try { const r = await apiPost('/api/login/2fa', { challenge: loginChallenge, code: loginCode }); setUser(r.user); setCsrf(r.csrfToken); cacheOfflineUser(r.user); setLoginStep('password'); setLoginCode(''); }
     catch (err: any) { setAuthErr(err.message); }
     finally { setAuthBusy(false); }
   }
@@ -378,7 +499,7 @@ export default function App() {
       const r = await api('/api/2fa/setup/verify', { method: 'POST', headers, body: JSON.stringify({ code: setupCode }) });
       setRecoveryCodes(r.recoveryCodes); setSetupData(null); setSetupCode('');
       if (r.user) {
-        setUser(r.user); setCsrf(r.csrfToken); setLoginStep('password'); setLoginChallenge('');
+        setUser(r.user); setCsrf(r.csrfToken); cacheOfflineUser(r.user); setLoginStep('password'); setLoginChallenge('');
         // The login screen unmounts once the user is set, so the fresh
         // recovery codes would never be seen — open Security to show them.
         setSecurityOpen(true);
@@ -388,11 +509,12 @@ export default function App() {
     } catch (err: any) { setSecErr(err.message); }
     finally { setAuthBusy(false); }
   }
-  async function doLogout() { await flushPendingSave(); try { await apiPost('/api/logout', {}); } catch {} setUser(null); setSelected(null); }
+  async function doLogout() { await flushPendingSave(); try { await apiPost('/api/logout', {}); } catch {} clearOfflineUser(); setUser(null); setSelected(null); }
   async function createNote() {
+    if (!online) { toastMsg('Tạo ghi chú mới cần mạng. Bạn vẫn có thể sửa ghi chú đã mở trước đó.', 'err'); return; }
     await flushPendingSave();
     try {
-      const n = await apiPost('/api/notes', { title: 'Ghi chú mới', content: '', notebook_id: notebookFilter });
+      const n = await apiPost('/api/notes', { title: 'Ghi chú mới', content: '', notebook_id: typeof notebookFilter === 'number' ? notebookFilter : null });
       await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo ghi chú');
     } catch (err: any) { toastMsg('Không tạo được ghi chú: ' + err.message, 'err'); }
   }
@@ -400,7 +522,9 @@ export default function App() {
   async function selectNoteById(id: number, searchQuery = '') {
     await flushPendingSave();
     try {
-      const n = await apiGet(`/api/notes/${id}`);
+      const n = online ? await apiGet(`/api/notes/${id}`) : getOfflineNote(userId, id);
+      if (!n) { toastMsg('Ghi chú này chưa được lưu trên thiết bị. Hãy mở một lần khi có mạng.', 'err'); return; }
+      if (userId) cacheOfflineNote(userId, n);
       setSelected(n);
       const query = searchQuery.trim();
       setSearchTarget(query ? { noteId: id, query, nonce: Date.now() } : null);
@@ -410,6 +534,7 @@ export default function App() {
     catch (err: any) { toastMsg('Không mở được ghi chú: ' + err.message, 'err'); }
   }
   async function createChildNote(parentId: number) {
+    if (!online) { toastMsg('Tạo trang con cần kết nối mạng.', 'err'); return; }
     await flushPendingSave();
     try {
       const n = await apiPost('/api/notes', { title: 'Trang con mới', content: '', parent_note_id: parentId });
@@ -423,9 +548,10 @@ export default function App() {
     } catch (err: any) { toastMsg('Không di chuyển được: ' + err.message, 'err'); }
   }
   async function createFromTemplate(t: Template) {
+    if (!online) { toastMsg('Tạo từ mẫu cần kết nối mạng.', 'err'); return; }
     await flushPendingSave();
     try {
-      const n = await apiPost('/api/notes/from-template', { templateId: t.id, notebook_id: notebookFilter });
+      const n = await apiPost('/api/notes/from-template', { templateId: t.id, notebook_id: typeof notebookFilter === 'number' ? notebookFilter : null });
       await loadNotes(); loadTree(); setSelected(n); toastMsg(`Đã tạo ghi chú từ mẫu “${t.title}”`);
     } catch (err: any) { toastMsg('Không tạo được từ mẫu: ' + err.message, 'err'); }
   }
@@ -460,17 +586,20 @@ export default function App() {
     } catch (err: any) { toastMsg('Không xóa được ảnh bìa: ' + err.message, 'err'); }
   }
   async function createNotebook() {
+    if (!online) { toastMsg('Tạo notebook cần kết nối mạng.', 'err'); return; }
     if (!newNotebook.trim()) return;
     try { await apiPost('/api/notebooks', { title: newNotebook.trim() }); setNewNotebook(''); loadAll(); }
     catch (err: any) { toastMsg('Không tạo được notebook: ' + err.message, 'err'); }
   }
   async function uploadAttachment(file: File): Promise<any> {
     if (!selected) return null;
+    if (!online) { toastMsg('Đính kèm file cần kết nối mạng.', 'err'); return null; }
     const fd = new FormData(); fd.append('file', file);
     try { const att = await api('/api/notes/' + selected.id + '/attachments', { method: 'POST', body: fd }); loadMeta(selected.id); toastMsg('Đã tải lên file đính kèm'); return att; }
     catch (e: any) { toastMsg('Upload lỗi: ' + e.message, 'err'); return null; }
   }
   async function importMd(file: File) {
+    if (!online) { toastMsg('Import Markdown cần kết nối mạng.', 'err'); return; }
     // Hardening: run the file through the block editor's round-trip check
     // BEFORE importing. If content would be lost/changed, show the diff
     // and let the user confirm instead of silently importing a mangled note.
@@ -499,6 +628,7 @@ export default function App() {
     catch (e: any) { toastMsg('Import lỗi: ' + e.message, 'err'); }
   }
   async function importMdFolder(fileList: FileList) {
+    if (!online) { toastMsg('Import thư mục cần kết nối mạng.', 'err'); return; }
     const selectedFiles = Array.from(fileList);
     const markdownFiles = selectedFiles.filter(file => /\.md$/i.test(file.name) && !!(file as any).webkitRelativePath);
     if (markdownFiles.length === 0) { toastMsg('Thư mục không có file Markdown (.md)', 'err'); return; }
@@ -596,9 +726,21 @@ export default function App() {
     catch (err: any) { toastMsg('Không chuyển được vào thùng rác: ' + err.message, 'err'); }
   }
 
+  async function installApp() {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      await installPrompt.userChoice;
+      setInstallPrompt(null);
+      return;
+    }
+    toastMsg('Mở menu trình duyệt rồi chọn “Thêm vào màn hình chính”. PWA cần HTTPS hoặc localhost.', 'err');
+  }
+
   const html = useMemo(() => renderMarkdown(draft.content || ''), [draft.content]);
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
   const filterLabel = filter === 'recent' ? 'Gần đây' : filter === 'favorites' ? 'Yêu thích' : filter === 'pinned' ? 'Đã ghim' : filter === 'trash' ? 'Thùng rác'
-    : notebookFilter !== null ? (notebooks.find(n => n.id === notebookFilter)?.title ?? 'Notebook') : tagFilter ? `#${tagFilter}` : 'Tất cả ghi chú';
+    : notebookFilter === 'unfiled' ? 'Chưa phân loại'
+      : notebookFilter !== null ? (notebooks.find(n => n.id === notebookFilter)?.title ?? 'Notebook') : tagFilter ? `#${tagFilter}` : 'Tất cả ghi chú';
 
   if (!user) {
     return (
@@ -652,7 +794,8 @@ export default function App() {
               onOpenAI={() => setAiOpen(true)} onOpenHomelab={() => setMainView('homelab')} mainView={mainView} onGoNotes={() => setMainView('notes')}
               treeNotes={treeNotes} selectedNoteId={selected?.id ?? null} onSelectNote={n => selectNoteById(n.id)}
               onMoveNote={moveNote} onCreateChildNote={createChildNote} onOpenMoveMenu={n => setMoveTarget(n)}
-              templates={templates} onCreateFromTemplate={createFromTemplate} onOpenTemplates={() => setTemplatesOpen(true)} />
+              templates={templates} onCreateFromTemplate={createFromTemplate} onOpenTemplates={() => setTemplatesOpen(true)}
+              onInstallApp={installApp} installAvailable={!standalone} syncPending={syncPending} syncing={syncing} />
             <ResizeHandle onResize={dx => {
               if (sidebarCollapsed) return;
               setSidebarWidth(prev => {
@@ -712,7 +855,8 @@ export default function App() {
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
             editorMode={noteEditorMode} onSetEditorMode={setNoteEditorMode} blockKey={blockKey}
-            searchRequest={searchTarget?.noteId === selected?.id ? searchTarget : null} onClearSearch={() => setSearchTarget(null)} />
+            searchRequest={searchTarget?.noteId === selected?.id ? searchTarget : null} onClearSearch={() => setSearchTarget(null)}
+            syncPending={!!selected && getOfflineDrafts(userId).some(item => item.noteId === selected.id)} />
         </div>
           </>
         )}

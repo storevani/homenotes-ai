@@ -69,6 +69,11 @@ const child = await req('/api/notes', { method: 'POST', body: JSON.stringify({
 }) });
 check(child.status === 201 && child.body.parent_note_id === parent.body.id && child.body.notebook_id === notebookA.body.id, 'create nested note and inherit notebook');
 
+const unfiled = await req('/api/notes', { method: 'POST', body: JSON.stringify({ title: 'Inbox note', content: 'No notebook yet' }) });
+check(unfiled.status === 201 && unfiled.body.notebook_id === null, 'create unfiled note');
+const unfiledList = await req('/api/notes?unfiled=1');
+check(unfiledList.status === 200 && unfiledList.body.some((item) => item.id === unfiled.body.id) && !unfiledList.body.some((item) => item.id === parent.body.id), 'filter unfiled notes');
+
 const ancestors = await req(`/api/notes/${child.body.id}/ancestors`);
 check(ancestors.status === 200 && ancestors.body.map((item) => item.id).join(',') === `${parent.body.id},${child.body.id}`, 'nested note ancestors');
 const tree = await req('/api/notes/tree');

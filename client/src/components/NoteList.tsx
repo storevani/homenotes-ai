@@ -11,7 +11,7 @@ export default function NoteList({ notes, loading, selectedId, onSelect, filterL
 }) {
   return (
     <section className="w-full lg:w-[var(--nl-w)] shrink-0 flex flex-col bg-surface border-r border-line overflow-hidden" style={{ ['--nl-w' as any]: `${width}px` }}>
-      <div className="px-3 pt-3 pb-2 border-b border-line shrink-0">
+      <div className="px-4 pt-4 pb-3 border-b border-line/80 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold truncate">{filterLabel}</h2>
           <div className="flex items-center gap-1 shrink-0">
@@ -27,7 +27,7 @@ export default function NoteList({ notes, loading, selectedId, onSelect, filterL
         </div>
         <p className="text-xs text-muted mt-1">{loading ? 'Đang tải…' : `${notes.length} ghi chú`}</p>
       </div>
-      <div className="flex-1 overflow-y-auto p-2">
+      <div className="flex-1 overflow-y-auto px-2 py-2.5">
         {loading ? <SkeletonList /> : notes.length === 0 ? (
           <EmptyState icon={<SearchX size={20} />} title="Không có ghi chú nào"
             body="Thử đổi bộ lọc, từ khóa tìm kiếm, hoặc tạo ghi chú mới để bắt đầu."
@@ -36,7 +36,7 @@ export default function NoteList({ notes, loading, selectedId, onSelect, filterL
           const selected = n.id === selectedId;
           return (
             <article key={n.id} onClick={() => onSelect(n)}
-              className={`group relative rounded-[12px] p-3 mb-1.5 cursor-pointer border ${selected ? 'bg-selected border-accent/40' : 'bg-surface border-transparent hover:bg-hover'}`}>
+              className={`group relative rounded-[12px] px-3 py-3 mb-1 cursor-pointer transition-colors ${selected ? 'bg-selected shadow-[inset_3px_0_0_var(--hn-accent)]' : 'hover:bg-hover/80'}`}>
               <div className="flex items-start gap-2">
                 <div className="flex-1 min-w-0">
                   <h3 className={`font-medium text-sm truncate flex items-center gap-1.5 ${selected ? 'text-accentink' : ''}`}>
@@ -47,7 +47,7 @@ export default function NoteList({ notes, loading, selectedId, onSelect, filterL
                   <p className="text-xs text-muted leading-relaxed mt-1" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
                     {plainPreview(n.content)}
                   </p>
-                  <div className="flex items-center gap-2 mt-2 flex-wrap">
+                  <div className="flex items-center gap-2 mt-1.5 flex-wrap">
                     <span className="text-[11px] text-faint">{fmtRelative(n.updated_at)}</span>
                     {n.tags.slice(0, 3).map(t => (
                       <span key={t} className="text-[11px] px-1.5 py-0.5 rounded-md bg-hover text-muted">#{t}</span>

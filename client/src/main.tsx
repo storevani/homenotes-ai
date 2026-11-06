@@ -26,7 +26,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { err
             <button
               type="button"
               onClick={() => window.location.reload()}
-              style={{ marginTop: 16, minHeight: 44, padding: '0 20px', borderRadius: 10, border: 'none', background: '#5B5BD6', color: '#fff', fontSize: 14, fontWeight: 500, cursor: 'pointer' }}
+              style={{ marginTop: 16, minHeight: 44, padding: '0 20px', borderRadius: 10, border: 'none', background: '#52749A', color: '#fff', fontSize: 14, fontWeight: 500, cursor: 'pointer' }}
             >
               Tải lại ứng dụng
             </button>
@@ -43,3 +43,11 @@ createRoot(document.getElementById('root')!).render(
     <ErrorBoundary><App /></ErrorBoundary>
   </React.StrictMode>,
 );
+
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(error => {
+      console.error('HomeNotes service worker registration failed:', error);
+    });
+  });
+}

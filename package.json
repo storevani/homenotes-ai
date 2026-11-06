@@ -13,7 +13,8 @@
     "restore": "node scripts/restore-backup.mjs",
     "test:smoke": "node scripts/smoke.mjs",
     "test:hardening": "node scripts/test-hardening.mjs",
-    "test:features": "node scripts/test-features.mjs"
+    "test:features": "node scripts/test-features.mjs",
+    "test:pwa-offline": "node --experimental-strip-types scripts/test-pwa-offline.mts"
   },
   "dependencies": {
     "archiver": "^8.0.0",

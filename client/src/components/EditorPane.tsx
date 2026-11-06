@@ -26,7 +26,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
   onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI,
   ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate,
-  editorMode, onSetEditorMode, blockKey, searchRequest, onClearSearch }: {
+  editorMode, onSetEditorMode, blockKey, searchRequest, onClearSearch, syncPending }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
   setDirty: (b: boolean) => void; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
@@ -42,6 +42,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   editorMode: 'source' | 'block'; onSetEditorMode: (m: 'source' | 'block') => void;
   blockKey: number;
   searchRequest: { query: string; nonce: number } | null; onClearSearch: () => void;
+  syncPending: boolean;
 }) {
   const editorRef = useRef<EditorHandle | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -82,8 +83,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   const parents = ancestors.filter(a => a.id !== note.id);
   const showEditor = editorMode === 'block' ? true : (view === 'edit' || (view === 'split' && (isDesktop || mobilePane === 'edit')));
   const showPreview = editorMode === 'block' ? false : (view === 'preview' || (view === 'split' && (isDesktop || mobilePane === 'preview')));
-  const savePill = !online
-    ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến — chưa đồng bộ</span>
+  const savePill = syncPending
+    ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Đã lưu trên thiết bị · chờ đồng bộ</span>
+    : !online
+      ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến</span>
     : saveState === 'saving'
     ? <span className="inline-flex items-center gap-1.5 text-xs text-muted"><Loader2 size={13} className="animate-spin" /> Đang lưu…</span>
     : saveState === 'error'

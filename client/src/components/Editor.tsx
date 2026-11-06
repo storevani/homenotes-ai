@@ -18,8 +18,8 @@ function themeFor(dark: boolean) {
   return EditorView.theme({
     '&': { height: '100%', background: 'transparent', color: dark ? '#F4F4F5' : '#18181B' },
     '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: '14px', lineHeight: '1.75' },
-    '.cm-content': { caretColor: dark ? '#A99BFF' : '#6D5DF6' },
-    '.cm-cursor': { borderLeftColor: dark ? '#A99BFF' : '#6D5DF6' },
+    '.cm-content': { caretColor: dark ? '#A9C7E7' : '#52749A' },
+    '.cm-cursor': { borderLeftColor: dark ? '#A9C7E7' : '#52749A' },
     '.cm-activeLine': { background: dark ? 'rgba(255,255,255,0.04)' : 'rgba(109,93,246,0.06)' },
     '.cm-selectionBackground': { background: dark ? 'rgba(139,124,255,0.3)' : 'rgba(109,93,246,0.2)' },
   });

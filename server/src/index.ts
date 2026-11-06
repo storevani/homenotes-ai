@@ -581,6 +581,7 @@ app.get('/api/notes', requireAuth, (req, res) => {
   const q = String(req.query.q || '').trim();
   const tag = String(req.query.tag || '');
   const notebook = req.query.notebook_id ? Number(req.query.notebook_id) : null;
+  const unfiled = req.query.unfiled === '1';
   const filter = String(req.query.filter || ''); // favorites | pinned | trash | recent
   let notes: any[];
   if (q) {
@@ -596,7 +597,8 @@ app.get('/api/notes', requireAuth, (req, res) => {
   } else {
     let sql = `SELECT ${NOTE_LIST_COLUMNS} FROM notes n WHERE n.deleted_at IS NULL AND n.user_id=?`;
     const params: any[] = [a.user.id];
-    if (notebook !== null) { sql += ' AND n.notebook_id=?'; params.push(notebook); }
+    if (unfiled) sql += ' AND n.notebook_id IS NULL';
+    else if (notebook !== null) { sql += ' AND n.notebook_id=?'; params.push(notebook); }
     if (filter === 'favorites') sql += ' AND n.is_favorite=1';
     if (filter === 'pinned') sql += ' AND n.is_pinned=1';
     sql += ' ORDER BY n.is_pinned DESC, n.updated_at DESC LIMIT 200';
