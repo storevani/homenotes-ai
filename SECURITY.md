@@ -130,3 +130,11 @@
 ## Báo cáo lỗ hổng
 - Chưa có quy trình công khai; báo cho chủ repo (storevani) qua kênh riêng,
   không công khai PoC trước khi có bản sửa.
+
+## Hardening bổ sung (2026-11-05)
+
+- Google Drive OAuth dùng `state` ngẫu nhiên, một lần, hết hạn sau 10 phút; callback không phản chiếu lỗi thô vào HTML.
+- Homelab không nhận lệnh `ProxyCommand` tùy ý. Trường tương thích cũ chỉ nhận ProxyJump dạng `user@host[:port]` và được truyền bằng `ssh -J`.
+- Attachment được kiểm tra chữ ký file và extension; import chỉ nhận `.md`/`.txt` không chứa NUL.
+- Note update hỗ trợ `expected_revision`; revision cũ trả `409 NOTE_CONFLICT` thay vì ghi đè.
+- Lỗi 5xx trả thông báo chung; chi tiết chỉ ghi server log.

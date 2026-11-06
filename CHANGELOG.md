@@ -248,3 +248,16 @@
 ### Lưu ý
 - Mật khẩu Phase B dùng scrypt (tạm); Phase C chuyển Argon2id.
 - Git: commit LOCAL trên branch feature/phase-a-b; chưa push (gh chưa login).
+
+## Unreleased — hardening and performance
+
+- Added OAuth `state` validation and escaped Drive callback errors.
+- Replaced arbitrary SSH `ProxyCommand` execution with validated `ProxyJump`.
+- Added optimistic note revisions and serialized client saves to prevent stale overwrites.
+- Added attachment magic-byte checks and a separate Markdown import pipeline.
+- Fixed per-user tag counts, expired auth cleanup and rate-limit window reset.
+- Added DB indexes for sessions, challenges, notes, versions, attachments and backlinks.
+- Reduced note-list payloads and removed tag N+1 queries.
+- Upgraded Multer 2 and Archiver 8; pinned patched `minimatch`.
+- Added Docker build-context exclusions, reproducible installs, log rotation and graceful shutdown.
+- Lazy-loaded optional UI panels and added hardening regression tests.

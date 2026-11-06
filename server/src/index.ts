@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import archiver from 'archiver';
+import * as archiver from 'archiver';
 import multer from 'multer';
 import { db, row, all, ATTACH_DIR, DATA_DIR } from './db.js';
 import { hashPassword, verifyPassword, createSession, getSession, parseCookies, sha256 } from './auth.js';
@@ -23,11 +23,12 @@ import {
   OllamaProvider, OpenAICompatibleProvider, FakeProvider, checkOllama, checkOpenAI,
   buildProvider, type AIProvider, type AISettings, type ChatMessage,
 } from './ai.js';
-import { collectServer, type HLServer, type HLMetrics } from './homelab.js';
+import { collectServer, normalizeProxyJump, type HLServer, type HLMetrics } from './homelab.js';
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
 const app = express();
+if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '5mb' }));
 app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
@@ -35,6 +36,9 @@ app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff')
 // ---- helpers ----
 function log(msg: string, extra: Record<string, unknown> = {}) {
   console.log(JSON.stringify({ ts: new Date().toISOString(), msg, ...extra }));
+}
+function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>'"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' })[c]!);
 }
 function cookies(res: any, name: string, value: string, maxAge: number) {
   // Secure chỉ bật khi COOKIE_SECURE=1 (deploy sau HTTPS/Traefik). Mặc định TẮT:
@@ -60,18 +64,30 @@ function requireCsrf(req: any, res: any, next: any) {
 const loginFails = new Map<string, { count: number; until: number }>();
 function loginBlocked(key: string): boolean {
   const e = loginFails.get(key);
-  return !!e && e.count >= 5 && Date.now() < e.until;
+  if (e && Date.now() >= e.until) { loginFails.delete(key); return false; }
+  return !!e && e.count >= 5;
 }
 // 2FA-step rate limit: 5 failed attempts / 5 min per IP+user (in-memory, as in Phase B)
 const twoFaFails = new Map<string, { count: number; until: number }>();
 function twoFaBlocked(key: string): boolean {
   const e = twoFaFails.get(key);
-  return !!e && e.count >= 5 && Date.now() < e.until;
+  if (e && Date.now() >= e.until) { twoFaFails.delete(key); return false; }
+  return !!e && e.count >= 5;
 }
 function recordTwoFaFail(key: string) {
-  const e = twoFaFails.get(key) || { count: 0, until: Date.now() + 5 * 60 * 1000 };
+  const prev = twoFaFails.get(key);
+  const e = !prev || Date.now() >= prev.until ? { count: 0, until: Date.now() + 5 * 60 * 1000 } : prev;
   e.count += 1; e.until = Date.now() + 5 * 60 * 1000; twoFaFails.set(key, e);
 }
+function cleanupExpiredAuthRows() {
+  db.prepare("DELETE FROM sessions WHERE expires_at <= datetime('now')").run();
+  db.prepare("DELETE FROM totp_challenges WHERE expires_at <= datetime('now') OR used=1").run();
+  const now = Date.now();
+  for (const [key, rec] of loginFails) if (rec.until <= now) loginFails.delete(key);
+  for (const [key, rec] of twoFaFails) if (rec.until <= now) twoFaFails.delete(key);
+}
+cleanupExpiredAuthRows();
+setInterval(cleanupExpiredAuthRows, 60 * 60 * 1000).unref();
 // The first-created user is the admin for the require-2FA policy (single-household app).
 function isAdmin(userId: number): boolean {
   const first = row<{ id: number }>('SELECT id FROM users ORDER BY id ASC LIMIT 1');
@@ -116,13 +132,28 @@ function attachmentOf(userId: number, attId: number): any | undefined {
   return row<any>('SELECT a.* FROM attachments a JOIN notes n ON n.id=a.note_id WHERE a.id=? AND n.user_id=?', attId, userId);
 }
 function serializeNote(n: any) {
+  return { ...serializeNoteBase(n), tags: noteTags(n.id) };
+}
+function serializeNotes(notes: any[]): any[] {
+  if (notes.length === 0) return [];
+  const tagsByNote = new Map<number, string[]>();
+  const ids = notes.map((n) => Number(n.id));
+  const placeholders = ids.map(() => '?').join(',');
+  for (const r of all<{ note_id: number; name: string }>(`SELECT nt.note_id, t.name FROM note_tags nt JOIN tags t ON t.id=nt.tag_id WHERE nt.note_id IN (${placeholders}) ORDER BY t.name`, ...ids)) {
+    const names = tagsByNote.get(r.note_id) || [];
+    names.push(r.name);
+    tagsByNote.set(r.note_id, names);
+  }
+  return notes.map((n) => ({ ...serializeNoteBase(n), tags: tagsByNote.get(Number(n.id)) || [] }));
+}
+function serializeNoteBase(n: any) {
   let props: Record<string, unknown> = {};
   try { const p = JSON.parse(n.properties_json || '{}'); if (p && typeof p === 'object' && !Array.isArray(p)) props = p; } catch {}
   return {
-    ...n, is_pinned: !!n.is_pinned, is_favorite: !!n.is_favorite, tags: noteTags(n.id),
+    ...n, is_pinned: !!n.is_pinned, is_favorite: !!n.is_favorite,
     parent_note_id: n.parent_note_id ?? null, icon: n.icon ?? null,
     cover_attachment_id: n.cover_attachment_id ?? null, sort_order: n.sort_order ?? 0,
-    properties_json: props,
+    revision: Number(n.revision || 1), properties_json: props,
   };
 }
 function cleanTitle(t: unknown): string { return String(t ?? '').trim().slice(0, 200) || 'Untitled'; }
@@ -180,19 +211,36 @@ function noteParentChain(userId: number, noteId: number): { id: number; title: s
 }
 
 // ---- public ----
-app.get('/api/health', (_req, res) => res.json({ ok: true, version: APP_VERSION, db: 'sqlite' }));
+app.get('/api/health', (_req, res) => {
+  try {
+    row('SELECT 1 ok');
+    res.json({ ok: true, version: APP_VERSION, db: 'sqlite' });
+  } catch {
+    res.status(503).json({ ok: false, version: APP_VERSION, db: 'unavailable' });
+  }
+});
 app.get('/api/setup-status', (_req, res) => {
   const c = row<{ n: number }>('SELECT COUNT(*) n FROM users')!;
   res.json({ needsSetup: c.n === 0 });
 });
 app.post('/api/setup', async (req, res) => {
-  const c = row<{ n: number }>('SELECT COUNT(*) n FROM users')!;
-  if (c.n !== 0) return res.status(409).json({ error: 'setup already done' });
   const { username, password } = req.body || {};
   if (typeof username !== 'string' || username.trim().length < 3 || typeof password !== 'string' || password.length < 8)
     return res.status(400).json({ error: 'username >=3 chars, password >=8 chars required' });
-  const r = db.prepare('INSERT INTO users (username, password_hash) VALUES (?,?)').run(username.trim(), await hashPassword(password));
-  log('admin setup created', { userId: Number(r.lastInsertRowid) });
+  const passwordHash = await hashPassword(password);
+  let userId = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const c = row<{ n: number }>('SELECT COUNT(*) n FROM users')!;
+    if (c.n !== 0) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'setup already done' });
+    }
+    const r = db.prepare('INSERT INTO users (username, password_hash) VALUES (?,?)').run(username.trim(), passwordHash);
+    userId = Number(r.lastInsertRowid);
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+  log('admin setup created', { userId });
   res.json({ ok: true });
 });
 app.post('/api/login', async (req, res) => {
@@ -202,7 +250,8 @@ app.post('/api/login', async (req, res) => {
   const u = row<any>('SELECT * FROM users WHERE username=?', String(username || ''));
   const v = u ? await verifyPassword(String(password || ''), u.password_hash) : { ok: false, needsRehash: false };
   if (!u || !v.ok) {
-    const e = loginFails.get(key) || { count: 0, until: Date.now() + 5 * 60 * 1000 };
+    const prev = loginFails.get(key);
+    const e = !prev || Date.now() >= prev.until ? { count: 0, until: Date.now() + 5 * 60 * 1000 } : prev;
     e.count += 1; e.until = Date.now() + 5 * 60 * 1000; loginFails.set(key, e);
     return res.status(401).json({ error: 'invalid credentials' });
   }
@@ -519,6 +568,9 @@ app.post('/api/notes/from-template', requireAuth, requireCsrf, (req, res) => {
 });
 
 // ---- notes (scoped to the caller, v0.5) ----
+const NOTE_LIST_COLUMNS = `n.id, n.notebook_id, n.parent_note_id, n.title, substr(n.content,1,1000) content,
+  n.icon, n.cover_attachment_id, n.sort_order, n.properties_json, n.is_pinned, n.is_favorite,
+  n.deleted_at, n.user_id, n.revision, n.created_at, n.updated_at`;
 app.get('/api/notes', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
   const q = String(req.query.q || '').trim();
@@ -528,19 +580,19 @@ app.get('/api/notes', requireAuth, (req, res) => {
   let notes: any[];
   if (q) {
     const safe = q.replace(/["*]/g, ' ').split(/\s+/).filter(Boolean).map(t => `"${t}"`).join(' ');
-    notes = all(`SELECT n.* FROM notes n JOIN notes_fts f ON f.rowid=n.id WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=? ORDER BY n.updated_at DESC LIMIT 100`, safe, a.user.id);
+    notes = all(`SELECT ${NOTE_LIST_COLUMNS} FROM notes n JOIN notes_fts f ON f.rowid=n.id WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=? ORDER BY n.updated_at DESC LIMIT 100`, safe, a.user.id);
   } else if (filter === 'trash') {
-    notes = all('SELECT * FROM notes WHERE deleted_at IS NOT NULL AND user_id=? ORDER BY deleted_at DESC', a.user.id);
+    notes = all(`SELECT ${NOTE_LIST_COLUMNS} FROM notes n WHERE n.deleted_at IS NOT NULL AND n.user_id=? ORDER BY n.deleted_at DESC LIMIT 200`, a.user.id);
   } else {
-    let sql = 'SELECT * FROM notes WHERE deleted_at IS NULL AND user_id=?';
+    let sql = `SELECT ${NOTE_LIST_COLUMNS} FROM notes n WHERE n.deleted_at IS NULL AND n.user_id=?`;
     const params: any[] = [a.user.id];
-    if (notebook !== null) { sql += ' AND notebook_id=?'; params.push(notebook); }
-    if (filter === 'favorites') sql += ' AND is_favorite=1';
-    if (filter === 'pinned') sql += ' AND is_pinned=1';
-    sql += ' ORDER BY is_pinned DESC, updated_at DESC LIMIT 200';
+    if (notebook !== null) { sql += ' AND n.notebook_id=?'; params.push(notebook); }
+    if (filter === 'favorites') sql += ' AND n.is_favorite=1';
+    if (filter === 'pinned') sql += ' AND n.is_pinned=1';
+    sql += ' ORDER BY n.is_pinned DESC, n.updated_at DESC LIMIT 200';
     notes = all(sql, ...params);
   }
-  let out = notes.map(serializeNote);
+  let out = serializeNotes(notes);
   if (tag) out = out.filter(n => n.tags.includes(tag));
   res.json(out);
 });
@@ -561,9 +613,9 @@ app.get('/api/notes/:id/ancestors', requireAuth, (req, res) => {
 });
 app.get('/api/tags', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
-  res.json(all(`SELECT t.name, COUNT(nt.note_id) count FROM tags t
-    LEFT JOIN note_tags nt ON nt.tag_id=t.id LEFT JOIN notes n ON n.id=nt.note_id AND n.user_id=?
-    GROUP BY t.id ORDER BY t.name`, a.user.id));
+  res.json(all(`SELECT t.name, COUNT(n.id) count FROM tags t
+    JOIN note_tags nt ON nt.tag_id=t.id JOIN notes n ON n.id=nt.note_id
+    WHERE n.user_id=? GROUP BY t.id ORDER BY t.name`, a.user.id));
 });
 app.post('/api/notes', requireAuth, requireCsrf, (req, res) => {
   const a = (req as any).auth as Authed;
@@ -598,6 +650,10 @@ app.put('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
   const id = Number(req.params.id);
   const old = noteOf(a.user.id, id);
   if (!old) return res.status(404).json({ error: 'not found' });
+  const expectedRevision = req.body?.expected_revision;
+  if (expectedRevision !== undefined && (!Number.isInteger(expectedRevision) || Number(expectedRevision) !== Number(old.revision || 1))) {
+    return res.status(409).json({ error: 'note changed in another tab or device', code: 'NOTE_CONFLICT', current: serializeNote(old) });
+  }
   let nbId = req.body?.notebook_id !== undefined ? req.body.notebook_id : old.notebook_id;
   if (nbId !== null && nbId !== undefined && !notebookOf(a.user.id, nbId)) return res.status(400).json({ error: 'notebook not found' });
   // Nested pages: re-parenting is cycle-safe, the parent must exist and not
@@ -634,7 +690,7 @@ app.put('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
   db.exec('BEGIN');
   try {
     if (content !== old.content || title !== old.title) db.prepare('INSERT INTO note_versions (note_id, title, content) VALUES (?,?,?)').run(id, old.title, old.content);
-    db.prepare(`UPDATE notes SET notebook_id=?, parent_note_id=?, title=?, content=?, icon=?, cover_attachment_id=?, sort_order=?, properties_json=?, is_pinned=?, is_favorite=?, updated_at=datetime('now') WHERE id=?`)
+    db.prepare(`UPDATE notes SET notebook_id=?, parent_note_id=?, title=?, content=?, icon=?, cover_attachment_id=?, sort_order=?, properties_json=?, is_pinned=?, is_favorite=?, revision=revision+1, updated_at=datetime('now') WHERE id=?`)
       .run(nbId, parentId, title, content, icon, coverId, sortOrder, propsJson,
         req.body?.is_pinned !== undefined ? (req.body.is_pinned ? 1 : 0) : old.is_pinned,
         req.body?.is_favorite !== undefined ? (req.body.is_favorite ? 1 : 0) : old.is_favorite, id);
@@ -756,7 +812,7 @@ app.post('/api/notes/:id/versions/:vid/restore', requireAuth, requireCsrf, (req,
   if (!v) return res.status(404).json({ error: 'not found' });
   const old = row<any>('SELECT * FROM notes WHERE id=?', id)!;
   db.prepare('INSERT INTO note_versions (note_id, title, content) VALUES (?,?,?)').run(old.id, old.title, old.content);
-  db.prepare(`UPDATE notes SET title=?, content=?, updated_at=datetime('now') WHERE id=?`).run(v.title, v.content, old.id);
+  db.prepare(`UPDATE notes SET title=?, content=?, revision=revision+1, updated_at=datetime('now') WHERE id=?`).run(v.title, v.content, old.id);
   refreshBacklinks(old.id, v.content, a.user.id);
   res.json(serializeNote(row('SELECT * FROM notes WHERE id=?', old.id)));
 });
@@ -767,14 +823,28 @@ app.get('/api/notes/:id/backlinks', requireAuth, (req, res) => {
 });
 
 // ---- attachments ----
-const ALLOWED = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain', 'text/markdown']);
-const upload = multer({ storage: multer.diskStorage({ destination: ATTACH_DIR, filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}-${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`) }), limits: { fileSize: 10 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, ALLOWED.has(file.mimetype)) });
-app.post('/api/notes/:id/attachments', requireAuth, requireCsrf, upload.single('file'), (req, res) => {
+function detectedAttachmentType(filePath: string, originalName: string): string | null {
+  const data = fs.readFileSync(filePath);
+  const ext = path.extname(originalName).toLowerCase();
+  if (data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return ext === '.png' ? 'image/png' : null;
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return ['.jpg', '.jpeg'].includes(ext) ? 'image/jpeg' : null;
+  if (['GIF87a', 'GIF89a'].includes(data.subarray(0, 6).toString('ascii'))) return ext === '.gif' ? 'image/gif' : null;
+  if (data.subarray(0, 4).toString('ascii') === 'RIFF' && data.subarray(8, 12).toString('ascii') === 'WEBP') return ext === '.webp' ? 'image/webp' : null;
+  if (data.subarray(0, 5).toString('ascii') === '%PDF-') return ext === '.pdf' ? 'application/pdf' : null;
+  if (['.txt', '.md'].includes(ext) && !data.includes(0)) return ext === '.md' ? 'text/markdown' : 'text/plain';
+  return null;
+}
+const attachmentUpload = multer({ storage: multer.diskStorage({ destination: ATTACH_DIR, filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}-${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`) }), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+const importUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+app.post('/api/notes/:id/attachments', requireAuth, requireCsrf, attachmentUpload.single('file'), (req, res) => {
   const a = (req as any).auth as Authed;
   const noteId = Number(req.params.id);
-  if (!noteOf(a.user.id, noteId)) return res.status(404).json({ error: 'note not found' });
-  const f = (req as any).file; if (!f) return res.status(400).json({ error: 'file type not allowed (png/jpg/gif/webp/pdf/txt/md, max 10MB)' });
-  const r = db.prepare('INSERT INTO attachments (note_id, stored_name, original_name, mime, size) VALUES (?,?,?,?,?)').run(noteId, f.filename, f.originalname, f.mimetype, f.size);
+  const f = (req as any).file;
+  if (!f) return res.status(400).json({ error: 'file required (png/jpg/gif/webp/pdf/txt/md, max 10MB)' });
+  if (!noteOf(a.user.id, noteId)) { try { fs.unlinkSync(f.path); } catch {} return res.status(404).json({ error: 'note not found' }); }
+  const mime = detectedAttachmentType(f.path, f.originalname);
+  if (!mime) { try { fs.unlinkSync(f.path); } catch {} return res.status(400).json({ error: 'file content or extension is not allowed' }); }
+  const r = db.prepare('INSERT INTO attachments (note_id, stored_name, original_name, mime, size) VALUES (?,?,?,?,?)').run(noteId, f.filename, path.basename(f.originalname).slice(0, 255), mime, f.size);
   res.status(201).json(row('SELECT * FROM attachments WHERE id=?', Number(r.lastInsertRowid)));
 });
 app.get('/api/notes/:id/attachments', requireAuth, (req, res) => {
@@ -799,10 +869,12 @@ app.delete('/api/attachments/:id', requireAuth, requireCsrf, (req, res) => {
 });
 
 // ---- import / export ----
-app.post('/api/import', requireAuth, requireCsrf, upload.single('file'), (req, res) => {
+app.post('/api/import', requireAuth, requireCsrf, importUpload.single('file'), (req, res) => {
   const a = (req as any).auth as Authed;
   const f = (req as any).file; if (!f) return res.status(400).json({ error: 'only .md/.txt files' });
-  const content = fs.readFileSync(f.path, 'utf8'); fs.unlinkSync(f.path);
+  const ext = path.extname(f.originalname).toLowerCase();
+  if (!['.md', '.txt'].includes(ext) || f.buffer.includes(0)) return res.status(400).json({ error: 'only valid .md/.txt files' });
+  const content = f.buffer.toString('utf8');
   const title = path.basename(f.originalname).replace(/\.(md|txt)$/i, '') || 'Imported';
   const r = db.prepare('INSERT INTO notes (title, content, user_id) VALUES (?,?,?)').run(title.slice(0, 200), content, a.user.id);
   const id = Number(r.lastInsertRowid); refreshBacklinks(id, content, a.user.id);
@@ -825,7 +897,7 @@ app.get('/api/export/zip', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
   const notes = all<any>('SELECT * FROM notes WHERE deleted_at IS NULL AND user_id=?', a.user.id);
   res.setHeader('Content-Disposition', 'attachment; filename="homenotes-export.zip"');
-  const archive = archiver('zip', { zlib: { level: 9 } });
+  const archive = new (archiver as any).ZipArchive({ zlib: { level: 9 } });
   archive.pipe(res);
   for (const n of notes) {
     archive.append(`# ${n.title}\n\n${n.content}\n`, { name: `${n.id}-${String(n.title).replace(/[^a-zA-Z0-9-_]+/g, '_').slice(0, 60)}.md` });
@@ -1123,6 +1195,14 @@ app.post('/api/backup/auto-key/clear', requireAuth, requireAdmin, requireCsrf, (
 });
 
 // ---- Google Drive (Phase D: adapter implemented, NOT tested live) ----
+const driveAuthStates = new Map<string, { userId: number; redirectUri: string; expiresAt: number }>();
+function createDriveAuthState(userId: number, redirectUri: string): string {
+  const state = crypto.randomBytes(32).toString('base64url');
+  const now = Date.now();
+  for (const [key, rec] of driveAuthStates) if (rec.expiresAt <= now) driveAuthStates.delete(key);
+  driveAuthStates.set(state, { userId, redirectUri, expiresAt: now + 10 * 60 * 1000 });
+  return state;
+}
 app.get('/api/drive/status', requireAuth, requireAdmin, (_req, res) => {
   const tokens = getDriveTokens();
   res.json({
@@ -1144,21 +1224,29 @@ app.post('/api/drive/setup', requireAuth, requireAdmin, requireCsrf, (req, res) 
 app.get('/api/drive/auth-url', requireAuth, requireAdmin, (req, res) => {
   const client = getDriveClient();
   if (!client) return res.status(400).json({ error: 'drive client not configured — save OAuth client ID/secret first' });
-  res.json({ url: driveAuthUrl(client.clientId, driveRedirectUri(req)) });
+  const redirectUri = driveRedirectUri(req);
+  const state = createDriveAuthState((req as any).auth.user.id, redirectUri);
+  res.json({ url: driveAuthUrl(client.clientId, redirectUri, state) });
 });
 app.get('/api/drive/callback', async (req, res) => {
   const code = String(req.query.code || '');
   const error = String(req.query.error || '');
-  if (error || !code) return res.status(400).send(`<p>Google Drive authorization failed: ${error || 'missing code'}</p><p><a href="/">Về HomeNotes</a></p>`);
+  const state = String(req.query.state || '');
+  const stateRec = driveAuthStates.get(state);
+  if (state) driveAuthStates.delete(state);
+  if (!stateRec || stateRec.expiresAt <= Date.now() || !isAdmin(stateRec.userId))
+    return res.status(400).send('<p>Google Drive authorization state không hợp lệ hoặc đã hết hạn.</p><p><a href="/">Về HomeNotes</a></p>');
+  if (error || !code) return res.status(400).send(`<p>Google Drive authorization failed: ${escapeHtml(error || 'missing code')}</p><p><a href="/">Về HomeNotes</a></p>`);
   const client = getDriveClient();
   if (!client) return res.status(400).send('<p>Drive client chưa được cấu hình.</p><p><a href="/">Về HomeNotes</a></p>');
   try {
-    const tokens = await exchangeDriveCode(client.clientId, client.clientSecret, code, driveRedirectUri(req));
+    const tokens = await exchangeDriveCode(client.clientId, client.clientSecret, code, stateRec.redirectUri);
     saveDriveTokens(tokens);
     res.send('<p>Đã kết nối Google Drive. Bạn có thể đóng tab này và quay lại HomeNotes → Backup &amp; Restore.</p><script>setTimeout(()=>window.close(), 1500)</script>');
   } catch (e: any) {
     setSetting('drive_status', 'error');
-    res.status(500).send(`<p>Kết nối Drive thất bại: ${String(e?.message || e)}</p><p><a href="/">Về HomeNotes</a></p>`);
+    log('drive oauth callback failed', { message: String(e?.message || e).slice(0, 200) });
+    res.status(500).send('<p>Kết nối Drive thất bại. Kiểm tra cấu hình OAuth rồi thử lại.</p><p><a href="/">Về HomeNotes</a></p>');
   }
 });
 app.post('/api/drive/disconnect', requireAuth, requireAdmin, requireCsrf, (_req, res) => {
@@ -1432,21 +1520,35 @@ function serializeHLServer(s: any) {
   }
   return { ...s, status: { collected: !!st, ok, metrics, error, collectedAt } };
 }
+function cleanSshUser(value: unknown): string {
+  const user = String(value ?? 'muse-agent').trim();
+  if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}$/.test(user)) throw new Error('SSH user không hợp lệ');
+  return user;
+}
+function cleanSshHost(value: unknown): string {
+  const host = String(value ?? '').trim();
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,199}$/.test(host)) throw new Error('SSH host không hợp lệ');
+  return host;
+}
 app.get('/api/homelab/servers', requireAuth, requireAdmin, (_req, res) => {
   res.json(all('SELECT * FROM hl_servers ORDER BY name').map(serializeHLServer));
 });
 app.post('/api/homelab/servers', requireAuth, requireAdmin, requireCsrf, (req, res) => {
   const b = req.body || {};
   const name = String(b.name || '').trim().slice(0, 100);
-  const host = String(b.host || '').trim().slice(0, 200);
+  let host: string;
+  let sshUser: string;
+  let proxyJump: string | null;
+  try { host = cleanSshHost(b.host); sshUser = cleanSshUser(b.sshUser); proxyJump = normalizeProxyJump(b.proxyCommand); }
+  catch (e: any) { return res.status(400).json({ error: e.message }); }
   if (!name || !host) return res.status(400).json({ error: 'name và host là bắt buộc' });
   const port = Number(b.port ?? 22);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return res.status(400).json({ error: 'port phải là 1..65535' });
   const role = ['server', 'docker', 'proxy', 'camera', 'router', 'other'].includes(String(b.role)) ? String(b.role) : 'server';
   const r = db.prepare('INSERT INTO hl_servers (name, role, host, port, ssh_user, identity_file, proxy_command, services, notes) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run(name, role, host, port, String(b.sshUser || 'muse-agent').slice(0, 64),
+    .run(name, role, host, port, sshUser,
       String(b.identityFile || '').trim().slice(0, 300) || null,
-      String(b.proxyCommand || '').trim().slice(0, 500) || null,
+      proxyJump,
       String(b.services || '').trim().slice(0, 300),
       String(b.notes || '').trim().slice(0, 2000));
   res.status(201).json(serializeHLServer(row('SELECT * FROM hl_servers WHERE id=?', Number(r.lastInsertRowid))));
@@ -1458,15 +1560,23 @@ app.put('/api/homelab/servers/:id', requireAuth, requireAdmin, requireCsrf, (req
   const b = req.body || {};
   const port = b.port !== undefined ? Number(b.port) : cur.port;
   if (!Number.isInteger(port) || port < 1 || port > 65535) return res.status(400).json({ error: 'port phải là 1..65535' });
+  let host: string;
+  let sshUser: string;
+  let proxyJump: string | null;
+  try {
+    host = cleanSshHost(b.host ?? cur.host);
+    sshUser = cleanSshUser(b.sshUser ?? cur.ssh_user);
+    proxyJump = b.proxyCommand !== undefined ? normalizeProxyJump(b.proxyCommand) : normalizeProxyJump(cur.proxy_command);
+  } catch (e: any) { return res.status(400).json({ error: e.message }); }
   db.prepare(`UPDATE hl_servers SET name=?, role=?, host=?, port=?, ssh_user=?, identity_file=?, proxy_command=?, services=?, notes=?, updated_at=datetime('now') WHERE id=?`)
     .run(
       String(b.name ?? cur.name).trim().slice(0, 100) || cur.name,
       ['server', 'docker', 'proxy', 'camera', 'router', 'other'].includes(String(b.role)) ? String(b.role) : cur.role,
-      String(b.host ?? cur.host).trim().slice(0, 200) || cur.host,
+      host,
       port,
-      String(b.sshUser ?? cur.ssh_user).slice(0, 64) || cur.ssh_user,
+      sshUser,
       b.identityFile !== undefined ? (String(b.identityFile).trim().slice(0, 300) || null) : cur.identity_file,
-      b.proxyCommand !== undefined ? (String(b.proxyCommand).trim().slice(0, 500) || null) : cur.proxy_command,
+      proxyJump,
       String(b.services ?? cur.services).trim().slice(0, 300),
       String(b.notes ?? cur.notes).trim().slice(0, 2000),
       id);
@@ -1586,7 +1696,25 @@ if (fs.existsSync(CLIENT)) {
 }
 app.use((err: any, _req: any, res: any, _next: any) => {
   log('error', { message: String(err?.message || err) });
-  res.status(err?.status || 500).json({ error: err?.message || 'server error' });
+  if (err instanceof multer.MulterError) {
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'file too large' : 'invalid upload';
+    return res.status(400).json({ error: message });
+  }
+  const status = Number(err?.status);
+  if (status >= 400 && status < 500) return res.status(status).json({ error: 'bad request' });
+  res.status(500).json({ error: 'server error' });
 });
 
-app.listen(PORT, HOST, () => { log('listening', { host: HOST, port: PORT, dataDir: DATA_DIR }); scheduleBackup(); });
+const server = app.listen(PORT, HOST, () => { log('listening', { host: HOST, port: PORT, dataDir: DATA_DIR }); scheduleBackup(); });
+function shutdown(signal: string) {
+  log('shutdown requested', { signal });
+  if (backupTimer) clearTimeout(backupTimer);
+  server.close(() => {
+    try { db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
+    try { db.close(); } catch {}
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 15_000).unref();
+}
+process.once('SIGTERM', () => shutdown('SIGTERM'));
+process.once('SIGINT', () => shutdown('SIGINT'));

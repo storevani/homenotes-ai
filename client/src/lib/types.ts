@@ -2,6 +2,7 @@ export type Note = {
   id: number; notebook_id: number | null; parent_note_id: number | null;
   title: string; content: string; icon: string | null; cover_attachment_id: number | null;
   sort_order: number; properties_json: Record<string, unknown>;
+  revision: number;
   is_pinned: boolean; is_favorite: boolean; deleted_at: string | null;
   created_at: string; updated_at: string; tags: string[];
 };

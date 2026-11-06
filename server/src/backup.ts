@@ -33,7 +33,7 @@ export const BACKUP_FORMAT = 1;
 // properties_json, note_templates). Phase E's migration uses 5 for its own
 // tables (ai_chats/ai_messages/hl_*); the merged CURRENT_SCHEMA_VERSION
 // stays >= both. Backups with a newer schemaVersion than this are rejected.
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 7;
 export const BACKUP_MAGIC = 'HNB1';
 export const BACKUP_EXT = '.hnbak';
 export const BACKUP_DIR = path.join(DATA_DIR, 'backups');
@@ -371,7 +371,7 @@ export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
     ins('notebooks', ['id', 'title', 'parent_id', 'user_id', 'created_at', 'updated_at'], d.notebooks);
     // New columns default safely for pre-schema-6 backups (rows without
     // them): nested-page fields are null, sort_order 0, properties '{}'.
-    ins('notes', ['id', 'notebook_id', 'parent_note_id', 'title', 'content', 'icon', 'cover_attachment_id', 'sort_order', 'properties_json', 'is_pinned', 'is_favorite', 'deleted_at', 'user_id', 'created_at', 'updated_at'], d.notes, { sort_order: 0, properties_json: '{}' });
+    ins('notes', ['id', 'notebook_id', 'parent_note_id', 'title', 'content', 'icon', 'cover_attachment_id', 'sort_order', 'properties_json', 'is_pinned', 'is_favorite', 'deleted_at', 'user_id', 'revision', 'created_at', 'updated_at'], d.notes, { sort_order: 0, properties_json: '{}', revision: 1 });
     // Templates: only present in schema-6+ backups (see the conditional
     // DELETE above); ins() no-ops on undefined for old backups.
     ins('note_templates', ['id', 'title', 'icon', 'content', 'created_at'], d.templates);

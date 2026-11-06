@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules
+dist
+dist-client
+dist-server
+data
+*.db
+*.db-*
+*.sqlite
+*.hnbak
+*.log
+docs/TEST-REPORT*.md

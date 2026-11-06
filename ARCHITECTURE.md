@@ -169,3 +169,10 @@ nên chứa cả migration 004 (Phase D: bảng `backups` + settings backup).
   proxy210 khi có transport SSH tới đó (chưa cấu hình).
 - Phase F (chưa bắt đầu): deploy docker220 (cần phê duyệt riêng), Traefik
   routing, hardening TOTP secret at-rest, rate limit bền vững trong SQLite.
+
+## Hardening schema 007
+
+- `notes.revision` hỗ trợ optimistic concurrency; client autosave gửi `expected_revision`.
+- Index mới bao phủ session token/expiry, TOTP challenge, note list, note tags, versions, attachments và backlinks.
+- OAuth Drive state lưu ngắn hạn trong memory; restart làm flow đang mở hết hạn an toàn.
+- Homelab `proxy_command` được giữ để tương thích schema nhưng mang ý nghĩa ProxyJump đã validation, không còn thực thi shell tùy ý.

@@ -318,6 +318,27 @@ CREATE INDEX IF NOT EXISTS idx_notes_parent ON notes(parent_note_id);`);
   } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
 }
 
+// Migration 007: optimistic note revisions plus indexes used on every request.
+// SQLite does not create indexes automatically for foreign-key columns.
+function migrate007() {
+  db.exec('BEGIN');
+  try {
+    if (!hasColumn('notes', 'revision')) db.exec('ALTER TABLE notes ADD COLUMN revision INTEGER NOT NULL DEFAULT 1');
+    db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_totp_challenges_hash ON totp_challenges(challenge_hash);
+CREATE INDEX IF NOT EXISTS idx_totp_challenges_expires ON totp_challenges(expires_at);
+CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id, used);
+CREATE INDEX IF NOT EXISTS idx_notes_user_live_updated ON notes(user_id, deleted_at, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notes_user_notebook ON notes(user_id, notebook_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_note_tags_tag ON note_tags(tag_id, note_id);
+CREATE INDEX IF NOT EXISTS idx_note_versions_note ON note_versions(note_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_attachments_note ON attachments(note_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_backlinks_target ON backlinks(target_note_id, source_note_id);`);
+    db.exec('COMMIT');
+  } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
+}
+
 export function migrate() {
   const current = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
   if (current < 1) {
@@ -347,6 +368,11 @@ export function migrate() {
     migrate006();
     const cur = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
     db.exec(`PRAGMA user_version = ${Math.max(cur, 6)};`);
+  }
+  const latest = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
+  if (latest < 7 || !hasColumn('notes', 'revision')) {
+    migrate007();
+    db.exec('PRAGMA user_version = 7;');
   }
 }
 migrate();
