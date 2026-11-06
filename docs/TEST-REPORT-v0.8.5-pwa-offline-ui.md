@@ -35,6 +35,7 @@ Date: 2026-11-06
   - Note list/editor breakpoints remain intact.
   - Sidebar no longer renders page trees below notebooks.
   - Notes without notebook appear under `Chưa phân loại` with count.
+  - Middle note list exposes a notebook selector for use while the sidebar is hidden.
   - Tags and advanced tools are collapsed by default.
 - Pixel/screenshot interaction test: NOT AVAILABLE on this workstation session.
   - Orca computer-use returned `permission_denied` because no active Linux desktop session (`XDG_RUNTIME_DIR` and DBus unavailable).

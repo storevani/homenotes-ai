@@ -1,10 +1,11 @@
-import { Pin, Star, SearchX, Trash2, PanelLeftClose } from 'lucide-react';
-import type { Note } from '../lib/types';
+import { Pin, Star, SearchX, Trash2, PanelLeftClose, Folder } from 'lucide-react';
+import type { Note, Notebook } from '../lib/types';
 import { fmtRelative, plainPreview } from '../lib/types';
 import { SkeletonList, EmptyState } from './ui';
 
-export default function NoteList({ notes, loading, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse }: {
+export default function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse }: {
   notes: Note[]; loading: boolean; selectedId: number | null; onSelect: (n: Note) => void; filterLabel: string;
+  notebooks: Notebook[]; notebookFilter: number | 'unfiled' | null; onSelectNotebook: (id: number | 'unfiled' | null) => void;
   sort: 'updated' | 'created' | 'title'; setSort: (s: 'updated' | 'created' | 'title') => void;
   onCreateNote: () => void; onTogglePin: (n: Note) => void; onToggleFav: (n: Note) => void; onTrash: (n: Note) => void;
   width: number; onCollapse: () => void;
@@ -12,6 +13,19 @@ export default function NoteList({ notes, loading, selectedId, onSelect, filterL
   return (
     <section className="w-full lg:w-[var(--nl-w)] shrink-0 flex flex-col bg-surface border-r border-line overflow-hidden" style={{ ['--nl-w' as any]: `${width}px` }}>
       <div className="px-4 pt-4 pb-3 border-b border-line/80 shrink-0">
+        <label className="flex items-center gap-2 mb-3" aria-label="Chọn notebook để xem">
+          <Folder size={15} className="shrink-0 text-muted" />
+          <select value={notebookFilter === null ? 'all' : String(notebookFilter)}
+            onChange={event => {
+              const value = event.target.value;
+              onSelectNotebook(value === 'all' ? null : value === 'unfiled' ? 'unfiled' : Number(value));
+            }}
+            className="w-full min-w-0 min-h-[34px] rounded-[10px] border border-line bg-bg px-2.5 text-sm font-medium text-ink focus:border-accent focus:outline-none">
+            <option value="all">Tất cả notebook</option>
+            <option value="unfiled">Chưa phân loại</option>
+            {notebooks.map(notebook => <option key={notebook.id} value={notebook.id}>{notebook.title}</option>)}
+          </select>
+        </label>
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold truncate">{filterLabel}</h2>
           <div className="flex items-center gap-1 shrink-0">
