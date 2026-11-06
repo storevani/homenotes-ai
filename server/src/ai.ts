@@ -259,6 +259,10 @@ export function fakeReply(userText: string): string {
     const errLine = body.split('\n').find((l) => /error|fail|exception|timeout/i.test(l)) || 'không thấy dòng lỗi rõ ràng';
     return `Phân tích log: phát hiện vấn đề ở dòng: "${errLine.trim().slice(0, 200)}". Gợi ý: kiểm tra lại dòng này và các dòng xung quanh.`;
   }
+  if (t.includes('[ACTION:compose]')) {
+    const description = (t.split('[ACTION:compose]')[1] || '').trim();
+    return `# Nội dung được tạo\n\n${description}\n\n- [ ] Hoàn thiện thông tin\n- [ ] Kiểm tra và xác nhận`;
+  }
   // Chat / RAG: echo the cited sources block back so tests can assert
   // citations are present in the reply.
   const src = t.match(/\[SOURCES\]([\s\S]*?)\[\/SOURCES\]/);

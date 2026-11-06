@@ -711,6 +711,7 @@ export default function App() {
     const content = mode === 'replace' ? text : (draft.content ? draft.content.replace(/\s+$/, '') + '\n\n' + text : text);
     setDraft({ ...draft, content });
     setDirty(true);
+    if (noteEditorMode === 'block') setBlockKey(key => key + 1);
   }
   async function trashNote(n: Note) {
     if (selected?.id === n.id) await flushPendingSave();
@@ -865,7 +866,9 @@ export default function App() {
       </div>
 
       <Suspense fallback={null}>
-      {aiOpen && <AIPanel open onClose={() => setAiOpen(false)} note={selected} notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />}
+      {aiOpen && <AIPanel open onClose={() => setAiOpen(false)}
+        note={selected ? { ...selected, title: draft.title, content: draft.content } : null}
+        notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />}
 
       {paletteOpen && <CommandPalette open onClose={() => setPaletteOpen(false)}
         onSelectNote={(n, query) => { selectNoteById(n.id, query); }} onCreateNote={createNote}

@@ -51,8 +51,12 @@ assert.match(sidebar, /hn-sidebar-group/, 'secondary sidebar sections must be co
 const app = readFileSync(resolve('client/src/App.tsx'), 'utf8');
 assert.match(app, /mobileOpen=\{sidebarOpen\}/, 'mobile sidebar wiring must remain available');
 assert.match(app, /hidden xl:contents/, 'responsive note-list breakpoint must remain available');
+assert.match(app, /noteEditorMode === 'block'\) setBlockKey/, 'AI insert must refresh the block editor');
+assert.match(app, /title: draft\.title, content: draft\.content/, 'AI actions must receive the current editor draft');
 const noteList = readFileSync(resolve('client/src/components/NoteList.tsx'), 'utf8');
 assert.match(noteList, /Chọn notebook để xem/, 'middle note list must expose notebook selection');
 assert.match(noteList, /Chưa phân loại/, 'middle notebook selection must expose unfiled notes');
+const aiPanel = readFileSync(resolve('client/src/components/AIPanel.tsx'), 'utf8');
+assert.match(aiPanel, /Tạo nội dung theo mô tả/, 'AI panel must expose description-based content generation');
 
 console.log('PWA/OFFLINE PASS');

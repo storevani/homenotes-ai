@@ -1419,7 +1419,7 @@ function ragSearch(userId: number, query: string, limit = 5): { id: number; titl
     return all<any>(`SELECT n.id, n.title, n.content FROM notes n JOIN notes_fts f ON f.rowid=n.id WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=? ORDER BY rank LIMIT ?`, orQuery, userId, limit);
   } catch { return []; }
 }
-const AI_ACTIONS = ['summarize', 'spellcheck', 'rewrite', 'translate', 'checklist', 'log'] as const;
+const AI_ACTIONS = ['summarize', 'spellcheck', 'rewrite', 'translate', 'checklist', 'log', 'compose'] as const;
 type AIAction = (typeof AI_ACTIONS)[number];
 function actionPrompt(action: AIAction, title: string, body: string, targetLang?: string): string {
   const head = (t: string) => t + '\n\n';
@@ -1438,6 +1438,8 @@ function actionPrompt(action: AIAction, title: string, body: string, targetLang?
       return head('Trích xuất các việc cần làm từ ghi chú sau thành checklist Markdown (mỗi dòng "- [ ] ...").') + `[ACTION:checklist]\n[NOTE:${title}]\n${body}`;
     case 'log':
       return head('Phân tích log sau, tóm tắt lỗi chính và gợi ý khắc phục, bằng tiếng Việt.') + `[ACTION:log]\n${body}`;
+    case 'compose':
+      return head('Tạo nội dung Markdown hoàn chỉnh theo mô tả sau. Nếu người dùng yêu cầu biểu mẫu, hãy tạo cấu trúc rõ ràng với tiêu đề, trường điền, bảng hoặc checklist phù hợp. Không giải thích quá trình; chỉ trả về nội dung cuối cùng để chèn vào ghi chú.') + `[ACTION:compose]\n${body}`;
   }
 }
 
@@ -1491,11 +1493,16 @@ app.post('/api/ai/run', requireAuth, requireCsrf, async (req, res) => {
   if (action === 'log') {
     body = String(b.text || '').slice(0, 20000);
     if (!body.trim()) return res.status(400).json({ error: 'chưa có log để phân tích' });
+  } else if (action === 'compose') {
+    body = String(b.text || '').trim().slice(0, 8000);
+    if (!body) return res.status(400).json({ error: 'chưa có mô tả nội dung cần tạo' });
+    const n = b.noteId ? noteOf(a.user.id, Number(b.noteId)) : null;
+    title = n?.title || 'Nội dung mới';
   } else {
     const n = noteOf(a.user.id, Number(b.noteId));
     if (!n) return res.status(404).json({ error: 'not found' });
     title = n.title;
-    body = n.content;
+    body = typeof b.text === 'string' ? b.text.slice(0, 50000) : n.content;
     if (!body.trim() && action !== 'translate') return res.status(400).json({ error: 'ghi chú trống' });
   }
   let provider: AIProvider;

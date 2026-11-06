@@ -18,7 +18,7 @@ import { api, apiGet, apiPost, apiDel, getCsrf } from '../lib/api';
 import type { Note } from '../lib/types';
 import { Modal, PrimaryButton, GhostButton, Field, inputCls } from './ui';
 
-type AIAction = 'summarize' | 'spellcheck' | 'rewrite' | 'translate' | 'checklist' | 'log';
+type AIAction = 'summarize' | 'spellcheck' | 'rewrite' | 'translate' | 'checklist' | 'log' | 'compose';
 type ChatMode = 'current' | 'selected' | 'search';
 
 interface AIConfig {
@@ -36,6 +36,7 @@ const ACTIONS: { id: AIAction; label: string; desc: string; icon: React.ReactNod
   { id: 'translate', label: 'Dịch Việt ↔ Anh', desc: 'Dịch toàn bộ ghi chú', icon: <Languages size={15} /> },
   { id: 'checklist', label: 'Tạo checklist', desc: 'Trích việc cần làm từ ghi chú', icon: <ListChecks size={15} /> },
   { id: 'log', label: 'Phân tích log', desc: 'Dán log vào, AI tóm tắt lỗi', icon: <Bug size={15} /> },
+  { id: 'compose', label: 'Tạo theo mô tả', desc: 'Tạo biểu mẫu hoặc nội dung Markdown', icon: <MessageSquare size={15} /> },
 ];
 
 export default function AIPanel({ open, onClose, note, notes, onInsertResult, toast }: {
@@ -48,6 +49,7 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
   const [cfgErr, setCfgErr] = useState('');
   const [pending, setPending] = useState<{ action: AIAction; targetLang?: string; chars: number; label: string } | null>(null);
   const [logText, setLogText] = useState('');
+  const [composePrompt, setComposePrompt] = useState('');
   const [translateDir, setTranslateDir] = useState<'en' | 'vi'>('en');
   const [result, setResult] = useState<{ action: AIAction; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -82,6 +84,12 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
 
   function requestAction(action: AIAction) {
     setErr(''); setResult(null);
+    if (action === 'compose') {
+      if (!note) { setErr('Hãy mở ghi chú muốn chèn nội dung trước.'); return; }
+      if (!composePrompt.trim()) { setErr('Hãy nhập mô tả nội dung hoặc biểu mẫu cần tạo.'); return; }
+      setPending({ action, chars: composePrompt.trim().length, label: 'Tạo nội dung theo mô tả' });
+      return;
+    }
     if (action === 'log') {
       if (!logText.trim()) { setErr('Hãy dán log cần phân tích vào ô bên trên.'); return; }
       setPending({ action, chars: logText.length, label: 'Phân tích log' });
@@ -97,7 +105,8 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
     try {
       const body: any = { action: pending.action };
       if (pending.action === 'log') body.text = logText;
-      else body.noteId = note?.id;
+      else if (pending.action === 'compose') { body.text = composePrompt.trim(); body.noteId = note?.id; }
+      else { body.noteId = note?.id; body.text = note?.content; }
       if (pending.targetLang) body.targetLang = pending.targetLang;
       const r = await apiPost('/api/ai/run', body);
       setResult({ action: pending.action, text: r.result });
@@ -196,8 +205,21 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
       <div className="flex-1 overflow-y-auto px-4 pb-4">
         {tab === 'actions' && (
           <div className="space-y-3 pt-2">
+            <div className="rounded-[12px] border border-accent/30 bg-accentsoft/30 p-3 space-y-2">
+              <div>
+                <p className="text-sm font-semibold">Tạo nội dung theo mô tả</p>
+                <p className="text-xs text-muted mt-0.5">Ví dụ: “Tạo biểu mẫu bàn giao server có checklist, người phụ trách và ngày hoàn thành”.</p>
+              </div>
+              <textarea value={composePrompt} onChange={event => setComposePrompt(event.target.value)} rows={4} maxLength={8000}
+                placeholder="Mô tả nội dung, biểu mẫu, bảng hoặc checklist bạn muốn AI tạo…"
+                className={`${inputCls} min-h-[104px] resize-y`} />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-faint">{composePrompt.length.toLocaleString('vi-VN')}/8.000 ký tự</span>
+                <PrimaryButton onClick={() => requestAction('compose')} disabled={busy || !composePrompt.trim()}>Tạo nội dung</PrimaryButton>
+              </div>
+            </div>
             <div className="grid grid-cols-2 gap-2">
-              {ACTIONS.map(a => (
+              {ACTIONS.filter(action => action.id !== 'compose').map(a => (
                 <button key={a.id} type="button" disabled={busy} onClick={() => requestAction(a.id)}
                   className="flex flex-col items-start gap-1 rounded-[12px] border border-line bg-bg px-3 py-3 text-left hover:border-accent/50 disabled:opacity-50">
                   <span className="text-accent">{a.icon}</span>
@@ -221,7 +243,7 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
                 <p className="text-sm font-medium">Gửi tới AI?</p>
                 <p className="text-sm text-muted leading-relaxed">
                   Thao tác <b>{pending.label}</b> sẽ gửi <b>{pending.chars.toLocaleString('vi-VN')} ký tự</b>
-                  {note && pending.action !== 'log' ? <> từ ghi chú “{note.title}”</> : ' log đã dán'}
+                  {pending.action === 'compose' ? ' từ mô tả bạn vừa nhập' : note && pending.action !== 'log' ? <> từ ghi chú “{note.title}”</> : ' log đã dán'}
                   {' '}tới <b>{providerLabel}</b>.
                   {isRemote && ' Đây là provider remote — nội dung sẽ rời khỏi server.'}
                 </p>
@@ -239,7 +261,7 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
                 <pre className="whitespace-pre-wrap text-sm leading-relaxed max-h-[40vh] overflow-y-auto">{result.text}</pre>
                 <div className="flex flex-wrap gap-2">
                   <PrimaryButton onClick={() => { onInsertResult(result.text, 'append'); setResult(null); toast('Đã chèn kết quả vào cuối ghi chú'); }}>Chèn vào note</PrimaryButton>
-                  {(result.action === 'rewrite' || result.action === 'spellcheck') && (
+                  {(result.action === 'rewrite' || result.action === 'spellcheck' || result.action === 'compose') && (
                     <GhostButton onClick={() => { onInsertResult(result.text, 'replace'); setResult(null); toast('Đã thay nội dung ghi chú bằng kết quả AI'); }}>Thay nội dung note</GhostButton>
                   )}
                   <GhostButton onClick={async () => { try { await navigator.clipboard.writeText(result.text); toast('Đã sao chép'); } catch { toast('Không sao chép được', 'err'); } }}>Sao chép</GhostButton>
