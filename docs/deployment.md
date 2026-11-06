@@ -18,6 +18,7 @@ For remote Traefik routing, set:
 
 ```env
 BIND_ADDRESS=192.168.99.220
+HOST_PORT=3020
 PORT=3000
 TRUST_PROXY=1
 COOKIE_SECURE=1
