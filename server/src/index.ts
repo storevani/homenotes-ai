@@ -31,7 +31,13 @@ const app = express();
 if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '5mb' }));
-app.use((req, res, next) => { res.setHeader('X-Content-Type-Options', 'nosniff'); next(); });
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 
 // ---- helpers ----
 function log(msg: string, extra: Record<string, unknown> = {}) {
@@ -1632,6 +1638,12 @@ function cleanSshUser(value: unknown): string {
   if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}$/.test(user)) throw new Error('SSH user không hợp lệ');
   return user;
 }
+function cleanSshIdentityFile(value: unknown): string | null {
+  const file = String(value ?? '').trim().slice(0, 300);
+  if (!file) return null;
+  if (file.startsWith('-') || /[\r\n\0]/.test(file)) throw new Error('identity file không hợp lệ');
+  return file;
+}
 function cleanSshHost(value: unknown): string {
   const host = String(value ?? '').trim();
   if (!/^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,199}$/.test(host)) throw new Error('SSH host không hợp lệ');
@@ -1646,7 +1658,8 @@ app.post('/api/homelab/servers', requireAuth, requireAdmin, requireCsrf, (req, r
   let host: string;
   let sshUser: string;
   let proxyJump: string | null;
-  try { host = cleanSshHost(b.host); sshUser = cleanSshUser(b.sshUser); proxyJump = normalizeProxyJump(b.proxyCommand); }
+  let identityFile: string | null;
+  try { host = cleanSshHost(b.host); sshUser = cleanSshUser(b.sshUser); proxyJump = normalizeProxyJump(b.proxyCommand); identityFile = cleanSshIdentityFile(b.identityFile); }
   catch (e: any) { return res.status(400).json({ error: e.message }); }
   if (!name || !host) return res.status(400).json({ error: 'name và host là bắt buộc' });
   const port = Number(b.port ?? 22);
@@ -1654,7 +1667,7 @@ app.post('/api/homelab/servers', requireAuth, requireAdmin, requireCsrf, (req, r
   const role = ['server', 'docker', 'proxy', 'camera', 'router', 'other'].includes(String(b.role)) ? String(b.role) : 'server';
   const r = db.prepare('INSERT INTO hl_servers (name, role, host, port, ssh_user, identity_file, proxy_command, services, notes) VALUES (?,?,?,?,?,?,?,?,?)')
     .run(name, role, host, port, sshUser,
-      String(b.identityFile || '').trim().slice(0, 300) || null,
+      identityFile,
       proxyJump,
       String(b.services || '').trim().slice(0, 300),
       String(b.notes || '').trim().slice(0, 2000));
@@ -1670,10 +1683,12 @@ app.put('/api/homelab/servers/:id', requireAuth, requireAdmin, requireCsrf, (req
   let host: string;
   let sshUser: string;
   let proxyJump: string | null;
+  let identityFile: string | null;
   try {
     host = cleanSshHost(b.host ?? cur.host);
     sshUser = cleanSshUser(b.sshUser ?? cur.ssh_user);
     proxyJump = b.proxyCommand !== undefined ? normalizeProxyJump(b.proxyCommand) : normalizeProxyJump(cur.proxy_command);
+    identityFile = b.identityFile !== undefined ? cleanSshIdentityFile(b.identityFile) : cur.identity_file;
   } catch (e: any) { return res.status(400).json({ error: e.message }); }
   db.prepare(`UPDATE hl_servers SET name=?, role=?, host=?, port=?, ssh_user=?, identity_file=?, proxy_command=?, services=?, notes=?, updated_at=datetime('now') WHERE id=?`)
     .run(
@@ -1682,7 +1697,7 @@ app.put('/api/homelab/servers/:id', requireAuth, requireAdmin, requireCsrf, (req
       host,
       port,
       sshUser,
-      b.identityFile !== undefined ? (String(b.identityFile).trim().slice(0, 300) || null) : cur.identity_file,
+      identityFile,
       proxyJump,
       String(b.services ?? cur.services).trim().slice(0, 300),
       String(b.notes ?? cur.notes).trim().slice(0, 2000),
