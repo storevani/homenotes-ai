@@ -91,6 +91,13 @@ button, a, input, select, textarea { transition: background-color 0.18s ease, bo
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [role="button"]:focus-visible {
   outline: 2px solid var(--hn-accent); outline-offset: 1px;
 }
+.hn-search-hit {
+  background: color-mix(in srgb, #facc15 72%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, #ca8a04 28%, transparent);
+}
 @keyframes hn-fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes hn-scale-in { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
 @keyframes hn-shimmer { from { background-position: -200px 0; } to { background-position: 200px 0; } }

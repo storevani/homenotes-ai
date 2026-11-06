@@ -4,6 +4,7 @@ import { EditorView, keymap } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
 import { closeBrackets } from '@codemirror/autocomplete';
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+import { findSearchMatch } from '../lib/search';
 
 export type EditorHandle = {
   focus: () => void;
@@ -24,7 +25,7 @@ function themeFor(dark: boolean) {
   });
 }
 
-const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean }>(function Editor({ value, onChange, dark }, ref) {
+const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null }>(function Editor({ value, onChange, dark, searchRequest }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeComp = useRef(new Compartment());
@@ -90,6 +91,18 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
       lastEmittedRef.current = value;
     }
   }, [value]);
+
+  useEffect(() => {
+    const v = viewRef.current;
+    if (!v || !searchRequest?.query) return;
+    const match = findSearchMatch(v.state.doc.toString(), searchRequest.query);
+    if (!match) return;
+    v.dispatch({
+      selection: { anchor: match.from, head: match.to },
+      effects: EditorView.scrollIntoView(match.from, { y: 'center' }),
+    });
+    v.focus();
+  }, [searchRequest?.query, searchRequest?.nonce, value]);
 
   useImperativeHandle(ref, () => {
     const scrollCursorIntoView = (v: EditorView) => {

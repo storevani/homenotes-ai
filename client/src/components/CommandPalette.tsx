@@ -7,22 +7,34 @@ import { plainPreview } from '../lib/types';
 type Item = { kind: 'action' | 'note' | 'notebook'; id: string; title: string; hint: string; run: () => void };
 
 export default function CommandPalette({ open, onClose, onSelectNote, onCreateNote, onGoFilter, onGoNotebook, onSetTheme, onOpenSecurity, notebooks }: {
-  open: boolean; onClose: () => void; onSelectNote: (n: Note) => void; onCreateNote: () => void;
+  open: boolean; onClose: () => void; onSelectNote: (n: Note, query: string) => void; onCreateNote: () => void;
   onGoFilter: (f: '' | 'recent' | 'favorites' | 'pinned' | 'trash') => void; onGoNotebook: (id: number | null) => void;
   onSetTheme: (t: string) => void; onOpenSecurity: () => void; notebooks: Notebook[];
 }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Note[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState(false);
   const [idx, setIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => { if (open) { setQ(''); setResults([]); setIdx(0); inputRef.current?.focus(); } }, [open ]);
+  useEffect(() => { if (open) { setQ(''); setResults([]); setSearching(false); setSearchError(false); setIdx(0); inputRef.current?.focus(); } }, [open ]);
   useEffect(() => {
-    if (!open || !q.trim()) { setResults([]); return; }
+    if (!open || !q.trim()) { setResults([]); setSearching(false); setSearchError(false); return; }
+    let cancelled = false;
+    setSearching(true);
+    setSearchError(false);
     const t = setTimeout(async () => {
-      try { const data = await apiGet('/api/notes?q=' + encodeURIComponent(q.trim())); setResults(data.slice(0, 8)); setIdx(0); } catch { setResults([]); }
+      try {
+        const data = await apiGet('/api/notes?q=' + encodeURIComponent(q.trim()));
+        if (!cancelled) { setResults(data.slice(0, 8)); setIdx(0); }
+      } catch {
+        if (!cancelled) { setResults([]); setSearchError(true); }
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
     }, 250);
-    return () => clearTimeout(t);
+    return () => { cancelled = true; clearTimeout(t); };
   }, [q, open]);
 
   if (!open) return null;
@@ -43,8 +55,8 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
     run: () => { onGoNotebook(nb.id); onClose(); },
   }));
   const noteItems: Item[] = results.map(n => ({
-    kind: 'note', id: 'note-' + n.id, title: n.title, hint: plainPreview(n.content, 60),
-    run: () => { onSelectNote(n); onClose(); },
+    kind: 'note', id: 'note-' + n.id, title: n.title, hint: plainPreview(n.search_snippet || n.content, 90),
+    run: () => { onSelectNote(n, q.trim()); onClose(); },
   }));
   const all: Item[] = q.trim()
     ? [...noteItems, ...actions.filter(a => a.title.toLowerCase().includes(q.toLowerCase())), ...nbItems.filter(a => a.title.toLowerCase().includes(q.toLowerCase()))]
@@ -78,8 +90,12 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
             }} />
           <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><X size={16} /></button>
         </div>
-        <div className="max-h-[55vh] overflow-y-auto p-2">
-          {all.length === 0 ? (
+        <div className="max-h-[55vh] overflow-y-auto p-2" aria-live="polite">
+          {searchError ? (
+            <p className="text-sm text-danger px-3 py-6 text-center">Không tìm kiếm được. Vui lòng thử lại.</p>
+          ) : searching && all.length === 0 ? (
+            <p className="text-sm text-muted px-3 py-6 text-center">Đang tìm kiếm…</p>
+          ) : all.length === 0 ? (
             <p className="text-sm text-muted px-3 py-6 text-center">Không tìm thấy gì cho “{q}”.</p>
           ) : all.map((it, i) => (
             <button key={it.id} type="button" onMouseEnter={() => setIdx(i)} onClick={() => it.run()}

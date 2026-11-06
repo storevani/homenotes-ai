@@ -5,6 +5,7 @@ export type Note = {
   revision: number;
   is_pinned: boolean; is_favorite: boolean; deleted_at: string | null;
   created_at: string; updated_at: string; tags: string[];
+  search_snippet?: string;
 };
 export type Notebook = { id: number; title: string; parent_id: number | null };
 // Lightweight tree payload (GET /api/notes/tree): everything the sidebar

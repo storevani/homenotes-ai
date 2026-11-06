@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, lazy, Suspense } from 'react';
 import {
   Star, Pin, Trash2, RotateCcw, Paperclip, History, Download, Clock, Link2, PenLine,
   Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff, Sparkles,
-  ImagePlus, LayoutTemplate, ImageOff,
+  ImagePlus, LayoutTemplate, ImageOff, Search, X,
 } from 'lucide-react';
 import type { Note, Notebook, ViewMode, SaveState, Ancestor } from '../lib/types';
 import { fmtDateTime, countWords } from '../lib/types';
@@ -26,7 +26,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
   onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI,
   ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate,
-  editorMode, onSetEditorMode, blockKey }: {
+  editorMode, onSetEditorMode, blockKey, searchRequest, onClearSearch }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
   setDirty: (b: boolean) => void; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
@@ -41,6 +41,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   onSetCover: (f: File) => void; onClearCover: () => void; onSaveAsTemplate: () => void;
   editorMode: 'source' | 'block'; onSetEditorMode: (m: 'source' | 'block') => void;
   blockKey: number;
+  searchRequest: { query: string; nonce: number } | null; onClearSearch: () => void;
 }) {
   const editorRef = useRef<EditorHandle | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -210,6 +211,18 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
         </div>
       )}
 
+      {searchRequest && (
+        <div className="shrink-0 flex items-center gap-2 border-b border-line bg-accentsoft/55 px-3 sm:px-5 py-2 text-xs">
+          <Search size={14} className="text-accentink shrink-0" />
+          <span className="text-muted">Đang hiển thị kết quả cho</span>
+          <strong className="truncate">“{searchRequest.query}”</strong>
+          <button type="button" onClick={onClearSearch} aria-label="Xóa đánh dấu tìm kiếm"
+            className="ml-auto min-w-[28px] min-h-[28px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover hover:text-ink">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
       {/* Body */}
       <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
         <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
@@ -219,17 +232,19 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
                 <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted py-10">Đang mở Block Editor…</div>}>
                   <BlockEditor key={`${note.id}:${blockKey}`} markdown={draft.content} noteId={note.id}
                     onChange={md => { setDraft({ ...draft, content: md }); setDirty(true); }}
-                    onUploadImage={onUploadAttachment} />
+                    onUploadImage={onUploadAttachment} searchRequest={searchRequest} />
                 </Suspense>
               ) : (
-                <Editor ref={editorRef} value={draft.content} dark={dark} onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
+                <Editor ref={editorRef} value={draft.content} dark={dark} searchRequest={searchRequest}
+                  onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
               )}
             </div>
           )}
           {showPreview && (
             <div className={`${editorMode !== 'block' && view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
               {/* In block mode, task checkboxes toggle inside the editor itself. */}
-              <MarkdownPreview html={html} dark={dark} attachments={attachments} onToggleTask={editorMode === 'block' ? () => {} : onToggleTask} />
+              <MarkdownPreview html={html} dark={dark} attachments={attachments} searchRequest={searchRequest}
+                onToggleTask={editorMode === 'block' ? () => {} : onToggleTask} />
               {backlinks.length > 0 && (
                 <div className="border-t border-line bg-surface px-5 py-3 shrink-0">
                   <h3 className="font-semibold text-sm flex gap-1.5 items-center"><Link2 size={15} /> Backlinks</h3>

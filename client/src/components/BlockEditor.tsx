@@ -17,6 +17,7 @@ import {
   Toggle,
   type UnsupportedWarning,
 } from '../lib/blockEditor';
+import { findSearchMatch } from '../lib/search';
 import { api, apiGet } from '../lib/api';
 
 // Toggle node view (v0.8.1): the native <details> cannot be opened by
@@ -61,10 +62,11 @@ const AI_ACTIONS = [
   { id: 'checklist', label: 'Tạo checklist từ ghi chú' },
 ];
 
-export default function BlockEditor({ markdown, noteId, onChange, onUploadImage }: {
+export default function BlockEditor({ markdown, noteId, onChange, onUploadImage, searchRequest }: {
   markdown: string; noteId: number;
   onChange: (md: string) => void;
   onUploadImage: (f: File) => Promise<any>;
+  searchRequest?: { query: string; nonce: number } | null;
 }) {
   const fmRef = useRef<string | null>(null);
   const suppressRef = useRef(false);
@@ -198,6 +200,20 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
     editor.commands.setContent(body, { contentType: 'markdown' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
+
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || !searchRequest?.query) return;
+    let selection: { from: number; to: number } | null = null;
+    editor.state.doc.descendants((node, pos) => {
+      if (selection || !node.isText || !node.text) return;
+      const match = findSearchMatch(node.text, searchRequest.query);
+      if (match) selection = { from: pos + match.from, to: pos + match.to };
+    });
+    if (!selection) return;
+    editor.commands.setTextSelection(selection);
+    editor.commands.focus();
+    editor.view.dispatch(editor.view.state.tr.scrollIntoView());
+  }, [editor, searchRequest?.query, searchRequest?.nonce]);
 
   // AI availability probe (Phase E endpoint; absent on older servers).
   // NOTE: unknown GET paths fall through to the SPA index.html with HTTP

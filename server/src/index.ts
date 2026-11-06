@@ -131,6 +131,11 @@ function notebookOf(userId: number, notebookId: number): any | undefined {
 function attachmentOf(userId: number, attId: number): any | undefined {
   return row<any>('SELECT a.* FROM attachments a JOIN notes n ON n.id=a.note_id WHERE a.id=? AND n.user_id=?', attId, userId);
 }
+function buildFtsPrefixQuery(value: string): string {
+  return (value.match(/[\p{L}\p{N}_]+/gu) || [])
+    .map((token) => `"${token.replace(/"/g, '""')}"*`)
+    .join(' ');
+}
 function serializeNote(n: any) {
   return { ...serializeNoteBase(n), tags: noteTags(n.id) };
 }
@@ -579,8 +584,13 @@ app.get('/api/notes', requireAuth, (req, res) => {
   const filter = String(req.query.filter || ''); // favorites | pinned | trash | recent
   let notes: any[];
   if (q) {
-    const safe = q.replace(/["*]/g, ' ').split(/\s+/).filter(Boolean).map(t => `"${t}"`).join(' ');
-    notes = all(`SELECT ${NOTE_LIST_COLUMNS} FROM notes n JOIN notes_fts f ON f.rowid=n.id WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=? ORDER BY n.updated_at DESC LIMIT 100`, safe, a.user.id);
+    const ftsQuery = buildFtsPrefixQuery(q);
+    notes = ftsQuery
+      ? all(`SELECT ${NOTE_LIST_COLUMNS}, snippet(notes_fts, -1, '', '', ' … ', 24) search_snippet
+          FROM notes n JOIN notes_fts f ON f.rowid=n.id
+          WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=?
+          ORDER BY n.updated_at DESC LIMIT 100`, ftsQuery, a.user.id)
+      : [];
   } else if (filter === 'trash') {
     notes = all(`SELECT ${NOTE_LIST_COLUMNS} FROM notes n WHERE n.deleted_at IS NOT NULL AND n.user_id=? ORDER BY n.deleted_at DESC LIMIT 200`, a.user.id);
   } else {
@@ -836,6 +846,10 @@ function detectedAttachmentType(filePath: string, originalName: string): string 
 }
 const attachmentUpload = multer({ storage: multer.diskStorage({ destination: ATTACH_DIR, filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}-${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`) }), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
 const importUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } });
+const folderImportUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1000, fields: 2, fieldSize: 2 * 1024 * 1024 },
+});
 app.post('/api/notes/:id/attachments', requireAuth, requireCsrf, attachmentUpload.single('file'), (req, res) => {
   const a = (req as any).auth as Authed;
   const noteId = Number(req.params.id);
@@ -879,6 +893,90 @@ app.post('/api/import', requireAuth, requireCsrf, importUpload.single('file'), (
   const r = db.prepare('INSERT INTO notes (title, content, user_id) VALUES (?,?,?)').run(title.slice(0, 200), content, a.user.id);
   const id = Number(r.lastInsertRowid); refreshBacklinks(id, content, a.user.id);
   res.status(201).json(serializeNote(row('SELECT * FROM notes WHERE id=?', id)));
+});
+app.post('/api/import/folder', requireAuth, requireCsrf, (req, res, next) => {
+  const contentLength = Number(req.headers['content-length'] || 0);
+  if (contentLength > 100 * 1024 * 1024) return res.status(413).json({ error: 'folder import exceeds 100MB' });
+  folderImportUpload.array('files', 1000)(req, res, (uploadError) => {
+    if (uploadError) return next(uploadError);
+    const a = (req as any).auth as Authed;
+    const files = ((req as any).files || []) as Express.Multer.File[];
+    if (files.length === 0) return res.status(400).json({ error: 'at least one Markdown file is required' });
+
+    let rawPaths: unknown;
+    try { rawPaths = JSON.parse(String(req.body?.paths || '[]')); }
+    catch { return res.status(400).json({ error: 'invalid folder paths' }); }
+    if (!Array.isArray(rawPaths) || rawPaths.length !== files.length) return res.status(400).json({ error: 'folder paths do not match uploaded files' });
+
+    const entries: { file: Express.Multer.File; parts: string[]; content: string }[] = [];
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    for (let i = 0; i < files.length; i++) {
+      const rawPath = String(rawPaths[i] || '').replace(/\\/g, '/');
+      if (!rawPath || rawPath.startsWith('/') || rawPath.includes('\0') || rawPath.length > 1200) return res.status(400).json({ error: 'invalid relative path' });
+      const parts = rawPath.split('/');
+      if (parts.length < 2 || parts.some(part => !part || part === '.' || part === '..')) return res.status(400).json({ error: 'invalid relative path' });
+      if (path.posix.extname(parts.at(-1)!).toLowerCase() !== '.md' || files[i].buffer.includes(0)) return res.status(400).json({ error: 'only valid UTF-8 .md files are allowed' });
+      let content: string;
+      try { content = decoder.decode(files[i].buffer); }
+      catch { return res.status(400).json({ error: 'only valid UTF-8 .md files are allowed' }); }
+      entries.push({ file: files[i], parts, content });
+    }
+
+    const firstRoot = entries[0].parts[0];
+    if (!entries.every(entry => entry.parts[0] === firstRoot)) return res.status(400).json({ error: 'all files must come from one selected folder' });
+
+    let rootTitle = cleanTitle(firstRoot);
+    const baseTitle = rootTitle;
+    let suffix = 2;
+    while (row('SELECT id FROM notebooks WHERE user_id=? AND parent_id IS NULL AND title=?', a.user.id, rootTitle)) {
+      const suffixText = ` (${suffix++})`;
+      rootTitle = `${baseTitle.slice(0, 200 - suffixText.length)}${suffixText}`;
+    }
+
+    const notebookByPath = new Map<string, number>();
+    const createdNotes: { id: number; content: string }[] = [];
+    let rootNotebookId = 0;
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      const root = db.prepare('INSERT INTO notebooks (title, parent_id, user_id) VALUES (?,NULL,?)').run(rootTitle, a.user.id);
+      rootNotebookId = Number(root.lastInsertRowid);
+      notebookByPath.set(firstRoot, rootNotebookId);
+
+      for (const entry of entries.sort((left, right) => left.parts.join('/').localeCompare(right.parts.join('/'), 'vi'))) {
+        let parentId = rootNotebookId;
+        let currentPath = firstRoot;
+        for (const segment of entry.parts.slice(1, -1)) {
+          currentPath += `/${segment}`;
+          const knownId = notebookByPath.get(currentPath);
+          if (knownId) { parentId = knownId; continue; }
+          const inserted = db.prepare('INSERT INTO notebooks (title, parent_id, user_id) VALUES (?,?,?)')
+            .run(cleanTitle(segment), parentId, a.user.id);
+          parentId = Number(inserted.lastInsertRowid);
+          notebookByPath.set(currentPath, parentId);
+        }
+        const fileName = entry.parts.at(-1)!;
+        const title = cleanTitle(fileName.slice(0, -path.posix.extname(fileName).length));
+        const sortOrder = nextSortOrder(a.user.id, parentId, null);
+        const inserted = db.prepare('INSERT INTO notes (notebook_id, title, content, sort_order, user_id) VALUES (?,?,?,?,?)')
+          .run(parentId, title, entry.content, sortOrder, a.user.id);
+        createdNotes.push({ id: Number(inserted.lastInsertRowid), content: entry.content });
+      }
+      for (const note of createdNotes) refreshBacklinks(note.id, note.content, a.user.id);
+      db.exec('COMMIT');
+    } catch (error) {
+      try { db.exec('ROLLBACK'); } catch {}
+      return next(error);
+    }
+
+    const firstNote = createdNotes.length ? serializeNote(row('SELECT * FROM notes WHERE id=?', createdNotes[0].id)) : null;
+    res.status(201).json({
+      rootNotebookId,
+      rootTitle,
+      notebooksCreated: notebookByPath.size,
+      notesCreated: createdNotes.length,
+      firstNote,
+    });
+  });
 });
 app.get('/api/notes/:id/export', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;

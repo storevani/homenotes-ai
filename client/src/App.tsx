@@ -19,6 +19,7 @@ const TemplatesModal = lazy(() => import('./components/TemplatesModal'));
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 type ConfirmKind = { type: 'delete-note' } | { type: 'delete-notebook'; nb: Notebook } | { type: 'disable-2fa' } | { type: 'logout-all' } | null;
+type SearchTarget = { noteId: number; query: string; nonce: number };
 
 function useTheme() {
   const [theme, setTheme] = useState<string>(() => localStorage.getItem('hn-theme') || 'system');
@@ -77,6 +78,7 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' }>({ msg: '', kind: 'ok' });
   const [notesLoading, setNotesLoading] = useState(true);
   const [versions, setVersions] = useState<any[]>([]);
@@ -121,6 +123,7 @@ export default function App() {
   const [editorMode, setEditorMode] = useState<'source' | 'block'>(() => (localStorage.getItem('hn-editor-mode') as 'source' | 'block') || 'block');
   const [blockKey, setBlockKey] = useState(0);
   const [importWarning, setImportWarning] = useState<{ file: File; diff: string } | null>(null);
+  const [folderImportBusy, setFolderImportBusy] = useState(false);
   const saveTimer = useRef<any>(null);
   const toastTimer = useRef<any>(null);
   const saveSeq = useRef(0);
@@ -394,11 +397,13 @@ export default function App() {
     } catch (err: any) { toastMsg('Không tạo được ghi chú: ' + err.message, 'err'); }
   }
   // AppFlowy workspace: nested pages, templates, icon/cover.
-  async function selectNoteById(id: number) {
+  async function selectNoteById(id: number, searchQuery = '') {
     await flushPendingSave();
     try {
       const n = await apiGet(`/api/notes/${id}`);
       setSelected(n);
+      const query = searchQuery.trim();
+      setSearchTarget(query ? { noteId: id, query, nonce: Date.now() } : null);
       setSidebarOpen(false);
       try { localStorage.setItem('hn-selected-id', String(id)); } catch {}
     }
@@ -492,6 +497,34 @@ export default function App() {
     await flushPendingSave();
     try { const n = await api('/api/import', { method: 'POST', body: fd }); await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã import Markdown'); }
     catch (e: any) { toastMsg('Import lỗi: ' + e.message, 'err'); }
+  }
+  async function importMdFolder(fileList: FileList) {
+    const selectedFiles = Array.from(fileList);
+    const markdownFiles = selectedFiles.filter(file => /\.md$/i.test(file.name) && !!(file as any).webkitRelativePath);
+    if (markdownFiles.length === 0) { toastMsg('Thư mục không có file Markdown (.md)', 'err'); return; }
+    if (markdownFiles.length > 1000) { toastMsg('Tối đa 1.000 file Markdown mỗi lần import', 'err'); return; }
+    const totalBytes = markdownFiles.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > 95 * 1024 * 1024) { toastMsg('Thư mục Markdown vượt giới hạn 95MB', 'err'); return; }
+    if (markdownFiles.some(file => file.size > 5 * 1024 * 1024)) { toastMsg('Mỗi file Markdown phải nhỏ hơn 5MB', 'err'); return; }
+
+    const paths = markdownFiles.map(file => String((file as any).webkitRelativePath || file.name));
+    const form = new FormData();
+    markdownFiles.forEach(file => form.append('files', file, file.name));
+    form.append('paths', JSON.stringify(paths));
+    await flushPendingSave();
+    setFolderImportBusy(true);
+    toastMsg(`Đang import ${markdownFiles.length} file Markdown…`);
+    try {
+      const result = await api('/api/import/folder', { method: 'POST', body: form });
+      setFilter(''); setTagFilter(''); setNotebookFilter(result.rootNotebookId); setMainView('notes');
+      await Promise.all([loadAll(), loadTree()]);
+      if (result.firstNote) setSelected(result.firstNote);
+      toastMsg(`Đã import ${result.notesCreated} ghi chú vào ${result.notebooksCreated} notebook`);
+    } catch (e: any) {
+      toastMsg('Import thư mục lỗi: ' + e.message, 'err');
+    } finally {
+      setFolderImportBusy(false);
+    }
   }
   async function toggleNoteFlag(n: Note, field: 'is_pinned' | 'is_favorite') {
     try {
@@ -610,6 +643,7 @@ export default function App() {
               newNotebook={newNotebook} setNewNotebook={setNewNotebook} onCreateNotebook={createNotebook}
               filter={filter} setFilter={setFilter} tags={tags} tagFilter={tagFilter} setTagFilter={setTagFilter}
               onCreateNote={createNote} onOpenSecurity={openSecurity} onImport={importMd}
+              onImportFolder={importMdFolder} folderImportBusy={folderImportBusy}
               user={user} onLogout={doLogout} mobileOpen={sidebarOpen} onCloseMobile={() => setSidebarOpen(false)} collapsed={sidebarCollapsed}
               width={sidebarCollapsed ? 68 : sidebarWidth}
               onRenameNotebook={nb => setRenameNb({ nb, title: nb.title })}
@@ -677,7 +711,8 @@ export default function App() {
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
-            editorMode={noteEditorMode} onSetEditorMode={setNoteEditorMode} blockKey={blockKey} />
+            editorMode={noteEditorMode} onSetEditorMode={setNoteEditorMode} blockKey={blockKey}
+            searchRequest={searchTarget?.noteId === selected?.id ? searchTarget : null} onClearSearch={() => setSearchTarget(null)} />
         </div>
           </>
         )}
@@ -687,7 +722,7 @@ export default function App() {
       {aiOpen && <AIPanel open onClose={() => setAiOpen(false)} note={selected} notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />}
 
       {paletteOpen && <CommandPalette open onClose={() => setPaletteOpen(false)}
-        onSelectNote={n => { selectNoteById(n.id); }} onCreateNote={createNote}
+        onSelectNote={(n, query) => { selectNoteById(n.id, query); }} onCreateNote={createNote}
         onGoFilter={f => { setFilter(f); setNotebookFilter(null); }}
         onGoNotebook={id => { setNotebookFilter(id); setFilter(''); }}
         onSetTheme={setTheme} onOpenSecurity={openSecurity} notebooks={notebooks} />}

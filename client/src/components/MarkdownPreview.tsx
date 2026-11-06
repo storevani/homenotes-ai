@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { fmtFileSize } from '../lib/types';
+import { searchCandidates } from '../lib/search';
 
 let mermaidModule: Promise<typeof import('mermaid')> | null = null;
 function loadMermaid() {
@@ -22,8 +23,9 @@ function fileKindLabel(mime: string, name: string): string {
   return 'File';
 }
 
-export default function MarkdownPreview({ html, dark, attachments = [], onToggleTask }: {
+export default function MarkdownPreview({ html, dark, attachments = [], onToggleTask, searchRequest }: {
   html: string; dark: boolean; attachments?: AttachmentMeta[]; onToggleTask?: (index: number) => void;
+  searchRequest?: { query: string; nonce: number } | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
@@ -125,6 +127,60 @@ export default function MarkdownPreview({ html, dark, attachments = [], onToggle
     }, 50);
     return () => clearTimeout(t);
   }, [html, dark]);
+
+  useEffect(() => {
+    const root = ref.current;
+    if (!root || !searchRequest?.query) return;
+    const candidates = searchCandidates(searchRequest.query).map(value => ({
+      value,
+      lower: value.toLocaleLowerCase('vi-VN'),
+    }));
+    if (candidates.length === 0) return;
+
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const textNodes: Text[] = [];
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      const parent = node.parentElement;
+      if (node.data.trim() && parent && !parent.closest('button, script, style, .code-copy-btn')) textNodes.push(node);
+    }
+
+    let firstHit: HTMLElement | null = null;
+    for (const node of textNodes) {
+      const text = node.data;
+      const lower = text.toLocaleLowerCase('vi-VN');
+      let cursor = 0;
+      let changed = false;
+      const fragment = document.createDocumentFragment();
+      while (cursor < text.length) {
+        let next: { index: number; length: number } | null = null;
+        for (const candidate of candidates) {
+          const index = lower.indexOf(candidate.lower, cursor);
+          if (index >= 0 && (!next || index < next.index || (index === next.index && candidate.value.length > next.length))) {
+            next = { index, length: candidate.value.length };
+          }
+        }
+        if (!next) break;
+        changed = true;
+        if (next.index > cursor) fragment.append(text.slice(cursor, next.index));
+        const mark = document.createElement('mark');
+        mark.className = 'hn-search-hit';
+        mark.textContent = text.slice(next.index, next.index + next.length);
+        fragment.append(mark);
+        if (!firstHit) firstHit = mark;
+        cursor = next.index + next.length;
+      }
+      if (!changed) continue;
+      if (cursor < text.length) fragment.append(text.slice(cursor));
+      node.replaceWith(fragment);
+    }
+    firstHit?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+
+    return () => {
+      root.querySelectorAll('mark.hn-search-hit').forEach(mark => mark.replaceWith(document.createTextNode(mark.textContent || '')));
+      root.normalize();
+    };
+  }, [html, searchRequest?.query, searchRequest?.nonce]);
 
   return (
     <div ref={ref} className="flex-1 overflow-auto bg-surface">

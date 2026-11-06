@@ -95,6 +95,10 @@ check(restoredVersion.status === 200 && restoredVersion.body.title === 'Docker M
 
 const search = await req('/api/notes?q=Production');
 check(search.status === 200 && search.body.some((item) => item.id === parent.body.id), 'full-text search');
+const prefixSearch = await req('/api/notes?q=Prod');
+check(prefixSearch.status === 200 && prefixSearch.body.some((item) => item.id === parent.body.id && typeof item.search_snippet === 'string'), 'full-text search supports partial words and returns match context');
+const punctuationSearch = await req('/api/notes?q=%2F%2F%2F');
+check(punctuationSearch.status === 200 && Array.isArray(punctuationSearch.body), 'full-text search handles punctuation-only queries');
 const tagFilter = await req('/api/notes?tag=critical');
 check(tagFilter.status === 200 && tagFilter.body.some((item) => item.id === parent.body.id), 'tag filter');
 const pinned = await req('/api/notes?filter=pinned');
@@ -133,6 +137,36 @@ const importForm = new FormData();
 importForm.append('file', new Blob(['# Imported\n\nImported body'], { type: 'text/markdown' }), 'imported-note.md');
 const imported = await req('/api/import', { method: 'POST', body: importForm });
 check(imported.status === 201 && imported.body.title === 'imported-note', 'import Markdown note');
+
+const folderImportForm = new FormData();
+folderImportForm.append('files', new Blob(['# Inbox\n\nRoot note'], { type: 'text/markdown' }), 'Inbox.md');
+folderImportForm.append('files', new Blob(['# Project Alpha\n\nCurrent project'], { type: 'text/markdown' }), 'Project Alpha.md');
+folderImportForm.append('files', new Blob(['# Old\n\nArchived project'], { type: 'text/markdown' }), 'Old.md');
+folderImportForm.append('paths', JSON.stringify([
+  'Joplin Export/Inbox.md',
+  'Joplin Export/Work/Project Alpha.md',
+  'Joplin Export/Work/Archive/Old.md',
+]));
+const folderImported = await req('/api/import/folder', { method: 'POST', body: folderImportForm });
+check(folderImported.status === 201 && folderImported.body.notesCreated === 3 && folderImported.body.notebooksCreated === 3, 'import Joplin Markdown folder tree');
+const importedNotebooks = await req('/api/notebooks');
+const importedRoot = importedNotebooks.body.find((item) => item.id === folderImported.body.rootNotebookId && item.title === 'Joplin Export');
+const importedWork = importedNotebooks.body.find((item) => item.title === 'Work' && item.parent_id === importedRoot?.id);
+const importedArchive = importedNotebooks.body.find((item) => item.title === 'Archive' && item.parent_id === importedWork?.id);
+check(!!importedRoot && !!importedWork && !!importedArchive, 'folder import preserves nested notebook hierarchy');
+const archiveNotes = await req(`/api/notes?notebook_id=${importedArchive.id}`);
+check(archiveNotes.status === 200 && archiveNotes.body.some((item) => item.title === 'Old' && item.content.includes('Archived project')), 'folder import places notes in matching notebook');
+const duplicateFolderForm = new FormData();
+duplicateFolderForm.append('files', new Blob(['# Again'], { type: 'text/markdown' }), 'Again.md');
+duplicateFolderForm.append('paths', JSON.stringify(['Joplin Export/Again.md']));
+const duplicateFolderImport = await req('/api/import/folder', { method: 'POST', body: duplicateFolderForm });
+check(duplicateFolderImport.status === 201 && duplicateFolderImport.body.rootTitle === 'Joplin Export (2)', 'folder import creates a unique root notebook');
+const invalidFolderForm = new FormData();
+invalidFolderForm.append('files', new Blob(['bad'], { type: 'text/markdown' }), 'bad.md');
+invalidFolderForm.append('paths', JSON.stringify(['Joplin Export/../bad.md']));
+const invalidFolderImport = await req('/api/import/folder', { method: 'POST', body: invalidFolderForm });
+check(invalidFolderImport.status === 400, 'folder import rejects path traversal');
+
 const noteExport = await req(`/api/notes/${imported.body.id}/export`);
 check(noteExport.status === 200 && noteExport.text.includes('# imported-note') && noteExport.text.includes('Imported body'), 'export one note as Markdown');
 const jsonExport = await req('/api/export/all');

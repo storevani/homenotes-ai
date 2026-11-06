@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import {
   NotebookPen, Search, Plus, Folder, FolderOpen, ChevronRight, ChevronDown, MoreHorizontal,
   Star, Pin, Trash2, Clock, FileText, Hash, Shield, Sparkles, Server, HardDrive, X, LogOut, Pencil,
-  LayoutTemplate, FilePlus2,
+  LayoutTemplate, FilePlus2, FolderUp,
 } from 'lucide-react';
 import type { Notebook, TagCount, TreeNote, Template } from '../lib/types';
 import { SectionLabel } from './ui';
@@ -16,6 +16,7 @@ type SidebarProps = {
   newNotebook: string; setNewNotebook: (v: string) => void; onCreateNotebook: () => void;
   filter: Filter; setFilter: (f: Filter) => void; tags: TagCount[]; tagFilter: string; setTagFilter: (t: string) => void;
   onCreateNote: () => void; onOpenSecurity: () => void; onImport: (f: File) => void;
+  onImportFolder: (files: FileList) => void; folderImportBusy: boolean;
   user: any; onLogout: () => void; mobileOpen: boolean; onCloseMobile: () => void; collapsed: boolean; width: number;
   onRenameNotebook: (nb: Notebook) => void; onDeleteNotebook: (nb: Notebook) => void; onOpenBackup: () => void;
   onOpenAI: () => void; onOpenHomelab: () => void; mainView: 'notes' | 'homelab'; onGoNotes: () => void;
@@ -36,7 +37,7 @@ type SidebarProps = {
 // interactive at a time, so the states never fight.
 function SidebarBody(props: SidebarProps) {
   const { notebooks, notebookFilter, onSelectNotebook, newNotebook, setNewNotebook, onCreateNotebook,
-    filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenSecurity, onImport, user, onLogout,
+    filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenSecurity, onImport, onImportFolder, folderImportBusy, user, onLogout,
     onCloseMobile, collapsed, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI, onOpenHomelab, mainView, onGoNotes,
     treeNotes, selectedNoteId, onSelectNote, onMoveNote, onCreateChildNote, onOpenMoveMenu,
     templates, onCreateFromTemplate, onOpenTemplates } = props;
@@ -193,6 +194,13 @@ function SidebarBody(props: SidebarProps) {
           <label className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover cursor-pointer">
             <Search size={16} className="text-muted shrink-0" /> Import Markdown (.md)
             <input type="file" accept=".md,.txt" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ''; }} />
+          </label>
+          <label title="Giữ cây thư mục thành notebook; hiện chỉ nhập file .md, bỏ qua thư mục _resources"
+            className={`flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm ${folderImportBusy ? 'opacity-60 cursor-wait' : 'hover:bg-hover cursor-pointer'}`}>
+            <FolderUp size={16} className="text-muted shrink-0" /> {folderImportBusy ? 'Đang import thư mục…' : 'Import thư mục Joplin'}
+            <input type="file" accept=".md,text/markdown" multiple disabled={folderImportBusy} className="hidden"
+              {...({ webkitdirectory: '', directory: '' } as any)}
+              onChange={e => { if (e.target.files?.length) onImportFolder(e.target.files); e.target.value = ''; }} />
           </label>
           <a href="/api/export/all" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover">Export tất cả (JSON)</a>
           <a href="/api/export/zip" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover">Export tất cả (ZIP .md)</a>

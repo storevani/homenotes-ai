@@ -4,12 +4,13 @@
 Monolith đơn giản, ít tài nguyên: React + TypeScript + Vite + Tailwind (frontend),
 Express + TypeScript + SQLite (node:sqlite) + FTS5 (backend), Docker Compose.
 
-## Trạng thái — v0.8.3 + hardening — 2026-11-05
+## Trạng thái — v0.8.5 + hardening — 2026-11-06
 - ✅ Phase A: kiến trúc, schema, API, docs nền tảng.
 - ✅ Phase B: login, notebooks nhiều cấp, notes CRUD, pin/favorite, tags + lọc,
   trash + restore, editor CodeMirror 6 + live preview + split view, search FTS5,
   backlinks [[...]] cơ bản, version history, upload attachment, import/export
-  Markdown, auto-save, dark/light/system theme, responsive.
+  Markdown, import cây thư mục Joplin thành notebook nhiều cấp, auto-save,
+  dark/light/system theme, responsive.
 - ✅ Phase C: mật khẩu Argon2id (user scrypt cũ tự rehash khi đăng nhập),
   TOTP 2FA (QR + secret nhập tay, kích hoạt sau khi xác minh mã), login 2
   bước bằng challenge dùng 1 lần, chống replay và rate limit bước 2FA,
@@ -31,6 +32,14 @@ DATA_DIR=./data PORT=3000 node dist-server/src/index.js
 # Sau đó đăng nhập, tạo notebook/note, thử search, upload, export.
 ```
 Dev frontend riêng: `npm run dev:server` (tsx) + Vite dev server port 5173 (proxy /api).
+
+## Import thư mục Joplin
+
+Trong sidebar chọn **Công cụ → Import thư mục Joplin**, sau đó chọn thư mục export
+Markdown của Joplin. HomeNotes tạo một notebook gốc mới và giữ nguyên cây thư mục
+con; mỗi file `.md` trở thành một ghi chú trong notebook tương ứng. Giới hạn mỗi
+lần: 1.000 file, 5MB/file, khoảng 95MB tổng. Thư mục `_resources` và file đính kèm
+chưa được nhập trong bước này.
 
 ## Chạy bằng Docker
 ```bash
