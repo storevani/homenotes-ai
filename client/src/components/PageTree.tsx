@@ -86,9 +86,9 @@ export default function PageTree({ notes, selectedId, onSelect, onMove, onCreate
           ) : <span className="min-w-[22px] shrink-0" />}
           <button type="button" onClick={() => onSelect(n)}
             className={`flex-1 min-w-0 text-left px-1 py-2 text-sm truncate ${selectedId === n.id ? 'text-accentink font-medium' : ''}`}>
-            <span className="inline-flex items-center gap-2 truncate">
+            <span className="inline-flex items-center gap-2 min-w-0 max-w-full">
               <PageIcon icon={n.icon} size={15} className="text-muted" />
-              <span className="truncate">{n.title}</span>
+              <span className="min-w-0 truncate">{n.title}</span>
             </span>
           </button>
           <span className="hidden group-hover:flex items-center shrink-0">

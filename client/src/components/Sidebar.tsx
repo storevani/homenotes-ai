@@ -80,9 +80,9 @@ function SidebarBody(props: SidebarProps) {
           <button type="button" onClick={() => { onSelectNotebook(n.id); setFilter(''); onGoNotes(); onCloseMobile(); }}
             className={`flex-1 min-w-0 text-left px-1.5 py-2 text-sm truncate ${notebookFilter === n.id ? 'text-accentink font-medium' : ''}`}
             style={{ paddingLeft: depth * 12 }}>
-            <span className="inline-flex items-center gap-2 truncate">
+            <span className="inline-flex items-center gap-2 min-w-0 max-w-full">
               {(kids.length > 0 || pages.length > 0) && !isCollapsed ? <FolderOpen size={15} className="shrink-0 text-muted" /> : <Folder size={15} className="shrink-0 text-muted" />}
-              <span className="truncate">{n.title}</span>
+              <span className="min-w-0 truncate">{n.title}</span>
             </span>
           </button>
           <div className="relative shrink-0">
@@ -118,8 +118,8 @@ function SidebarBody(props: SidebarProps) {
       {!collapsed && (
         <div className="flex items-center gap-2 px-1 pb-3">
           <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
-          <span className="font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="ml-auto text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8.4</span>
+          <span className="flex-1 min-w-0 font-semibold tracking-tight truncate">HomeNotes AI</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8.5</span>
         </div>
       )}
       <div className="relative" ref={newMenuAnchorRef} data-new-menu-anchor>

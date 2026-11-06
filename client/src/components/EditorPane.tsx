@@ -122,7 +122,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
       {/* Header */}
       <div className="px-3 sm:px-5 pt-3 pb-2 border-b border-line bg-surface shrink-0">
         <div className="flex items-center gap-2 text-xs text-muted">
-          {!focusMode && <button type="button" className="lg:hidden inline-flex items-center gap-1 min-h-[32px] whitespace-nowrap shrink-0" onClick={() => onSelectNote(null)}><ChevronLeft size={14} /> Danh sách</button>}
+          {!focusMode && <button type="button" className="xl:hidden inline-flex items-center gap-1 min-h-[32px] whitespace-nowrap shrink-0" onClick={() => onSelectNote(null)}><ChevronLeft size={14} /> Danh sách</button>}
           <span className="truncate">
             {nbName}
             {parents.map(p => (
@@ -148,13 +148,18 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
           </div>
           <input value={draft.title} onChange={e => { setDraft({ ...draft, title: e.target.value }); setDirty(true); }}
             className="flex-1 min-w-0 bg-transparent outline-none font-bold tracking-tight text-xl sm:text-2xl placeholder:text-faint" placeholder="Tiêu đề ghi chú…" aria-label="Tiêu đề ghi chú" />
-          <IconButton title={note.is_favorite ? 'Bỏ yêu thích' : 'Yêu thích'} onClick={onToggleFav} active={note.is_favorite}><Star size={17} className={note.is_favorite ? 'fill-amber-500 text-amber-500' : ''} /></IconButton>
-          <IconButton title={note.is_pinned ? 'Bỏ ghim' : 'Ghim'} onClick={onTogglePin} active={note.is_pinned}><Pin size={17} className={note.is_pinned ? 'text-accent' : ''} /></IconButton>
-          <IconButton title="AI Assistant" onClick={onOpenAI}><Sparkles size={17} /></IconButton>
-          <IconButton title={focusMode ? 'Thoát Focus Mode (Esc)' : 'Focus Mode'} onClick={onToggleFocus} active={focusMode}>{focusMode ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</IconButton>
+          <IconButton className="max-sm:hidden" title={note.is_favorite ? 'Bỏ yêu thích' : 'Yêu thích'} onClick={onToggleFav} active={note.is_favorite}><Star size={17} className={note.is_favorite ? 'fill-amber-500 text-amber-500' : ''} /></IconButton>
+          <IconButton className="max-sm:hidden" title={note.is_pinned ? 'Bỏ ghim' : 'Ghim'} onClick={onTogglePin} active={note.is_pinned}><Pin size={17} className={note.is_pinned ? 'text-accent' : ''} /></IconButton>
+          <IconButton className="max-sm:hidden" title="AI Assistant" onClick={onOpenAI}><Sparkles size={17} /></IconButton>
+          <IconButton className="max-sm:hidden" title={focusMode ? 'Thoát Focus Mode (Esc)' : 'Focus Mode'} onClick={onToggleFocus} active={focusMode}>{focusMode ? <Minimize2 size={17} /> : <Maximize2 size={17} />}</IconButton>
           <div className="relative" ref={menuAnchorRef}>
             <IconButton title="Menu thao tác" onClick={() => setMenuOpen(o => !o)}><MoreHorizontal size={17} /></IconButton>
             <MenuPopover open={menuOpen} anchorEl={menuAnchorRef.current} onClose={() => setMenuOpen(false)} align="right" width={208} label="Menu thao tác">
+              <button type="button" role="menuitem" className="sm:hidden w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onToggleFav(); }}><Star size={14} /> {note.is_favorite ? 'Bỏ yêu thích' : 'Yêu thích'}</button>
+              <button type="button" role="menuitem" className="sm:hidden w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onTogglePin(); }}><Pin size={14} /> {note.is_pinned ? 'Bỏ ghim' : 'Ghim'}</button>
+              <button type="button" role="menuitem" className="sm:hidden w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onOpenAI(); }}><Sparkles size={14} /> AI Assistant</button>
+              <button type="button" role="menuitem" className="sm:hidden w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onToggleFocus(); }}>{focusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />} {focusMode ? 'Thoát Focus Mode' : 'Focus Mode'}</button>
+              <div className="sm:hidden my-1 border-t border-line" />
               {note.deleted_at ? (
                 <>
                   <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onRestore(); }}><RotateCcw size={14} /> Khôi phục khỏi thùng rác</button>

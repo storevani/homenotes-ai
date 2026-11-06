@@ -611,7 +611,7 @@ export default function App() {
           <>
         {!focusMode && !noteListCollapsed && (
           <>
-            <div className={selected ? 'hidden lg:contents' : 'contents'}>
+            <div className={selected ? 'hidden xl:contents' : 'contents'}>
               <NoteList notes={notes} loading={notesLoading} selectedId={selected?.id ?? null} width={noteListWidth}
                 onSelect={n => { selectNoteById(n.id); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
                 onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
