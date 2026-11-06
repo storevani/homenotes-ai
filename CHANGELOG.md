@@ -7,6 +7,7 @@
 - Editor mobile: action Yêu thích, Ghim, AI và Focus chuyển vào menu `…` dưới 640px, trả lại chiều rộng cho tiêu đề note.
 - Laptop 1024px: khi mở note, danh sách note tạm ẩn đến breakpoint `xl`; nút “Danh sách” vẫn hiện để quay lại. Split view không còn bị ép thành hai cột khoảng 220px.
 - Giữ Markdown toolbar cuộn ngang trên mobile; đây là overflow nội bộ có chủ ý, không làm document tràn ngang.
+- Đồng bộ version API/backup metadata thành `0.8.5`.
 - Kiểm chứng bằng Chromium/Puppeteer ở 1440×900, 1024×768, 768×1024, 390×844 và 320×700; không có document-level horizontal overflow.
 
 ## [0.8.4] — 2026-11-05 — Fix: menu "Mới" bị bẹp khi sidebar thu gọn / trong drawer mobile
