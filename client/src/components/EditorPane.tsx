@@ -79,8 +79,8 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   const counts = countWords(draft.content);
   const cover = note.cover_attachment_id ? attachments.find((a: any) => a.id === note.cover_attachment_id && isImageMime(a.mime)) : null;
   const parents = ancestors.filter(a => a.id !== note.id);
-  const showEditor = view === 'edit' || (view === 'split' && (isDesktop || mobilePane === 'edit'));
-  const showPreview = view === 'preview' || (view === 'split' && (isDesktop || mobilePane === 'preview'));
+  const showEditor = editorMode === 'block' ? true : (view === 'edit' || (view === 'split' && (isDesktop || mobilePane === 'edit')));
+  const showPreview = editorMode === 'block' ? false : (view === 'preview' || (view === 'split' && (isDesktop || mobilePane === 'preview')));
   const savePill = !online
     ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến — chưa đồng bộ</span>
     : saveState === 'saving'
@@ -181,16 +181,14 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
           </select>
           <input value={draft.tags} onChange={e => { setDraft({ ...draft, tags: e.target.value }); setDirty(true); }} placeholder="Tags, cách nhau bằng dấu phẩy"
             className="flex-1 min-w-[140px] min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm placeholder:text-faint focus:border-accent focus:outline-none" aria-label="Tags" />
-          {(isDesktop || view !== 'split') && (
+          {editorMode === 'source' && (isDesktop || view !== 'split') && (
             <SegmentedControl value={view} onChange={setView} ariaLabel="Chế độ xem"
               options={[{ value: 'edit', label: 'Soạn thảo' }, { value: 'preview', label: 'Xem trước' }, { value: 'split', label: 'Chia đôi' }]} />
           )}
-          {showEditor && (
-            <SegmentedControl value={editorMode} onChange={onSetEditorMode} ariaLabel="Chế độ soạn thảo"
-              options={[{ value: 'source', label: 'Markdown' }, { value: 'block', label: 'Khối' }]} />
-          )}
+          <SegmentedControl value={editorMode} onChange={onSetEditorMode} ariaLabel="Chế độ soạn thảo"
+            options={[{ value: 'block', label: 'Soạn khối' }, { value: 'source', label: 'Mã nguồn' }]} />
         </div>
-        {!isDesktop && view === 'split' && (
+        {editorMode === 'source' && !isDesktop && view === 'split' && (
           <div className="mt-2">
             <SegmentedControl value={mobilePane} onChange={setMobilePane} ariaLabel="Chế độ xem trên điện thoại"
               options={[{ value: 'edit', label: 'Soạn thảo' }, { value: 'preview', label: 'Xem trước' }]} />
@@ -216,7 +214,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
       <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
         <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
           {showEditor && (
-            <div className={`${view === 'split' && isDesktop ? 'w-1/2 border-r border-line' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
+            <div className={`${editorMode !== 'block' && view === 'split' && isDesktop ? 'w-1/2 border-r border-line' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
               {editorMode === 'block' ? (
                 <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted py-10">Đang mở Block Editor…</div>}>
                   <BlockEditor key={`${note.id}:${blockKey}`} markdown={draft.content} noteId={note.id}
@@ -229,7 +227,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
             </div>
           )}
           {showPreview && (
-            <div className={`${view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
+            <div className={`${editorMode !== 'block' && view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
               {/* In block mode, task checkboxes toggle inside the editor itself. */}
               <MarkdownPreview html={html} dark={dark} attachments={attachments} onToggleTask={editorMode === 'block' ? () => {} : onToggleTask} />
               {backlinks.length > 0 && (

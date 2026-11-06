@@ -10,7 +10,7 @@ import {
   Bold, Italic, Strikethrough, Code, Heading1, Heading2, Heading3,
   List, ListOrdered, ListTodo, Quote, Code2, Table as TableIcon, Image as ImageIcon,
   Minus, MessageSquareQuote, ChevronDown, ChevronRight, Undo2, Redo2, Link2, GripVertical,
-  Plus, Sparkles, AlertTriangle, X, Copy, Check,
+  Plus, Sparkles, AlertTriangle, X, Copy, Check, Blocks,
 } from 'lucide-react';
 import {
   createBlockEditorExtensions, splitFrontmatter, joinFrontmatter, detectUnsupported,
@@ -51,7 +51,7 @@ function ToggleView({ node, updateAttributes }: NodeViewProps) {
   );
 }
 
-type SlashItem = { id: string; label: string; hint: string; icon: React.ReactNode; aliases?: string[]; run: (ed: any) => void };
+type SlashItem = { id: string; group: 'Văn bản' | 'Danh sách' | 'Nội dung' | 'Nâng cao'; label: string; hint: string; icon: React.ReactNode; aliases?: string[]; run: (ed: any) => void };
 
 const AI_ACTIONS = [
   { id: 'summarize', label: 'Tóm tắt ghi chú' },
@@ -235,20 +235,20 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
   }, []);
 
   const slashItems: SlashItem[] = useMemo(() => [
-    { id: 'h1', label: 'Tiêu đề 1', hint: 'Tiêu đề lớn', icon: <Heading1 size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleHeading({ level: 1 }).run(); } },
-    { id: 'h2', label: 'Tiêu đề 2', hint: 'Tiêu đề vừa', icon: <Heading2 size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleHeading({ level: 2 }).run(); } },
-    { id: 'h3', label: 'Tiêu đề 3', hint: 'Tiêu đề nhỏ', icon: <Heading3 size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleHeading({ level: 3 }).run(); } },
-    { id: 'bullet', label: 'Danh sách', hint: 'Bullet list', icon: <List size={15} />, aliases: ['list'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleBulletList().run(); } },
-    { id: 'ordered', label: 'Danh sách số', hint: 'Numbered list', icon: <ListOrdered size={15} />, aliases: ['list', 'numbered'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleOrderedList().run(); } },
-    { id: 'task', label: 'Checklist', hint: 'Task list', icon: <ListTodo size={15} />, aliases: ['todo', 'checklist'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleTaskList().run(); } },
-    { id: 'quote', label: 'Trích dẫn', hint: 'Blockquote', icon: <Quote size={15} />, aliases: ['blockquote'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleBlockquote().run(); } },
-    { id: 'code', label: 'Khối code', hint: 'Code block', icon: <Code2 size={15} />, aliases: ['codeblock', 'fence'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleCodeBlock().run(); } },
-    { id: 'table', label: 'Bảng', hint: '3×3, có header', icon: <TableIcon size={15} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); } },
-    { id: 'image', label: 'Ảnh', hint: 'Tải ảnh lên', icon: <ImageIcon size={15} />, aliases: ['img'], run: ed => { deleteSlashQuery(ed); fileRef.current?.click(); } },
-    { id: 'divider', label: 'Đường kẻ', hint: 'Horizontal rule', icon: <Minus size={15} />, aliases: ['hr'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().setHorizontalRule().run(); } },
-    { id: 'callout', label: 'Callout', hint: 'GitHub Alert [!NOTE]', icon: <MessageSquareQuote size={15} />, aliases: ['note', 'alert'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertContent({ type: 'callout', attrs: { type: 'NOTE', title: null }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Ghi chú…' }] }] }).run(); } },
-    { id: 'toggle', label: 'Toggle', hint: 'Khối <details>', icon: <ChevronDown size={15} />, aliases: ['details', 'collapse'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertContent({ type: 'toggle', attrs: { summary: 'Chi tiết' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Nội dung…' }] }] }).run(); } },
-    { id: 'ai', label: 'Hỏi AI…', hint: aiAvailable === false ? 'AI chưa khả dụng' : 'Tóm tắt, sửa, dịch…', icon: <Sparkles size={15} />, run: ed => { deleteSlashQuery(ed); setAiOpen(true); } },
+    { id: 'h1', group: 'Văn bản', label: 'Tiêu đề 1', hint: 'Tiêu đề lớn của một phần', icon: <Heading1 size={16} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleHeading({ level: 1 }).run(); } },
+    { id: 'h2', group: 'Văn bản', label: 'Tiêu đề 2', hint: 'Tiêu đề vừa', icon: <Heading2 size={16} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleHeading({ level: 2 }).run(); } },
+    { id: 'h3', group: 'Văn bản', label: 'Tiêu đề 3', hint: 'Tiêu đề nhỏ', icon: <Heading3 size={16} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleHeading({ level: 3 }).run(); } },
+    { id: 'quote', group: 'Văn bản', label: 'Trích dẫn', hint: 'Nhấn mạnh một đoạn trích', icon: <Quote size={16} />, aliases: ['blockquote'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleBlockquote().run(); } },
+    { id: 'bullet', group: 'Danh sách', label: 'Danh sách', hint: 'Danh sách gạch đầu dòng', icon: <List size={16} />, aliases: ['list'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleBulletList().run(); } },
+    { id: 'ordered', group: 'Danh sách', label: 'Danh sách số', hint: 'Danh sách có thứ tự', icon: <ListOrdered size={16} />, aliases: ['list', 'numbered'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleOrderedList().run(); } },
+    { id: 'task', group: 'Danh sách', label: 'Checklist', hint: 'Danh sách việc cần làm', icon: <ListTodo size={16} />, aliases: ['todo', 'checklist'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleTaskList().run(); } },
+    { id: 'code', group: 'Nội dung', label: 'Khối code', hint: 'Đoạn mã nhiều dòng', icon: <Code2 size={16} />, aliases: ['codeblock', 'fence'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().toggleCodeBlock().run(); } },
+    { id: 'table', group: 'Nội dung', label: 'Bảng', hint: 'Bảng 3×3 có tiêu đề', icon: <TableIcon size={16} />, run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); } },
+    { id: 'image', group: 'Nội dung', label: 'Ảnh', hint: 'Tải ảnh và chèn vào trang', icon: <ImageIcon size={16} />, aliases: ['img'], run: ed => { deleteSlashQuery(ed); fileRef.current?.click(); } },
+    { id: 'divider', group: 'Nội dung', label: 'Đường phân cách', hint: 'Tách các phần nội dung', icon: <Minus size={16} />, aliases: ['hr'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().setHorizontalRule().run(); } },
+    { id: 'callout', group: 'Nâng cao', label: 'Callout', hint: 'Khối ghi chú nổi bật', icon: <MessageSquareQuote size={16} />, aliases: ['note', 'alert'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertContent({ type: 'callout', attrs: { type: 'NOTE', title: null }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Ghi chú…' }] }] }).run(); } },
+    { id: 'toggle', group: 'Nâng cao', label: 'Toggle', hint: 'Nội dung có thể thu gọn', icon: <ChevronDown size={16} />, aliases: ['details', 'collapse'], run: ed => { deleteSlashQuery(ed); ed.chain().focus().insertContent({ type: 'toggle', attrs: { summary: 'Chi tiết' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Nội dung…' }] }] }).run(); } },
+    { id: 'ai', group: 'Nâng cao', label: 'Hỏi AI…', hint: aiAvailable === false ? 'AI chưa khả dụng' : 'Tóm tắt, sửa hoặc dịch nội dung', icon: <Sparkles size={16} />, run: ed => { deleteSlashQuery(ed); setAiOpen(true); } },
   ], [deleteSlashQuery, aiAvailable]);
 
   // Ranked filter: an exact id/alias match (e.g. query "todo" -> the
@@ -387,6 +387,13 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
     editor.chain().focus().setImage({ src: `/api/attachments/${att.id}/download`, alt: att.original_name || '' }).run();
   }, [editor, onUploadImage]);
 
+  const insertBlockAfter = useCallback((pos: number) => {
+    if (!editor) return;
+    const node = editor.state.doc.nodeAt(pos);
+    if (!node) return;
+    editor.chain().focus().insertContentAt(pos + node.nodeSize, { type: 'paragraph' }, { updateSelection: true }).run();
+  }, [editor]);
+
   if (!editor) {
     return <div className="flex-1 flex items-center justify-center text-sm text-muted py-10">Đang mở Block Editor…</div>;
   }
@@ -413,32 +420,22 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden min-h-0">
-      {/* Formatting toolbar */}
-      <div className="scrollbar-none flex items-center gap-0.5 px-2 py-1.5 border-b border-line bg-surface shrink-0 overflow-x-auto">
-        <button type="button" title="In đậm (Ctrl+B)" aria-label="In đậm" className={tb(editor.isActive('bold'))} onClick={() => editor.chain().focus().toggleBold().run()}><Bold size={15} /></button>
-        <button type="button" title="In nghiêng (Ctrl+I)" aria-label="In nghiêng" className={tb(editor.isActive('italic'))} onClick={() => editor.chain().focus().toggleItalic().run()}><Italic size={15} /></button>
-        <button type="button" title="Gạch ngang" aria-label="Gạch ngang" className={tb(editor.isActive('strike'))} onClick={() => editor.chain().focus().toggleStrike().run()}><Strikethrough size={15} /></button>
-        <button type="button" title="Code inline" aria-label="Code inline" className={tb(editor.isActive('code'))} onClick={() => editor.chain().focus().toggleCode().run()}><Code size={15} /></button>
-        <span className="w-px h-5 bg-line mx-1 shrink-0" />
-        <button type="button" title="Tiêu đề 1" aria-label="Tiêu đề 1" className={tb(editor.isActive('heading', { level: 1 }))} onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()}><Heading1 size={15} /></button>
-        <button type="button" title="Tiêu đề 2" aria-label="Tiêu đề 2" className={tb(editor.isActive('heading', { level: 2 }))} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}><Heading2 size={15} /></button>
-        <button type="button" title="Tiêu đề 3" aria-label="Tiêu đề 3" className={tb(editor.isActive('heading', { level: 3 }))} onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}><Heading3 size={15} /></button>
-        <span className="w-px h-5 bg-line mx-1 shrink-0" />
-        <button type="button" title="Danh sách" aria-label="Danh sách" className={tb(editor.isActive('bulletList'))} onClick={() => editor.chain().focus().toggleBulletList().run()}><List size={15} /></button>
-        <button type="button" title="Danh sách số" aria-label="Danh sách số" className={tb(editor.isActive('orderedList'))} onClick={() => editor.chain().focus().toggleOrderedList().run()}><ListOrdered size={15} /></button>
-        <button type="button" title="Checklist" aria-label="Checklist" className={tb(editor.isActive('taskList'))} onClick={() => editor.chain().focus().toggleTaskList().run()}><ListTodo size={15} /></button>
-        <button type="button" title="Trích dẫn" aria-label="Trích dẫn" className={tb(editor.isActive('blockquote'))} onClick={() => editor.chain().focus().toggleBlockquote().run()}><Quote size={15} /></button>
-        <button type="button" title="Khối code" aria-label="Khối code" className={tb(editor.isActive('codeBlock'))} onClick={() => editor.chain().focus().toggleCodeBlock().run()}><Code2 size={15} /></button>
-        <button type="button" title="Bảng 3×3" aria-label="Chèn bảng" className={tb(false)} onClick={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}><TableIcon size={15} /></button>
-        <button type="button" title="Chèn ảnh" aria-label="Chèn ảnh" className={tb(false)} onClick={() => fileRef.current?.click()}><ImageIcon size={15} /></button>
-        <button type="button" title="Callout [!NOTE]" aria-label="Chèn callout" className={tb(editor.isActive('callout'))} onClick={() => editor.chain().focus().insertContent({ type: 'callout', attrs: { type: 'NOTE', title: null }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Ghi chú…' }] }] }).run()}><MessageSquareQuote size={15} /></button>
-        <button type="button" title="Toggle <details>" aria-label="Chèn toggle" className={tb(editor.isActive('toggle'))} onClick={() => editor.chain().focus().insertContent({ type: 'toggle', attrs: { summary: 'Chi tiết' }, content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Nội dung…' }] }] }).run()}><ChevronDown size={15} /></button>
-        <span className="w-px h-5 bg-line mx-1 shrink-0" />
+      {/* Compact block toolbar: formatting follows the selection; block
+          types live in the slash menu instead of competing for space. */}
+      <div className="hn-block-toolbar flex items-center gap-1 px-3 sm:px-5 py-2 border-b border-line shrink-0">
+        <div className="flex items-center gap-2 min-w-0 mr-auto">
+          <span className="w-8 h-8 rounded-[10px] bg-accentsoft text-accentink inline-flex items-center justify-center shrink-0"><Blocks size={16} /></span>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold leading-tight">Soạn thảo khối</p>
+            <p className="text-[11px] text-muted truncate">Gõ <kbd>/</kbd> để chèn · bôi đen để định dạng</p>
+          </div>
+        </div>
         <button type="button" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác" className={tb(false)} disabled={!editor.can().undo()} onClick={() => editor.chain().focus().undo().run()}><Undo2 size={15} /></button>
         <button type="button" title="Làm lại (Ctrl+Shift+Z)" aria-label="Làm lại" className={tb(false)} disabled={!editor.can().redo()} onClick={() => editor.chain().focus().redo().run()}><Redo2 size={15} /></button>
-        <span className="flex-1" />
-        <button type="button" title="Thêm khối mới bên dưới" aria-label="Thêm khối mới" className={tb(false)} onClick={() => { editor.chain().focus().insertContentAt(editor.state.selection.to, { type: 'paragraph' }).run(); }}>
-          <Plus size={15} />
+        <button type="button" title="Thêm khối mới" aria-label="Thêm khối mới"
+          className="min-h-[32px] px-2.5 shrink-0 inline-flex items-center gap-1.5 rounded-lg bg-hover text-xs font-medium hover:bg-selected hover:text-accentink"
+          onClick={() => editor.chain().focus().insertContentAt(editor.state.selection.to, { type: 'paragraph' }, { updateSelection: true }).run()}>
+          <Plus size={14} /> <span className="hidden sm:inline">Khối mới</span>
         </button>
       </div>
       <input ref={fileRef} type="file" className="hidden" accept="image/*" onChange={async e => { const f = e.target.files?.[0]; if (f) await uploadImage(f); e.target.value = ''; }} />
@@ -478,37 +475,40 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage 
             content (see handleDrop comment). */}
         <EditorContent editor={editor} className="hn-block-editor-wrap" />
         {dragHandle && (
-          <button type="button" title="Kéo để di chuyển khối" aria-label="Kéo để di chuyển khối"
-            data-drag-handle
-            draggable
-            onMouseDown={() => { dragFreezeRef.current = true; window.addEventListener('mouseup', () => { dragFreezeRef.current = false; }, { once: true }); }}
-            onDragStart={e => { dragFromRef.current = dragHandle.pos; e.dataTransfer.effectAllowed = 'move';
-              // Custom format ONLY. Never put the block position in
-              // text/plain: ProseMirror's default drop handler inserts
-              // dragged text at the drop point, which corrupted note
-              // content with stray digits before this fix.
-              e.dataTransfer.setData('application/x-homenotes-block', String(dragHandle.pos)); }}
-            onDragEnd={() => { dragFromRef.current = null; dragFreezeRef.current = false; }}
-            className="absolute left-1 z-10 min-w-[22px] min-h-[28px] hidden md:inline-flex items-center justify-center rounded-md text-muted hover:bg-hover cursor-grab active:cursor-grabbing"
+          <div className="hn-block-gutter absolute z-10 hidden md:flex items-center"
             style={{ top: dragHandle.top - (containerRef.current?.getBoundingClientRect().top ?? 0) + (containerRef.current?.scrollTop ?? 0) }}>
-            <GripVertical size={15} />
-          </button>
+            <button type="button" title="Thêm khối bên dưới" aria-label="Thêm khối bên dưới"
+              className="min-w-[26px] min-h-[28px] inline-flex items-center justify-center rounded-md text-muted hover:bg-hover hover:text-ink"
+              onClick={() => insertBlockAfter(dragHandle.pos)}><Plus size={14} /></button>
+            <button type="button" title="Kéo để di chuyển khối" aria-label="Kéo để di chuyển khối"
+              data-drag-handle draggable
+              onMouseDown={() => { dragFreezeRef.current = true; window.addEventListener('mouseup', () => { dragFreezeRef.current = false; }, { once: true }); }}
+              onDragStart={e => { dragFromRef.current = dragHandle.pos; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('application/x-homenotes-block', String(dragHandle.pos)); }}
+              onDragEnd={() => { dragFromRef.current = null; dragFreezeRef.current = false; }}
+              className="min-w-[24px] min-h-[28px] inline-flex items-center justify-center rounded-md text-muted hover:bg-hover cursor-grab active:cursor-grabbing">
+              <GripVertical size={15} />
+            </button>
+          </div>
         )}
       </div>
 
       {/* Slash commands menu */}
       {slash && items.length > 0 && (
-        <div ref={slashMenuRef} className="fixed z-50 w-[260px] rounded-[12px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1 anim-menu-in overflow-y-auto"
+        <div ref={slashMenuRef} className="hn-slash-menu fixed z-50 w-[300px] max-w-[calc(100vw-16px)] rounded-[14px] border border-line bg-surface shadow-[var(--hn-shadow)] p-1.5 anim-menu-in overflow-y-auto"
           style={{ top: slashTop, left: slash.left, maxHeight: slashMaxH }}>
-          {items.map((item, i) => (
-            <button key={item.id} type="button"
-              className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-sm text-left ${i === slash.index ? 'bg-selected' : 'hover:bg-hover'}`}
-              onMouseEnter={() => setSlash(s => s ? { ...s, index: i } : s)}
-              onClick={() => runSlash(item)}>
-              <span className="text-muted shrink-0">{item.icon}</span>
-              <span className="flex-1 min-w-0"><span className="block font-medium truncate">{item.label}</span><span className="block text-xs text-muted truncate">{item.hint}</span></span>
-            </button>
-          ))}
+          <div className="px-2 pt-1 pb-1.5 text-[11px] text-muted">Chèn khối</div>
+          {items.map((item, i) => {
+            const showGroup = i === 0 || items[i - 1].group !== item.group;
+            return <div key={item.id}>
+              {showGroup && <div className="px-2 pt-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-faint">{item.group}</div>}
+              <button type="button"
+                className={`w-full flex items-center gap-3 px-2 py-2 rounded-[10px] text-sm text-left ${i === slash.index ? 'bg-selected' : 'hover:bg-hover'}`}
+                onMouseEnter={() => setSlash(s => s ? { ...s, index: i } : s)} onClick={() => runSlash(item)}>
+                <span className="w-8 h-8 rounded-lg border border-line bg-bg text-muted shrink-0 inline-flex items-center justify-center">{item.icon}</span>
+                <span className="flex-1 min-w-0"><span className="block font-medium truncate">{item.label}</span><span className="block text-[11px] text-muted truncate">{item.hint}</span></span>
+              </button>
+            </div>;
+          })}
         </div>
       )}
 

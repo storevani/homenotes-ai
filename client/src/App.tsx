@@ -118,7 +118,7 @@ export default function App() {
   // properties_json.editor_mode; blockKey forces a BlockEditor remount when
   // its content is changed from outside (version restore, preview task
   // toggle while in block mode).
-  const [editorMode, setEditorMode] = useState<'source' | 'block'>(() => (localStorage.getItem('hn-editor-mode') as 'source' | 'block') || 'source');
+  const [editorMode, setEditorMode] = useState<'source' | 'block'>(() => (localStorage.getItem('hn-editor-mode') as 'source' | 'block') || 'block');
   const [blockKey, setBlockKey] = useState(0);
   const [importWarning, setImportWarning] = useState<{ file: File; diff: string } | null>(null);
   const saveTimer = useRef<any>(null);
@@ -198,7 +198,18 @@ export default function App() {
       if (notes.length === 0) setNotesLoading(true);
       const data = await apiGet('/api/notes?' + params.toString());
       const effectiveSort = filter === 'recent' ? 'updated' : sort;
-      setNotes(sortNotes(data, effectiveSort));
+      const sorted = sortNotes(data, effectiveSort);
+      setNotes(sorted);
+      if (!selectedIdRef.current && typeof window !== 'undefined' && window.innerWidth >= 1280 && sorted.length > 0) {
+        let targetId = sorted[0].id;
+        try {
+          const savedId = Number(localStorage.getItem('hn-selected-id'));
+          if (savedId && sorted.some(n => n.id === savedId)) targetId = savedId;
+        } catch {}
+        apiGet('/api/notes/' + targetId).then(n => {
+          if (!selectedIdRef.current) setSelected(n);
+        }).catch(() => {});
+      }
     } catch (e: any) { toastMsg('Không tải được ghi chú: ' + e.message, 'err'); }
     finally { setNotesLoading(false); }
   }, [tagFilter, notebookFilter, filter, sort, notes.length, toastMsg]);
@@ -385,7 +396,12 @@ export default function App() {
   // AppFlowy workspace: nested pages, templates, icon/cover.
   async function selectNoteById(id: number) {
     await flushPendingSave();
-    try { const n = await apiGet(`/api/notes/${id}`); setSelected(n); setSidebarOpen(false); }
+    try {
+      const n = await apiGet(`/api/notes/${id}`);
+      setSelected(n);
+      setSidebarOpen(false);
+      try { localStorage.setItem('hn-selected-id', String(id)); } catch {}
+    }
     catch (err: any) { toastMsg('Không mở được ghi chú: ' + err.message, 'err'); }
   }
   async function createChildNote(parentId: number) {
@@ -535,7 +551,15 @@ export default function App() {
   }
   async function trashNote(n: Note) {
     if (selected?.id === n.id) await flushPendingSave();
-    try { await apiPost(`/api/notes/${n.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); if (selected?.id === n.id) setSelected(null); loadNotes(); loadTree(); }
+    try {
+      await apiPost(`/api/notes/${n.id}/trash`, {});
+      toastMsg('Đã chuyển vào thùng rác');
+      if (selected?.id === n.id) {
+        setSelected(null);
+        try { localStorage.removeItem('hn-selected-id'); } catch {}
+      }
+      loadNotes(); loadTree();
+    }
     catch (err: any) { toastMsg('Không chuyển được vào thùng rác: ' + err.message, 'err'); }
   }
 
@@ -641,7 +665,7 @@ export default function App() {
             onChangeNotebook={async id => { if (!selected) return; const u = await apiPut(`/api/notes/${selected.id}`, { notebook_id: id }); setSelected(u); loadNotes(); }}
             onToggleFav={() => selected && toggleNoteFlag(selected, 'is_favorite')}
             onTogglePin={() => selected && toggleNoteFlag(selected, 'is_pinned')}
-            onTrash={async () => { if (!selected) return; await flushPendingSave(); await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); setSelected(null); loadNotes(); loadTree(); }}
+            onTrash={async () => { if (!selected) return; await flushPendingSave(); await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); try { localStorage.removeItem('hn-selected-id'); } catch {} setSelected(null); loadNotes(); loadTree(); }}
             onRestore={async () => { if (!selected) return; await flushPendingSave(); await apiPost(`/api/notes/${selected.id}/restore`, {}); toastMsg('Đã khôi phục'); loadNotes(); loadTree(); setSelected(null); }}
             onRequestDelete={() => setConfirm({ type: 'delete-note' })}
             view={view} setView={setView} focusMode={focusMode} onToggleFocus={() => setFocusMode(f => !f)} dark={dark}
@@ -649,7 +673,7 @@ export default function App() {
             onRestoreVersion={async vid => { if (!selected) return; const u = await apiPost(`/api/notes/${selected.id}/versions/${vid}/restore`, {}); setSelected(u); setDraft({ title: u.title, content: u.content, tags: u.tags.join(', ') }); loadMeta(selected.id); setBlockKey(k => k + 1); toastMsg('Đã khôi phục phiên bản'); }}
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
-            onSelectNote={async n => { if (n) selectNoteById(n.id); else { await flushPendingSave(); setSelected(null); } }} onCreateNote={createNote} html={html} online={online}
+            onSelectNote={async n => { if (n) selectNoteById(n.id); else { await flushPendingSave(); setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} html={html} online={online}
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
@@ -721,7 +745,7 @@ export default function App() {
           {selected && treeNotes.some(t => t.parent_note_id === selected.id) && <> Các trang con của nó cũng sẽ bị xóa vĩnh viễn cùng lúc.</>}</>}
         confirmLabel="Xóa vĩnh viễn" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { if (!selected) return; await apiDel(`/api/notes/${selected.id}`); setConfirm(null); loadNotes(); loadTree(); setSelected(null); toastMsg('Đã xóa vĩnh viễn'); }} />
+        onConfirm={async () => { if (!selected) return; await apiDel(`/api/notes/${selected.id}`); setConfirm(null); try { localStorage.removeItem('hn-selected-id'); } catch {} loadNotes(); loadTree(); setSelected(null); toastMsg('Đã xóa vĩnh viễn'); }} />
       <ConfirmDialog open={confirm?.type === 'delete-notebook'} title="Xóa notebook?"
         body={<>Notebook “{confirm && confirm.type === 'delete-notebook' ? confirm.nb.title : ''}” sẽ bị xóa. Các ghi chú trong đó chuyển về “Không notebook”, notebook con chuyển về gốc. Hành động này không thể hoàn tác.</>}
         confirmLabel="Xóa notebook" danger
