@@ -6,8 +6,9 @@ import { plainPreview } from '../lib/types';
 
 type Item = { kind: 'action' | 'note' | 'notebook'; id: string; title: string; hint: string; run: () => void };
 
-export default function CommandPalette({ open, onClose, onSelectNote, onCreateNote, onGoFilter, onGoNotebook, onSetTheme, onOpenSecurity, notebooks }: {
+export default function CommandPalette({ open, onClose, onSelectNote, onCreateNote, onQuickCapture, onOpenTasks, onGoFilter, onGoNotebook, onSetTheme, onOpenSecurity, notebooks }: {
   open: boolean; onClose: () => void; onSelectNote: (n: Note, query: string) => void; onCreateNote: () => void;
+  onQuickCapture: () => void; onOpenTasks: () => void;
   onGoFilter: (f: '' | 'recent' | 'favorites' | 'pinned' | 'trash') => void; onGoNotebook: (id: number | null) => void;
   onSetTheme: (t: string) => void; onOpenSecurity: () => void; notebooks: Notebook[];
 }) {
@@ -39,7 +40,9 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
 
   if (!open) return null;
   const actions: Item[] = [
-    { kind: 'action', id: 'new', title: 'Tạo ghi chú mới', hint: 'Ctrl+N', run: () => { onCreateNote(); onClose(); } },
+    { kind: 'action', id: 'new', title: 'Tạo ghi chú mới', hint: '', run: () => { onCreateNote(); onClose(); } },
+    { kind: 'action', id: 'capture', title: 'Ghi chú nhanh', hint: 'Ctrl+Shift+N', run: () => { onQuickCapture(); onClose(); } },
+    { kind: 'action', id: 'tasks', title: 'Mở Task Center', hint: '', run: () => { onOpenTasks(); onClose(); } },
     { kind: 'action', id: 'all', title: 'Đi tới: Tất cả ghi chú', hint: '', run: () => { onGoFilter(''); onClose(); } },
     { kind: 'action', id: 'recent', title: 'Đi tới: Gần đây', hint: '', run: () => { onGoFilter('recent'); onClose(); } },
     { kind: 'action', id: 'fav', title: 'Đi tới: Yêu thích', hint: '', run: () => { onGoFilter('favorites'); onClose(); } },

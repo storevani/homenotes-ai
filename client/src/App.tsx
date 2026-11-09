@@ -1,7 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
-import { renderMarkdown } from './lib/markdown';
-import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor } from './lib/types';
+import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor, TaskItem, NoteVersion } from './lib/types';
 import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache,
@@ -20,6 +19,8 @@ const SecurityPanel = lazy(() => import('./components/SecurityPanel'));
 const BackupPanel = lazy(() => import('./components/BackupPanel'));
 const AIPanel = lazy(() => import('./components/AIPanel'));
 const TemplatesModal = lazy(() => import('./components/TemplatesModal'));
+const TaskCenter = lazy(() => import('./components/TaskCenter'));
+const QuickCapture = lazy(() => import('./components/QuickCapture'));
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
 type ConfirmKind = { type: 'delete-note' } | { type: 'delete-notebook'; nb: Notebook } | { type: 'disable-2fa' } | { type: 'logout-all' } | null;
@@ -88,7 +89,7 @@ export default function App() {
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' }>({ msg: '', kind: 'ok' });
   const [notesLoading, setNotesLoading] = useState(true);
-  const [versions, setVersions] = useState<any[]>([]);
+  const [versions, setVersions] = useState<NoteVersion[]>([]);
   const [backlinks, setBacklinks] = useState<any[]>([]);
   const [attachments, setAttachments] = useState<any[]>([]);
   const [showVersions, setShowVersions] = useState(false);
@@ -134,6 +135,8 @@ export default function App() {
   const [syncPending, setSyncPending] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+  const [taskCenterOpen, setTaskCenterOpen] = useState(false);
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const saveTimer = useRef<any>(null);
   const toastTimer = useRef<any>(null);
   const saveSeq = useRef(0);
@@ -448,10 +451,11 @@ export default function App() {
     try { await saveNote(); } catch {}
   }, [selected, dirty, draft, saveNote]);
 
-  // Global shortcuts: Ctrl/Cmd+K palette, Ctrl/Cmd+S save, Esc exits focus mode / closes drawer.
+  // Global shortcuts: palette, quick capture, save, focus mode and drawer.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); setPaletteOpen(o => !o); }
+      else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); setQuickCaptureOpen(true); }
       else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { if (selected) { e.preventDefault(); saveNote(); } }
       else if (e.key === 'Escape') { if (focusMode) setFocusMode(false); else if (sidebarOpen) setSidebarOpen(false); }
     };
@@ -581,6 +585,11 @@ export default function App() {
       const n = await apiPost('/api/notes', { title: 'Ghi chú mới', content: '', notebook_id: typeof notebookFilter === 'number' ? notebookFilter : null });
       await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo ghi chú');
     } catch (err: any) { toastMsg('Không tạo được ghi chú: ' + err.message, 'err'); }
+  }
+  async function createQuickCapture(value: { title: string; content: string; notebook_id: number | null }) {
+    const n = await apiPost('/api/notes', value);
+    await Promise.all([loadNotes(), loadTree()]);
+    setSelected(n); setSearchTarget(null); toastMsg('Đã lưu ghi chú nhanh');
   }
   // AppFlowy workspace: nested pages, templates, icon/cover.
   async function selectNoteById(id: number, searchQuery = '') {
@@ -801,7 +810,6 @@ export default function App() {
     toastMsg('Mở menu trình duyệt rồi chọn “Thêm vào màn hình chính”. PWA cần HTTPS hoặc localhost.', 'err');
   }
 
-  const html = useMemo(() => renderMarkdown(draft.content || ''), [draft.content]);
   const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
   const filterLabel = filter === 'recent' ? 'Gần đây' : filter === 'favorites' ? 'Yêu thích' : filter === 'pinned' ? 'Đã ghim' : filter === 'trash' ? 'Thùng rác'
     : notebookFilter === 'unfiled' ? 'Chưa phân loại'
@@ -857,6 +865,7 @@ export default function App() {
               onDeleteNotebook={nb => setConfirm({ type: 'delete-notebook', nb })}
               onOpenBackup={() => setBackupOpen(true)}
               onOpenAI={() => setAiOpen(true)}
+              onOpenTasks={() => setTaskCenterOpen(true)}
               treeNotes={treeNotes} selectedNoteId={selected?.id ?? null} onSelectNote={n => selectNoteById(n.id)}
               onMoveNote={moveNote} onCreateChildNote={createChildNote} onOpenMoveMenu={n => setMoveTarget(n)}
               templates={templates} onCreateFromTemplate={createFromTemplate} onOpenTemplates={() => setTemplatesOpen(true)}
@@ -913,7 +922,7 @@ export default function App() {
             onRestoreVersion={async vid => { if (!selected) return; const u = await apiPost(`/api/notes/${selected.id}/versions/${vid}/restore`, {}); setSelected(u); setDraft({ title: u.title, content: u.content, tags: u.tags.join(', ') }); loadMeta(selected.id); setBlockKey(k => k + 1); toastMsg('Đã khôi phục phiên bản'); }}
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
-            onSelectNote={async n => { if (n) selectNoteById(n.id); else { await flushPendingSave(); setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} html={html} online={online}
+            onSelectNote={async n => { if (n) selectNoteById(n.id); else { await flushPendingSave(); setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
@@ -930,6 +939,7 @@ export default function App() {
 
       {paletteOpen && <CommandPalette open onClose={() => setPaletteOpen(false)}
         onSelectNote={(n, query) => { selectNoteById(n.id, query); }} onCreateNote={createNote}
+        onQuickCapture={() => setQuickCaptureOpen(true)} onOpenTasks={() => setTaskCenterOpen(true)}
         onGoFilter={f => { setFilter(f); setNotebookFilter(null); }}
         onGoNotebook={id => { setNotebookFilter(id); setFilter(''); }}
         onSetTheme={setTheme} onOpenSecurity={openSecurity} notebooks={notebooks} />}
@@ -950,6 +960,10 @@ export default function App() {
         currentNoteTitle={selected?.title ?? null} onUse={t => { setTemplatesOpen(false); createFromTemplate(t); }}
         onDelete={async id => { try { await apiDel(`/api/templates/${id}`); loadTemplates(); } catch (err: any) { toastMsg('Không xóa được mẫu: ' + err.message, 'err'); } }}
         onSaveCurrent={title => saveAsTemplate(title)} />}
+      {taskCenterOpen && <TaskCenter open notebooks={notebooks} onClose={() => setTaskCenterOpen(false)}
+        onOpenTask={(task: TaskItem) => { setTaskCenterOpen(false); void selectNoteById(task.noteId, task.text); }} />}
+      {quickCaptureOpen && <QuickCapture open online={online} notebooks={notebooks}
+        defaultNotebookId={typeof notebookFilter === 'number' ? notebookFilter : null} onClose={() => setQuickCaptureOpen(false)} onSave={createQuickCapture} />}
       </Suspense>
 
       {/* "Move to" dialog (mobile fallback for drag-drop): pick a destination. */}

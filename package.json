@@ -1,6 +1,6 @@
 {
   "name": "homenotes-ai",
-  "version": "0.8.6",
+  "version": "0.9.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,7 +17,8 @@
     "test:ownership": "node scripts/test-ownership.mjs",
     "test:totp-encryption": "node scripts/test-totp-encryption.mjs",
     "test:backup-portability": "node scripts/test-backup-portability.mjs",
-    "test:pwa-offline": "node --experimental-strip-types scripts/test-pwa-offline.mts"
+    "test:pwa-offline": "node --experimental-strip-types scripts/test-pwa-offline.mts",
+    "test:v090": "tsx scripts/test-v090.mts"
   },
   "dependencies": {
     "archiver": "^8.0.0",

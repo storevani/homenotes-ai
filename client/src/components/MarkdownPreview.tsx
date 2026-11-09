@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { fmtFileSize } from '../lib/types';
 import { searchCandidates } from '../lib/search';
+import { renderMarkdown } from '../lib/markdown';
 
 let mermaidModule: Promise<typeof import('mermaid')> | null = null;
 function loadMermaid() {
@@ -23,10 +24,11 @@ function fileKindLabel(mime: string, name: string): string {
   return 'File';
 }
 
-export default function MarkdownPreview({ html, dark, attachments = [], onToggleTask, searchRequest }: {
-  html: string; dark: boolean; attachments?: AttachmentMeta[]; onToggleTask?: (index: number) => void;
+export default function MarkdownPreview({ markdown, dark, attachments = [], onToggleTask, searchRequest }: {
+  markdown: string; dark: boolean; attachments?: AttachmentMeta[]; onToggleTask?: (index: number) => void;
   searchRequest?: { query: string; nonce: number } | null;
 }) {
+  const html = renderMarkdown(markdown);
   const ref = useRef<HTMLDivElement>(null);
   const [copied, setCopied] = useState(false);
   const onToggleTaskRef = useRef(onToggleTask); onToggleTaskRef.current = onToggleTask;

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import {
   NotebookPen, Search, Plus, Folder, FolderOpen, ChevronRight, ChevronDown, MoreHorizontal,
   Star, Pin, Trash2, Clock, FileText, Hash, Shield, Sparkles, HardDrive, X, LogOut, Pencil,
-  LayoutTemplate, FilePlus2, FolderUp, Download,
+  LayoutTemplate, FilePlus2, FolderUp, Download, ListChecks,
 } from 'lucide-react';
 import type { Notebook, TagCount, TreeNote, Template } from '../lib/types';
 import { SectionLabel } from './ui';
@@ -19,7 +19,7 @@ type SidebarProps = {
   onImportFolder: (files: FileList) => void; folderImportBusy: boolean;
   user: any; onLogout: () => void; mobileOpen: boolean; onCloseMobile: () => void; collapsed: boolean; width: number;
   onRenameNotebook: (nb: Notebook) => void; onDeleteNotebook: (nb: Notebook) => void; onOpenBackup: () => void;
-  onOpenAI: () => void;
+  onOpenAI: () => void; onOpenTasks: () => void;
   treeNotes: TreeNote[]; selectedNoteId: number | null; onSelectNote: (n: TreeNote) => void;
   onMoveNote: (dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null, notebookId?: number | null) => void;
   onCreateChildNote: (parentId: number) => void; onOpenMoveMenu: (n: TreeNote) => void;
@@ -39,7 +39,7 @@ type SidebarProps = {
 function SidebarBody(props: SidebarProps) {
   const { notebooks, notebookFilter, onSelectNotebook, newNotebook, setNewNotebook, onCreateNotebook,
     filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenSecurity, onImport, onImportFolder, folderImportBusy, user, onLogout,
-    onCloseMobile, collapsed, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI,
+    onCloseMobile, collapsed, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI, onOpenTasks,
     treeNotes, selectedNoteId, onSelectNote, onMoveNote, onCreateChildNote, onOpenMoveMenu,
     templates, onCreateFromTemplate, onOpenTemplates, onInstallApp, installAvailable, syncPending, syncing } = props;
   const [collapsedNodes, setCollapsedNodes] = useState<Set<number>>(new Set());
@@ -99,7 +99,7 @@ function SidebarBody(props: SidebarProps) {
         <div className="flex items-center gap-2 px-1 pb-3">
           <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
           <span className="flex-1 min-w-0 font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8.6</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.9.0</span>
         </div>
       )}
       <div className="relative" ref={newMenuAnchorRef} data-new-menu-anchor>
@@ -135,6 +135,7 @@ function SidebarBody(props: SidebarProps) {
         <SectionLabel>Điều hướng</SectionLabel>
         <button type="button" className={navItem(notebookFilter === null && filter === '')} onClick={() => { onSelectNotebook(null); setFilter(''); onCloseMobile(); }}><FileText size={16} className="shrink-0 text-muted" />{!collapsed && 'Tất cả ghi chú'}</button>
         <button type="button" className={navItem(filter === 'recent')} onClick={() => { setFilter('recent'); onCloseMobile(); }}><Clock size={16} className="shrink-0 text-muted" />{!collapsed && 'Gần đây'}</button>
+        <button type="button" className={navItem(false)} onClick={() => { onOpenTasks(); onCloseMobile(); }}><ListChecks size={16} className="shrink-0 text-muted" />{!collapsed && 'Task Center'}</button>
         <button type="button" className={navItem(filter === 'favorites')} onClick={() => { setFilter('favorites'); onCloseMobile(); }}><Star size={16} className="shrink-0 text-muted" />{!collapsed && 'Yêu thích'}</button>
         <button type="button" className={navItem(filter === 'pinned')} onClick={() => { setFilter('pinned'); onCloseMobile(); }}><Pin size={16} className="shrink-0 text-muted" />{!collapsed && 'Đã ghim'}</button>
         <button type="button" className={navItem(filter === 'trash')} onClick={() => { setFilter('trash'); onCloseMobile(); }}><Trash2 size={16} className="shrink-0 text-muted" />{!collapsed && 'Thùng rác'}</button>

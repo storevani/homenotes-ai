@@ -100,6 +100,8 @@ try {
   ok(response.status === 404, 'foreign notebook delete hidden');
 
   const attackerNote = await attacker.req('/api/notes', { method: 'POST', body: JSON.stringify({ title: 'Attacker note' }) });
+  response = await attacker.req('/api/tasks');
+  ok(response.status === 200 && !response.body.some((item) => item.noteId === note.body.id), 'Task Center excludes foreign notes');
   response = await attacker.req(`/api/notes/${attackerNote.body.id}/move`, { method: 'POST', body: JSON.stringify({ notebook_id: notebook.body.id }) });
   ok(response.status === 400, 'cannot move own note into foreign notebook');
   response = await attacker.req('/api/notes', { method: 'POST', body: JSON.stringify({ title: 'Bad child', parent_note_id: note.body.id }) });

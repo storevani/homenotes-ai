@@ -4,12 +4,10 @@ import {
   Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff, Sparkles,
   ImagePlus, LayoutTemplate, ImageOff, Search, X,
 } from 'lucide-react';
-import type { Note, Notebook, ViewMode, SaveState, Ancestor } from '../lib/types';
+import type { Note, Notebook, ViewMode, SaveState, Ancestor, NoteVersion } from '../lib/types';
 import { fmtDateTime, countWords } from '../lib/types';
 import Editor, { type EditorHandle } from './Editor';
 import MarkdownToolbar, { applyToolbarAction } from './MarkdownToolbar';
-import MarkdownPreview from './MarkdownPreview';
-import { renderMarkdown } from '../lib/markdown';
 import { IconButton, SegmentedControl, EmptyState } from './ui';
 import IconPicker from './IconPicker';
 import MenuPopover from './MenuPopover';
@@ -20,21 +18,23 @@ import { isImageMime } from '../lib/types';
 // Block Editor is lazy-loaded: Tiptap stays out of the initial bundle and
 // only loads when a note is opened in block mode.
 const BlockEditor = lazy(() => import('./BlockEditor'));
+const MarkdownPreview = lazy(() => import('./MarkdownPreview'));
+const VersionDiffModal = lazy(() => import('./VersionDiffModal'));
 
 export default function EditorPane({ note, draft, setDraft, setDirty, saveState, lastSaved, onSave, notebooks,
   onChangeNotebook, onToggleFav, onTogglePin, onTrash, onRestore, onRequestDelete, view, setView,
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
-  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, html, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI,
+  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI,
   ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate,
   editorMode, onSetEditorMode, blockKey, searchRequest, onClearSearch, syncPending }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
   setDirty: (b: boolean) => void; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
   onTrash: () => void; onRestore: () => void; onRequestDelete: () => void; view: ViewMode; setView: (v: ViewMode) => void;
-  focusMode: boolean; onToggleFocus: () => void; dark: boolean; versions: any[]; backlinks: any[]; attachments: any[];
+  focusMode: boolean; onToggleFocus: () => void; dark: boolean; versions: NoteVersion[]; backlinks: any[]; attachments: any[];
   showVersions: boolean; setShowVersions: (b: boolean) => void; onRestoreVersion: (vid: number) => void;
   onUploadAttachment: (f: File) => Promise<any>; onDeleteAttachment: (id: number) => void; onSelectNote: (n: any) => void;
-  onCreateNote: () => void; html: string; online: boolean;
+  onCreateNote: () => void; online: boolean;
   localDraft: { title: string; content: string; tags: string; savedAt: number } | null;
   onRestoreLocalDraft: () => void; onDiscardLocalDraft: () => void; onToggleTask: (index: number) => void; onOpenAI: () => void;
   ancestors: Ancestor[]; onChangeIcon: (icon: string | null) => void;
@@ -52,6 +52,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const iconAnchorRef = useRef<HTMLDivElement>(null);
   const [mobilePane, setMobilePane] = useState<'edit' | 'preview'>('edit');
+  const [diffVersion, setDiffVersion] = useState<NoteVersion | null>(null);
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   useEffect(() => {
     const h = () => setIsDesktop(window.innerWidth >= 768);
@@ -246,8 +247,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
           {showPreview && (
             <div className={`${editorMode !== 'block' && view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
               {/* In block mode, task checkboxes toggle inside the editor itself. */}
-              <MarkdownPreview html={html} dark={dark} attachments={attachments} searchRequest={searchRequest}
-                onToggleTask={editorMode === 'block' ? () => {} : onToggleTask} />
+              <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted">Đang dựng bản xem trước…</div>}>
+                <MarkdownPreview markdown={draft.content} dark={dark} attachments={attachments} searchRequest={searchRequest}
+                  onToggleTask={editorMode === 'block' ? () => {} : onToggleTask} />
+              </Suspense>
               {backlinks.length > 0 && (
                 <div className="border-t border-line bg-surface px-5 py-3 shrink-0">
                   <h3 className="font-semibold text-sm flex gap-1.5 items-center"><Link2 size={15} /> Backlinks</h3>
@@ -278,14 +281,15 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
         <div className="max-h-48 overflow-auto border-t border-line bg-sidebar p-3 text-sm shrink-0">
           <p className="font-semibold mb-1">Version history — snapshot lưu khi nội dung/tiêu đề thay đổi:</p>
           {versions.length === 0 && <p className="text-muted">Chưa có phiên bản cũ.</p>}
-          {versions.map((v: any) => (
+          {versions.map((v) => (
             <div key={v.id} className="flex justify-between gap-2 py-1.5 border-b border-line">
               <span className="truncate">{v.title} — {fmtDateTime(v.created_at)}</span>
-              <button type="button" className="text-accentink shrink-0 font-medium" onClick={() => onRestoreVersion(v.id)}>Khôi phục</button>
+              <span className="flex gap-3 shrink-0"><button type="button" className="text-accentink font-medium" onClick={() => setDiffVersion(v)}>So sánh</button><button type="button" className="text-accentink font-medium" onClick={() => onRestoreVersion(v.id)}>Khôi phục</button></span>
             </div>
           ))}
         </div>
       )}
+      <Suspense fallback={null}><VersionDiffModal version={diffVersion} currentTitle={draft.title} currentContent={draft.content} onClose={() => setDiffVersion(null)} onRestore={id => { setDiffVersion(null); onRestoreVersion(id); }} /></Suspense>
     </main>
   );
 }

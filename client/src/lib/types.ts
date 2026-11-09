@@ -16,6 +16,11 @@ export type TreeNote = {
   is_pinned: boolean; is_favorite: boolean; updated_at: string;
 };
 export type Template = { id: number; title: string; icon: string | null; content: string; created_at: string };
+export type NoteVersion = { id: number; title: string; content: string; created_at: string };
+export type TaskItem = {
+  noteId: number; noteTitle: string; notebookId: number | null; updatedAt: string;
+  line: number; checked: boolean; text: string;
+};
 export type Ancestor = { id: number; title: string; icon: string | null };
 export type EditorMode = 'source' | 'block';
 export type TagCount = { name: string; count: number };

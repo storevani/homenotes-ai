@@ -23,6 +23,7 @@ import {
   OllamaProvider, OpenAICompatibleProvider, FakeProvider, checkOllama, checkOpenAI,
   buildProvider, type AIProvider, type AISettings, type ChatMessage,
 } from './ai.js';
+import { parseMarkdownTasks } from './tasks.js';
 
 migrateTotpSecrets();
 
@@ -638,6 +639,20 @@ app.get('/api/notes', requireAuth, (req, res) => {
   let out = serializeNotes(notes);
   if (tag) out = out.filter(n => n.tags.includes(tag));
   res.json(out);
+});
+
+app.get('/api/tasks', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  const notes = all<any>(`SELECT id, notebook_id, title, content, updated_at
+    FROM notes WHERE user_id=? AND deleted_at IS NULL ORDER BY updated_at DESC`, a.user.id);
+  const tasks = notes.flatMap((note) => parseMarkdownTasks(note.content).map((task) => ({
+    noteId: Number(note.id),
+    noteTitle: String(note.title),
+    notebookId: note.notebook_id === null ? null : Number(note.notebook_id),
+    updatedAt: String(note.updated_at),
+    ...task,
+  })));
+  res.json(tasks);
 });
 // Lightweight tree payload for the sidebar + breadcrumbs: all live notes.
 // Registered BEFORE /api/notes/:id — Express matches in order, and :id

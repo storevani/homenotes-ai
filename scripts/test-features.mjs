@@ -34,7 +34,7 @@ async function login() {
 }
 
 const health = await req('/api/health');
-check(health.status === 200 && health.body.version === '0.8.6', 'health reports 0.8.6');
+check(health.status === 200 && health.body.version === '0.9.0', 'health reports 0.9.0');
 
 const setup = await req('/api/setup', { method: 'POST', body: JSON.stringify(USER) });
 check(setup.status === 200, 'setup admin');
@@ -92,6 +92,15 @@ const updated = await req(`/api/notes/${parent.body.id}`, { method: 'PUT', body:
 check(updated.status === 200 && updated.body.revision === 2 && updated.body.is_pinned && updated.body.is_favorite, 'update note, flags and revision');
 const stale = await req(`/api/notes/${parent.body.id}`, { method: 'PUT', body: JSON.stringify({ content: 'stale', expected_revision: 1 }) });
 check(stale.status === 409 && stale.body.code === 'NOTE_CONFLICT', 'reject stale note update');
+
+const taskNote = await req('/api/notes', { method: 'POST', body: JSON.stringify({
+  title: 'Task source', notebook_id: notebookA.body.id,
+  content: '- [ ] Deploy v0.9.0\n- [x] Audit backup\n```md\n- [ ] Ignore fenced example\n```',
+}) });
+const tasks = await req('/api/tasks');
+check(tasks.status === 200 && tasks.body.some((item) => item.noteId === taskNote.body.id && item.line === 1 && item.text === 'Deploy v0.9.0' && item.checked === false), 'Task Center lists open Markdown task with source line');
+check(tasks.body.some((item) => item.noteId === taskNote.body.id && item.line === 2 && item.checked === true), 'Task Center lists completed Markdown task');
+check(!tasks.body.some((item) => item.noteId === taskNote.body.id && item.line === 4), 'Task Center ignores checklist examples in fenced code');
 
 const versions = await req(`/api/notes/${parent.body.id}/versions`);
 check(versions.status === 200 && versions.body.length === 1 && versions.body[0].title === 'Docker Main', 'version history records previous content');
@@ -175,7 +184,7 @@ check(invalidFolderImport.status === 400, 'folder import rejects path traversal'
 const noteExport = await req(`/api/notes/${imported.body.id}/export`);
 check(noteExport.status === 200 && noteExport.text.includes('# imported-note') && noteExport.text.includes('Imported body'), 'export one note as Markdown');
 const jsonExport = await req('/api/export/all');
-check(jsonExport.status === 200 && jsonExport.body.version === '0.8.6' && jsonExport.body.notes.some((item) => item.id === imported.body.id), 'export all notes as JSON');
+check(jsonExport.status === 200 && jsonExport.body.version === '0.9.0' && jsonExport.body.notes.some((item) => item.id === imported.body.id), 'export all notes as JSON');
 const zipExport = await req('/api/export/zip');
 check(zipExport.status === 200 && zipExport.bytes.subarray(0, 2).toString('ascii') === 'PK', 'export notes and attachments as ZIP');
 
