@@ -266,6 +266,7 @@
 - Added strict CSP, cross-origin isolation headers, API `no-store`, and
   `X-Robots-Tag` before public internet exposure.
 - Added exact-IP reverse-proxy trust support and secure cookie deletion.
+- Return `404` for missing file-like and dotfile probes instead of the SPA shell.
 - Added OAuth `state` validation and escaped Drive callback errors.
 - Replaced arbitrary SSH `ProxyCommand` execution with validated `ProxyJump`.
 - Added optimistic note revisions and serialized client saves to prevent stale overwrites.

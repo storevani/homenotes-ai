@@ -1838,7 +1838,15 @@ app.delete('/api/homelab/checklist-items/:id', requireAuth, requireAdmin, requir
 const CLIENT = path.resolve(process.cwd(), 'dist-client');
 if (fs.existsSync(CLIENT)) {
   app.use(express.static(CLIENT));
-  app.get('*', (_req, res) => res.sendFile(path.join(CLIENT, 'index.html')));
+  app.get('*', (req, res) => {
+    // Real static files were handled above. Do not turn scanner probes such as
+    // /.env, /backup.sql or missing asset names into misleading HTTP 200 pages.
+    const segments = req.path.split('/').filter(Boolean);
+    if (segments.some((segment) => segment.startsWith('.') || segment.includes('.'))) {
+      return res.status(404).type('text/plain').send('Not found');
+    }
+    res.sendFile(path.join(CLIENT, 'index.html'));
+  });
 }
 app.use((err: any, _req: any, res: any, _next: any) => {
   log('error', { message: String(err?.message || err) });

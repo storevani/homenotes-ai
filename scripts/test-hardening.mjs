@@ -71,4 +71,7 @@ assert(reusedState.status === 400 && reusedState.text.includes('state kh√¥ng h·ª
 const badProxy = await req('/api/homelab/servers', { method: 'POST', body: JSON.stringify({ name: 'bad', host: '127.0.0.1', proxyCommand: 'sh -c id' }) });
 assert(badProxy.status === 400, 'arbitrary ProxyCommand rejected');
 
+const sensitiveProbe = await req('/backup.sql');
+assert(sensitiveProbe.status === 404 && !sensitiveProbe.text.includes('<div id="root">'), 'missing file probes do not receive SPA shell');
+
 console.log('HARDENING PASS');

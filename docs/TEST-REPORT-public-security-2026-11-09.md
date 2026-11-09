@@ -32,6 +32,8 @@
 - `Cache-Control: no-store` on every `/api/` response.
 - Exact reverse-proxy IP support for `TRUST_PROXY`.
 - Secure attribute retained when deleting production session cookies.
+- Missing dotfile/file-like probes return `404` instead of a misleading SPA
+  shell response.
 
 ## Test evidence
 
