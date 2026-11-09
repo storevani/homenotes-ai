@@ -269,7 +269,7 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
                 </div>
               </div>
             )}
-            <p className="text-xs text-muted leading-relaxed">AI chỉ chạy khi bạn bấm nút cho từng thao tác. Nội dung nhạy cảm cá nhân/homelab không được gửi tự động.</p>
+            <p className="text-xs text-muted leading-relaxed">AI chỉ chạy khi bạn bấm nút cho từng thao tác. Nội dung nhạy cảm không được gửi tự động.</p>
           </div>
         )}
 
@@ -296,7 +296,7 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
             )}
             {chatMode === 'search' && <p className="text-xs text-muted pb-2">AI sẽ tìm tối đa 5 ghi chú liên quan nhất bằng tìm kiếm FTS5 rồi trả lời kèm nguồn.</p>}
             <div className="flex-1 overflow-y-auto space-y-3 py-1 min-h-[200px]">
-              {msgs.length === 0 && <p className="text-sm text-muted text-center py-8">Hỏi AI về ghi chú của bạn.<br />Ví dụ: “Tóm tắt các ghi chú về homelab”.</p>}
+              {msgs.length === 0 && <p className="text-sm text-muted text-center py-8">Hỏi AI về ghi chú của bạn.<br />Ví dụ: “Tóm tắt các ghi chú dự án tuần này”.</p>}
               {msgs.map((m, i) => (
                 <div key={i} className={`rounded-[12px] px-3 py-2.5 text-sm leading-relaxed whitespace-pre-wrap ${m.role === 'user' ? 'bg-accentsoft/60 ml-8' : 'bg-bg border border-line mr-4'}`}>
                   {m.content}
@@ -388,12 +388,12 @@ function AISettingsModal({ open, onClose, toast }: { open: boolean; onClose: () 
           <>
             <Field label="Ollama base URL"><input value={form.ollamaBase} onChange={e => setForm({ ...form, ollamaBase: e.target.value })} className={inputCls} placeholder="http://127.0.0.1:11434" /></Field>
             <Field label="Model (chọn model đã pull sẵn trên server Ollama)"><input value={form.ollamaModel} onChange={e => setForm({ ...form, ollamaModel: e.target.value })} className={inputCls} placeholder="vd llama3.1:8b" /></Field>
-            <p className="text-xs text-muted leading-relaxed">Chưa có Ollama? Xem hướng dẫn trong docs/ai-homelab.md: cài Ollama trên codex222 (6GB RAM — chỉ chạy được model nhỏ như llama3.2:3b / qwen2.5:3b) hoặc trên docker220 rồi trỏ base URL tới đó.</p>
+            <p className="text-xs text-muted leading-relaxed">Chưa có Ollama? Xem hướng dẫn trong docs/ai.md: cài Ollama trên codex222 (6GB RAM — chỉ chạy được model nhỏ như llama3.2:3b / qwen2.5:3b) hoặc trên docker220 rồi trỏ base URL tới đó.</p>
           </>
         )}
         {form.provider === 'openai' && (
           <>
-            <p className="flex items-start gap-2 text-xs text-warning bg-warnsoft rounded-[10px] px-3 py-2"><AlertTriangle size={14} className="shrink-0 mt-0.5" /> Provider remote: mọi nội dung gửi tới AI sẽ rời khỏi server này. Không gửi nội dung nhạy cảm cá nhân/homelab.</p>
+            <p className="flex items-start gap-2 text-xs text-warning bg-warnsoft rounded-[10px] px-3 py-2"><AlertTriangle size={14} className="shrink-0 mt-0.5" /> Provider remote: mọi nội dung gửi tới AI sẽ rời khỏi server này. Không gửi nội dung nhạy cảm.</p>
             <Field label="Base URL"><input value={form.openaiBase} onChange={e => setForm({ ...form, openaiBase: e.target.value })} className={inputCls} placeholder="https://api.openai.com/v1" /></Field>
             <Field label="Model"><input value={form.openaiModel} onChange={e => setForm({ ...form, openaiModel: e.target.value })} className={inputCls} placeholder="vd gpt-4o-mini" /></Field>
             <Field label={`API key ${cfg?.openaiKeySet ? '(đã lưu — để trống để giữ nguyên)' : ''}`}>

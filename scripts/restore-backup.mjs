@@ -111,7 +111,9 @@ if (!force) {
 const safetyStamp = new Date().toISOString().replace(/[:.]/g, '-');
 let swapped = false;
 try {
-  backup.restoreFromPayload(payload);
+  // Keep TOTP plaintext only inside the temporary restore DB. The first
+  // server start against the destination encrypts it with that host's key.
+  backup.restoreFromPayload(payload, { encryptTotpSecrets: false });
   // Verify the temp DB by reopening it read-only and re-checking counts.
   const { DatabaseSync } = await import('node:sqlite');
   const check = new DatabaseSync(path.join(tmpDir, 'homenotes.db'), { readOnly: true });

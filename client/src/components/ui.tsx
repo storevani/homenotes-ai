@@ -42,22 +42,22 @@ export function Field({ label, children }: { label?: string; children: ReactNode
 
 export const inputCls = 'w-full min-h-[44px] rounded-[10px] border border-line bg-surface px-3 py-2 text-sm text-ink placeholder:text-faint focus:border-accent focus:outline-none';
 
-export function Modal({ open, onClose, title, children, wide }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; wide?: boolean }) {
+export function Modal({ open, onClose, title, children, wide, closable = true }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; wide?: boolean; closable?: boolean }) {
   // Esc closes the topmost modal (also lets keyboard users dismiss dialogs
   // without hunting for the X button).
   useEffect(() => {
     if (!open) return;
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const h = (e: KeyboardEvent) => { if (closable && e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [open, onClose]);
+  }, [open, onClose, closable]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 anim-fade-in" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 anim-fade-in" onClick={closable ? onClose : undefined} role="dialog" aria-modal="true">
       <div className={`w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'} max-h-[92dvh] overflow-y-auto bg-surface rounded-t-2xl sm:rounded-2xl shadow-[var(--hn-shadow)] p-5 anim-scale-in`} onClick={e => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="text-base font-semibold">{title}</div>
-          <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] hover:bg-hover"><X size={18} /></button>
+          {closable && <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] hover:bg-hover"><X size={18} /></button>}
         </div>
         <div className="mt-4">{children}</div>
       </div>

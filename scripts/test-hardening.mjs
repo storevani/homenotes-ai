@@ -68,10 +68,9 @@ assert(callback.status === 400 && !callback.text.includes('<script>alert(1)</scr
 const reusedState = await req(`/api/drive/callback?state=${encodeURIComponent(state)}&error=again`);
 assert(reusedState.status === 400 && reusedState.text.includes('state không hợp lệ'), 'Drive state is single-use');
 
-const badProxy = await req('/api/homelab/servers', { method: 'POST', body: JSON.stringify({ name: 'bad', host: '127.0.0.1', proxyCommand: 'sh -c id' }) });
-assert(badProxy.status === 400, 'arbitrary ProxyCommand rejected');
-
 const sensitiveProbe = await req('/backup.sql');
 assert(sensitiveProbe.status === 404 && !sensitiveProbe.text.includes('<div id="root">'), 'missing file probes do not receive SPA shell');
+const removedApi = await req('/api/homelab/overview');
+assert(removedApi.status === 404 && removedApi.body.error === 'not found', 'removed API routes do not fall through to SPA shell');
 
 console.log('HARDENING PASS');

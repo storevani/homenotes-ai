@@ -1,5 +1,19 @@
 # CHANGELOG — HomeNotes AI
 
+## [0.8.6] — 2026-11-09 — Data safety hardening
+> Không đổi schema (`user_version` vẫn 7). Bảng Homelab cũ được giữ trong SQLite/backup để tương thích, nhưng UI, API và collector đã bị gỡ.
+### Security
+- Mã hóa `totp_secret` và `totp_pending_secret` bằng AES-256-GCM (`sk1`) với server key ngoài SQLite; migration startup mã hóa transaction toàn bộ secret plaintext cũ và vẫn giữ đăng nhập 2FA hoạt động. Backup chứa secret plaintext chỉ bên trong payload đã mã hóa, rồi mã hóa lại bằng key host đích khi restore để disaster recovery không phụ thuộc key máy nguồn.
+- Thêm regression `scripts/test-ownership.mjs`: hai tài khoản, note/notebook/version/backlink/attachment/export không đọc hoặc sửa chéo; backup vẫn admin-only.
+- API không tồn tại trả JSON 404 trước SPA fallback; route Homelab cũ không còn trả shell HTTP 200.
+### Offline
+- Cache note và draft cục bộ được scope theo user. Logout xóa cache đã đồng bộ nhưng giữ hàng đợi chưa sync, đồng thời cảnh báo trước khi đăng xuất.
+- Xung đột offline có màn hình so sánh bản server/offline và ba lựa chọn rõ: giữ server, tạo bản sao offline, hoặc ghi bản offline lên revision mới nhất.
+### Removed
+- Gỡ Homelab UI, API, SSH collector và chunk frontend. Không xóa bảng/dữ liệu legacy để tránh migration phá hủy và giữ khả năng restore backup cũ.
+### Validation
+- API feature 70/70, ownership PASS, TOTP plaintext migration PASS, cross-key backup portability PASS, hardening PASS, PWA/offline PASS, Markdown round-trip 24/24, typecheck và production build PASS.
+
 ## [0.8.5] — 2026-11-06 — Responsive UI fixes
 > Không migration mới (DB vẫn `user_version` 7). Xem `docs/TEST-REPORT-v0.8.5.md`.
 ### Fixed

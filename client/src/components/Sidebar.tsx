@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   NotebookPen, Search, Plus, Folder, FolderOpen, ChevronRight, ChevronDown, MoreHorizontal,
-  Star, Pin, Trash2, Clock, FileText, Hash, Shield, Sparkles, Server, HardDrive, X, LogOut, Pencil,
+  Star, Pin, Trash2, Clock, FileText, Hash, Shield, Sparkles, HardDrive, X, LogOut, Pencil,
   LayoutTemplate, FilePlus2, FolderUp, Download,
 } from 'lucide-react';
 import type { Notebook, TagCount, TreeNote, Template } from '../lib/types';
@@ -19,7 +19,7 @@ type SidebarProps = {
   onImportFolder: (files: FileList) => void; folderImportBusy: boolean;
   user: any; onLogout: () => void; mobileOpen: boolean; onCloseMobile: () => void; collapsed: boolean; width: number;
   onRenameNotebook: (nb: Notebook) => void; onDeleteNotebook: (nb: Notebook) => void; onOpenBackup: () => void;
-  onOpenAI: () => void; onOpenHomelab: () => void; mainView: 'notes' | 'homelab'; onGoNotes: () => void;
+  onOpenAI: () => void;
   treeNotes: TreeNote[]; selectedNoteId: number | null; onSelectNote: (n: TreeNote) => void;
   onMoveNote: (dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null, notebookId?: number | null) => void;
   onCreateChildNote: (parentId: number) => void; onOpenMoveMenu: (n: TreeNote) => void;
@@ -39,7 +39,7 @@ type SidebarProps = {
 function SidebarBody(props: SidebarProps) {
   const { notebooks, notebookFilter, onSelectNotebook, newNotebook, setNewNotebook, onCreateNotebook,
     filter, setFilter, tags, tagFilter, setTagFilter, onCreateNote, onOpenSecurity, onImport, onImportFolder, folderImportBusy, user, onLogout,
-    onCloseMobile, collapsed, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI, onOpenHomelab, mainView, onGoNotes,
+    onCloseMobile, collapsed, onRenameNotebook, onDeleteNotebook, onOpenBackup, onOpenAI,
     treeNotes, selectedNoteId, onSelectNote, onMoveNote, onCreateChildNote, onOpenMoveMenu,
     templates, onCreateFromTemplate, onOpenTemplates, onInstallApp, installAvailable, syncPending, syncing } = props;
   const [collapsedNodes, setCollapsedNodes] = useState<Set<number>>(new Set());
@@ -68,7 +68,7 @@ function SidebarBody(props: SidebarProps) {
               {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
             </button>
           ) : <span className="min-w-[24px]" />}
-          <button type="button" onClick={() => { onSelectNotebook(n.id); setFilter(''); onGoNotes(); onCloseMobile(); }}
+          <button type="button" onClick={() => { onSelectNotebook(n.id); setFilter(''); onCloseMobile(); }}
             className={`flex-1 min-w-0 text-left px-1.5 py-2 text-sm truncate ${notebookFilter === n.id ? 'text-accentink font-medium' : ''}`}
             style={{ paddingLeft: depth * 12 }}>
             <span className="inline-flex items-center gap-2 min-w-0 max-w-full">
@@ -99,7 +99,7 @@ function SidebarBody(props: SidebarProps) {
         <div className="flex items-center gap-2 px-1 pb-3">
           <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
           <span className="flex-1 min-w-0 font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8.5</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.8.6</span>
         </div>
       )}
       <div className="relative" ref={newMenuAnchorRef} data-new-menu-anchor>
@@ -133,17 +133,17 @@ function SidebarBody(props: SidebarProps) {
       </div>
       <nav aria-label="Điều hướng chính">
         <SectionLabel>Điều hướng</SectionLabel>
-        <button type="button" className={navItem(notebookFilter === null && filter === '')} onClick={() => { onSelectNotebook(null); setFilter(''); onGoNotes(); onCloseMobile(); }}><FileText size={16} className="shrink-0 text-muted" />{!collapsed && 'Tất cả ghi chú'}</button>
-        <button type="button" className={navItem(filter === 'recent')} onClick={() => { setFilter('recent'); onGoNotes(); onCloseMobile(); }}><Clock size={16} className="shrink-0 text-muted" />{!collapsed && 'Gần đây'}</button>
-        <button type="button" className={navItem(filter === 'favorites')} onClick={() => { setFilter('favorites'); onGoNotes(); onCloseMobile(); }}><Star size={16} className="shrink-0 text-muted" />{!collapsed && 'Yêu thích'}</button>
-        <button type="button" className={navItem(filter === 'pinned')} onClick={() => { setFilter('pinned'); onGoNotes(); onCloseMobile(); }}><Pin size={16} className="shrink-0 text-muted" />{!collapsed && 'Đã ghim'}</button>
-        <button type="button" className={navItem(filter === 'trash')} onClick={() => { setFilter('trash'); onGoNotes(); onCloseMobile(); }}><Trash2 size={16} className="shrink-0 text-muted" />{!collapsed && 'Thùng rác'}</button>
+        <button type="button" className={navItem(notebookFilter === null && filter === '')} onClick={() => { onSelectNotebook(null); setFilter(''); onCloseMobile(); }}><FileText size={16} className="shrink-0 text-muted" />{!collapsed && 'Tất cả ghi chú'}</button>
+        <button type="button" className={navItem(filter === 'recent')} onClick={() => { setFilter('recent'); onCloseMobile(); }}><Clock size={16} className="shrink-0 text-muted" />{!collapsed && 'Gần đây'}</button>
+        <button type="button" className={navItem(filter === 'favorites')} onClick={() => { setFilter('favorites'); onCloseMobile(); }}><Star size={16} className="shrink-0 text-muted" />{!collapsed && 'Yêu thích'}</button>
+        <button type="button" className={navItem(filter === 'pinned')} onClick={() => { setFilter('pinned'); onCloseMobile(); }}><Pin size={16} className="shrink-0 text-muted" />{!collapsed && 'Đã ghim'}</button>
+        <button type="button" className={navItem(filter === 'trash')} onClick={() => { setFilter('trash'); onCloseMobile(); }}><Trash2 size={16} className="shrink-0 text-muted" />{!collapsed && 'Thùng rác'}</button>
       </nav>
       {!collapsed && (
         <>
           <SectionLabel>Notebooks</SectionLabel>
           <div className="space-y-0.5">{tree(null, 0)}</div>
-          <button type="button" className={`${navItem(notebookFilter === 'unfiled')} mt-1`} onClick={() => { onSelectNotebook('unfiled'); setFilter(''); onGoNotes(); onCloseMobile(); }}>
+          <button type="button" className={`${navItem(notebookFilter === 'unfiled')} mt-1`} onClick={() => { onSelectNotebook('unfiled'); setFilter(''); onCloseMobile(); }}>
             <FileText size={16} className="shrink-0 text-muted" /> Chưa phân loại
             <span className="ml-auto text-xs text-faint">{treeNotes.filter(note => note.notebook_id === null).length}</span>
           </button>
@@ -193,7 +193,6 @@ function SidebarBody(props: SidebarProps) {
           <a href="/api/export/all" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover">Export tất cả (JSON)</a>
           <a href="/api/export/zip" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover">Export tất cả (ZIP .md)</a>
           <button type="button" onClick={() => { onOpenAI(); onCloseMobile(); }} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover"><Sparkles size={16} className="text-muted shrink-0" /> AI Assistant</button>
-          <button type="button" onClick={() => { onOpenHomelab(); onCloseMobile(); }} className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover ${mainView === 'homelab' ? 'bg-selected text-accentink font-medium' : ''}`}><Server size={16} className="text-muted shrink-0" /> Homelab</button>
           <button type="button" onClick={onOpenBackup} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm text-muted hover:bg-hover"><HardDrive size={16} /> Backup & Restore <span className="ml-auto text-[10px]">Phase D</span></button>
           </div>
           </details>

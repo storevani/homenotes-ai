@@ -9,7 +9,7 @@ import { hashPassword, verifyPassword, createSession, getSession, parseCookies, 
 import {
   generateTotpSecret, totpQrDataUrl, verifyTotpCode, createRecoveryCodes,
   consumeRecoveryCode, createChallenge, getChallenge, consumeChallenge, failChallenge,
-  getSetting, setSetting,
+  getSetting, setSetting, encryptTotpSecret, decryptTotpSecret, migrateTotpSecrets,
 } from './totp.js';
 import {
   BACKUP_DIR, APP_VERSION, createBackupFromKey, createBackupFromPassphrase,
@@ -23,7 +23,8 @@ import {
   OllamaProvider, OpenAICompatibleProvider, FakeProvider, checkOllama, checkOpenAI,
   buildProvider, type AIProvider, type AISettings, type ChatMessage,
 } from './ai.js';
-import { collectServer, normalizeProxyJump, type HLServer, type HLMetrics } from './homelab.js';
+
+migrateTotpSecrets();
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -319,7 +320,7 @@ app.post('/api/login/2fa', async (req, res) => {
   if (!u || !u.totp_enabled || !u.totp_secret) { consumeChallenge(ch.id); return res.status(401).json({ error: 'invalid challenge' }); }
   const key = `${req.ip}:${u.username}`;
   if (twoFaBlocked(key)) return res.status(429).json({ error: 'too many 2fa attempts, try again in 5 minutes' });
-  const step = verifyTotpCode(u.totp_secret, String(code || ''), u.totp_last_step);
+  const step = verifyTotpCode(decryptTotpSecret(u.totp_secret), String(code || ''), u.totp_last_step);
   if (step !== null) {
     db.exec('BEGIN');
     try {
@@ -408,7 +409,7 @@ app.post('/api/2fa/setup/start', setupAuth, async (req, res) => {
   const userId = setupUserId(req);
   const u = row<any>('SELECT username FROM users WHERE id=?', userId)!;
   const secret = generateTotpSecret();
-  db.prepare('UPDATE users SET totp_pending_secret=? WHERE id=?').run(secret, userId);
+  db.prepare('UPDATE users SET totp_pending_secret=? WHERE id=?').run(encryptTotpSecret(secret), userId);
   const qr = await totpQrDataUrl(u.username, secret);
   // The secret is shown once by the UI; the server never logs it.
   res.json({ secret, qrDataUrl: qr });
@@ -418,7 +419,7 @@ app.post('/api/2fa/setup/verify', setupAuth, async (req, res) => {
   const { code } = req.body || {};
   const u = row<any>('SELECT * FROM users WHERE id=?', userId)!;
   if (!u.totp_pending_secret) return res.status(400).json({ error: 'setup not started' });
-  const step = verifyTotpCode(u.totp_pending_secret, String(code || ''), null);
+  const step = verifyTotpCode(decryptTotpSecret(u.totp_pending_secret), String(code || ''), null);
   if (step === null) return res.status(401).json({ error: 'invalid totp code' });
   let codes: string[] = [];
   db.exec('BEGIN');
@@ -447,7 +448,7 @@ async function reauthOk(userId: number, password: string, code: string): Promise
   const v = await verifyPassword(String(password || ''), u.password_hash);
   if (!v.ok) return false;
   if (!u.totp_enabled) return true;
-  const step = u.totp_secret ? verifyTotpCode(u.totp_secret, String(code || ''), u.totp_last_step) : null;
+  const step = u.totp_secret ? verifyTotpCode(decryptTotpSecret(u.totp_secret), String(code || ''), u.totp_last_step) : null;
   if (step !== null) {
     db.prepare('UPDATE users SET totp_last_step=? WHERE id=?').run(step, userId);
     return true;
@@ -492,7 +493,7 @@ app.post('/api/change-password', requireAuth, requireCsrf, async (req, res) => {
   if (!v.ok) return res.status(401).json({ error: 'current password incorrect' });
   if (u.totp_enabled) {
     // A password change under 2FA also requires a fresh TOTP/recovery proof.
-    const step = u.totp_secret ? verifyTotpCode(u.totp_secret, String(code || ''), u.totp_last_step) : null;
+    const step = u.totp_secret ? verifyTotpCode(decryptTotpSecret(u.totp_secret), String(code || ''), u.totp_last_step) : null;
     if (step !== null) db.prepare('UPDATE users SET totp_last_step=? WHERE id=?').run(step, u.id);
     else if (!consumeRecoveryCode(u.id, String(code || ''))) return res.status(401).json({ error: '2fa code required' });
   }
@@ -1385,7 +1386,7 @@ app.post('/api/drive/disconnect', requireAuth, requireAdmin, requireCsrf, (_req,
 });
 
 // ---- AI (Phase E) ----
-// Safety contract (see SECURITY.md + docs/ai-homelab.md):
+// Safety contract (see SECURITY.md + docs/ai.md):
 // - The server NEVER calls a provider by itself. Every call comes from an
 //   explicit user action (AI sidebar button / chat send).
 // - Prompts and provider responses are NEVER written to the server log.
@@ -1642,197 +1643,9 @@ app.delete('/api/ai/chats/:id', requireAuth, requireCsrf, (req, res) => {
   res.json({ ok: true });
 });
 
-// ---- Homelab (Phase E, admin-only, read-only collectors) ----
-function serializeHLServer(s: any) {
-  const st = row<any>('SELECT * FROM hl_status WHERE server_id=?', s.id);
-  let metrics: HLMetrics | null = null;
-  let collectedAt: string | null = null;
-  let ok: boolean | null = null;
-  let error: string | null = null;
-  if (st) {
-    try { metrics = JSON.parse(st.metrics_json || '{}'); } catch { metrics = null; }
-    collectedAt = st.collected_at;
-    ok = !!st.ok;
-    error = st.error || null;
-  }
-  return { ...s, status: { collected: !!st, ok, metrics, error, collectedAt } };
-}
-function cleanSshUser(value: unknown): string {
-  const user = String(value ?? 'muse-agent').trim();
-  if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,63}$/.test(user)) throw new Error('SSH user không hợp lệ');
-  return user;
-}
-function cleanSshIdentityFile(value: unknown): string | null {
-  const file = String(value ?? '').trim().slice(0, 300);
-  if (!file) return null;
-  if (file.startsWith('-') || /[\r\n\0]/.test(file)) throw new Error('identity file không hợp lệ');
-  return file;
-}
-function cleanSshHost(value: unknown): string {
-  const host = String(value ?? '').trim();
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9.:-]{0,199}$/.test(host)) throw new Error('SSH host không hợp lệ');
-  return host;
-}
-app.get('/api/homelab/servers', requireAuth, requireAdmin, (_req, res) => {
-  res.json(all('SELECT * FROM hl_servers ORDER BY name').map(serializeHLServer));
-});
-app.post('/api/homelab/servers', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  const b = req.body || {};
-  const name = String(b.name || '').trim().slice(0, 100);
-  let host: string;
-  let sshUser: string;
-  let proxyJump: string | null;
-  let identityFile: string | null;
-  try { host = cleanSshHost(b.host); sshUser = cleanSshUser(b.sshUser); proxyJump = normalizeProxyJump(b.proxyCommand); identityFile = cleanSshIdentityFile(b.identityFile); }
-  catch (e: any) { return res.status(400).json({ error: e.message }); }
-  if (!name || !host) return res.status(400).json({ error: 'name và host là bắt buộc' });
-  const port = Number(b.port ?? 22);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return res.status(400).json({ error: 'port phải là 1..65535' });
-  const role = ['server', 'docker', 'proxy', 'camera', 'router', 'other'].includes(String(b.role)) ? String(b.role) : 'server';
-  const r = db.prepare('INSERT INTO hl_servers (name, role, host, port, ssh_user, identity_file, proxy_command, services, notes) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run(name, role, host, port, sshUser,
-      identityFile,
-      proxyJump,
-      String(b.services || '').trim().slice(0, 300),
-      String(b.notes || '').trim().slice(0, 2000));
-  res.status(201).json(serializeHLServer(row('SELECT * FROM hl_servers WHERE id=?', Number(r.lastInsertRowid))));
-});
-app.put('/api/homelab/servers/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  const id = Number(req.params.id);
-  const cur = row<any>('SELECT * FROM hl_servers WHERE id=?', id);
-  if (!cur) return res.status(404).json({ error: 'not found' });
-  const b = req.body || {};
-  const port = b.port !== undefined ? Number(b.port) : cur.port;
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return res.status(400).json({ error: 'port phải là 1..65535' });
-  let host: string;
-  let sshUser: string;
-  let proxyJump: string | null;
-  let identityFile: string | null;
-  try {
-    host = cleanSshHost(b.host ?? cur.host);
-    sshUser = cleanSshUser(b.sshUser ?? cur.ssh_user);
-    proxyJump = b.proxyCommand !== undefined ? normalizeProxyJump(b.proxyCommand) : normalizeProxyJump(cur.proxy_command);
-    identityFile = b.identityFile !== undefined ? cleanSshIdentityFile(b.identityFile) : cur.identity_file;
-  } catch (e: any) { return res.status(400).json({ error: e.message }); }
-  db.prepare(`UPDATE hl_servers SET name=?, role=?, host=?, port=?, ssh_user=?, identity_file=?, proxy_command=?, services=?, notes=?, updated_at=datetime('now') WHERE id=?`)
-    .run(
-      String(b.name ?? cur.name).trim().slice(0, 100) || cur.name,
-      ['server', 'docker', 'proxy', 'camera', 'router', 'other'].includes(String(b.role)) ? String(b.role) : cur.role,
-      host,
-      port,
-      sshUser,
-      identityFile,
-      proxyJump,
-      String(b.services ?? cur.services).trim().slice(0, 300),
-      String(b.notes ?? cur.notes).trim().slice(0, 2000),
-      id);
-  res.json(serializeHLServer(row('SELECT * FROM hl_servers WHERE id=?', id)));
-});
-app.delete('/api/homelab/servers/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  db.prepare('DELETE FROM hl_servers WHERE id=?').run(Number(req.params.id));
-  res.json({ ok: true });
-});
-const collecting = new Set<number>();
-app.post('/api/homelab/servers/:id/collect', requireAuth, requireAdmin, requireCsrf, async (req, res) => {
-  const id = Number(req.params.id);
-  const s = row<any>('SELECT * FROM hl_servers WHERE id=?', id);
-  if (!s) return res.status(404).json({ error: 'not found' });
-  if (collecting.has(id)) return res.status(409).json({ error: 'đang thu thập số liệu cho server này' });
-  collecting.add(id);
-  try {
-    const result = await collectServer(s as HLServer);
-    db.prepare(`INSERT INTO hl_status (server_id, ok, metrics_json, error, collected_at) VALUES (?,?,?,?,?)
-      ON CONFLICT(server_id) DO UPDATE SET ok=excluded.ok, metrics_json=excluded.metrics_json, error=excluded.error, collected_at=excluded.collected_at`)
-      .run(id, result.ok ? 1 : 0, JSON.stringify(result.metrics), result.error || null, result.collectedAt);
-    res.json({ ok: result.ok, metrics: result.metrics, error: result.error, collectedAt: result.collectedAt });
-  } finally {
-    collecting.delete(id);
-  }
-});
-app.get('/api/homelab/overview', requireAuth, requireAdmin, (_req, res) => {
-  const servers = all('SELECT * FROM hl_servers ORDER BY name').map(serializeHLServer);
-  const openIncidents = row<{ n: number }>("SELECT COUNT(*) n FROM hl_incidents WHERE status='open'")!.n;
-  res.json({ servers, openIncidents });
-});
-app.get('/api/homelab/incidents', requireAuth, requireAdmin, (_req, res) => {
-  res.json(all(`SELECT i.*, s.name server_name FROM hl_incidents i LEFT JOIN hl_servers s ON s.id=i.server_id ORDER BY i.occurred_at DESC LIMIT 100`));
-});
-app.post('/api/homelab/incidents', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  const b = req.body || {};
-  const title = String(b.title || '').trim().slice(0, 200);
-  if (!title) return res.status(400).json({ error: 'title là bắt buộc' });
-  const serverId = b.serverId ? Number(b.serverId) : null;
-  if (serverId !== null && !row('SELECT id FROM hl_servers WHERE id=?', serverId)) return res.status(400).json({ error: 'server not found' });
-  const r = db.prepare('INSERT INTO hl_incidents (server_id, title, description, status, occurred_at) VALUES (?,?,?,?,?)')
-    .run(serverId, title, String(b.description || '').slice(0, 5000), String(b.status || 'open') === 'resolved' ? 'resolved' : 'open', String(b.occurredAt || new Date().toISOString()).slice(0, 30));
-  res.status(201).json(row('SELECT * FROM hl_incidents WHERE id=?', Number(r.lastInsertRowid)));
-});
-app.put('/api/homelab/incidents/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  const id = Number(req.params.id);
-  const cur = row<any>('SELECT * FROM hl_incidents WHERE id=?', id);
-  if (!cur) return res.status(404).json({ error: 'not found' });
-  const b = req.body || {};
-  const status = String(b.status || cur.status) === 'resolved' ? 'resolved' : 'open';
-  db.prepare(`UPDATE hl_incidents SET title=?, description=?, status=?, occurred_at=?, resolved_at=? WHERE id=?`)
-    .run(String(b.title ?? cur.title).trim().slice(0, 200) || cur.title,
-      String(b.description ?? cur.description).slice(0, 5000),
-      status,
-      String(b.occurredAt ?? cur.occurred_at).slice(0, 30),
-      status === 'resolved' ? (cur.resolved_at || new Date().toISOString()) : null,
-      id);
-  res.json(row('SELECT * FROM hl_incidents WHERE id=?', id));
-});
-app.delete('/api/homelab/incidents/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  db.prepare('DELETE FROM hl_incidents WHERE id=?').run(Number(req.params.id));
-  res.json({ ok: true });
-});
-app.get('/api/homelab/checklists', requireAuth, requireAdmin, (req, res) => {
-  const serverId = req.query.server_id ? Number(req.query.server_id) : null;
-  const lists = serverId !== null
-    ? all('SELECT * FROM hl_checklists WHERE server_id=? ORDER BY created_at DESC', serverId)
-    : all('SELECT * FROM hl_checklists ORDER BY created_at DESC');
-  res.json(lists.map((l: any) => ({ ...l, items: all('SELECT * FROM hl_checklist_items WHERE checklist_id=? ORDER BY id', l.id).map((i: any) => ({ ...i, done: !!i.done })) })));
-});
-app.post('/api/homelab/checklists', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  const b = req.body || {};
-  const title = String(b.title || '').trim().slice(0, 200);
-  if (!title) return res.status(400).json({ error: 'title là bắt buộc' });
-  const serverId = b.serverId ? Number(b.serverId) : null;
-  if (serverId !== null && !row('SELECT id FROM hl_servers WHERE id=?', serverId)) return res.status(400).json({ error: 'server not found' });
-  const r = db.prepare('INSERT INTO hl_checklists (server_id, title) VALUES (?,?)').run(serverId, title);
-  const id = Number(r.lastInsertRowid);
-  for (const label of Array.isArray(b.items) ? b.items : []) {
-    const t = String(label || '').trim().slice(0, 200);
-    if (t) db.prepare('INSERT INTO hl_checklist_items (checklist_id, label) VALUES (?,?)').run(id, t);
-  }
-  res.status(201).json({ ...row('SELECT * FROM hl_checklists WHERE id=?', id), items: all('SELECT * FROM hl_checklist_items WHERE checklist_id=? ORDER BY id', id).map((i: any) => ({ ...i, done: !!i.done })) });
-});
-app.delete('/api/homelab/checklists/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  db.prepare('DELETE FROM hl_checklists WHERE id=?').run(Number(req.params.id));
-  res.json({ ok: true });
-});
-app.post('/api/homelab/checklists/:id/items', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  const cid = Number(req.params.id);
-  if (!row('SELECT id FROM hl_checklists WHERE id=?', cid)) return res.status(404).json({ error: 'not found' });
-  const label = String(req.body?.label || '').trim().slice(0, 200);
-  if (!label) return res.status(400).json({ error: 'label là bắt buộc' });
-  const r = db.prepare('INSERT INTO hl_checklist_items (checklist_id, label) VALUES (?,?)').run(cid, label);
-  res.status(201).json({ ...row('SELECT * FROM hl_checklist_items WHERE id=?', Number(r.lastInsertRowid)), done: false });
-});
-app.put('/api/homelab/checklist-items/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  const id = Number(req.params.id);
-  const cur = row<any>('SELECT * FROM hl_checklist_items WHERE id=?', id);
-  if (!cur) return res.status(404).json({ error: 'not found' });
-  db.prepare('UPDATE hl_checklist_items SET label=?, done=? WHERE id=?')
-    .run(String(req.body?.label ?? cur.label).trim().slice(0, 200) || cur.label,
-      req.body?.done !== undefined ? (req.body.done ? 1 : 0) : cur.done, id);
-  const u = row<any>('SELECT * FROM hl_checklist_items WHERE id=?', id);
-  res.json({ ...u, done: !!u.done });
-});
-app.delete('/api/homelab/checklist-items/:id', requireAuth, requireAdmin, requireCsrf, (req, res) => {
-  db.prepare('DELETE FROM hl_checklist_items WHERE id=?').run(Number(req.params.id));
-  res.json({ ok: true });
-});
+// Homelab module removed in v0.8.6; legacy tables remain for backup compatibility.
+
+app.use('/api', (_req, res) => res.status(404).json({ error: 'not found' }));
 
 // ---- static frontend (production build) ----
 const CLIENT = path.resolve(process.cwd(), 'dist-client');

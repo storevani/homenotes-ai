@@ -58,7 +58,7 @@ export default function LoginView({ needsSetup, loginStep, setLoginStep, setupFo
           <span className="w-10 h-10 rounded-[12px] bg-accent text-white inline-flex items-center justify-center"><NotebookPen size={20} /></span>
           <div>
             <h1 className="text-xl font-bold tracking-tight leading-none">HomeNotes AI</h1>
-            <p className="text-xs text-muted mt-1">Ghi chú Markdown cho homelab của bạn</p>
+            <p className="text-xs text-muted mt-1">Ghi chú Markdown riêng tư của bạn</p>
           </div>
         </div>
         <div className="mt-4 flex items-center justify-between">

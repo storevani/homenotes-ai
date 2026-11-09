@@ -9,6 +9,13 @@ export type OfflineDraft = {
   queuedAt: number;
 };
 
+export type LocalDraftBackup = {
+  title: string;
+  content: string;
+  tags: string;
+  savedAt: number;
+};
+
 const USER_KEY = 'hn-offline-user';
 
 function readJson<T>(key: string): T | null {
@@ -38,6 +45,20 @@ export function clearOfflineUser(): void {
   try { localStorage.removeItem(USER_KEY); } catch {}
 }
 
+export function clearSyncedOfflineCache(userId: number): number {
+  const prefix = scoped(userId, '');
+  const preservedQueue = queueKey(userId);
+  const keys: string[] = [];
+  try {
+    for (let index = 0; index < localStorage.length; index++) {
+      const key = localStorage.key(index);
+      if (key && ((key.startsWith(prefix) && key !== preservedQueue) || key.startsWith('hn-draft-'))) keys.push(key);
+    }
+    for (const key of keys) localStorage.removeItem(key);
+  } catch {}
+  return keys.length;
+}
+
 export function cacheOfflineData(userId: number, name: string, value: unknown): void {
   writeJson(scoped(userId, name), value);
 }
@@ -56,6 +77,30 @@ export function getOfflineNote(userId: number, noteId: number): Note | null {
 
 function queueKey(userId: number): string {
   return scoped(userId, 'sync-queue');
+}
+
+function localDraftKey(userId: number, noteId: number): string {
+  return scoped(userId, `draft-${noteId}`);
+}
+
+export function cacheLocalDraft(userId: number, noteId: number, draft: LocalDraftBackup): void {
+  writeJson(localDraftKey(userId, noteId), draft);
+}
+
+export function getLocalDraft(userId: number, noteId: number): LocalDraftBackup | null {
+  const current = readJson<LocalDraftBackup>(localDraftKey(userId, noteId));
+  if (current) return current;
+  const legacyKey = `hn-draft-${noteId}`;
+  const legacy = readJson<LocalDraftBackup>(legacyKey);
+  if (legacy) {
+    writeJson(localDraftKey(userId, noteId), legacy);
+    try { localStorage.removeItem(legacyKey); } catch {}
+  }
+  return legacy;
+}
+
+export function removeLocalDraft(userId: number, noteId: number): void {
+  try { localStorage.removeItem(localDraftKey(userId, noteId)); } catch {}
 }
 
 export function getOfflineDrafts(userId: number): OfflineDraft[] {

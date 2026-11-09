@@ -4,8 +4,9 @@ import { renderMarkdown } from './lib/markdown';
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor } from './lib/types';
 import { sortNotes } from './lib/types';
 import {
-  cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, getOfflineData,
-  getOfflineDrafts, getOfflineNote, getOfflineUser, queueOfflineDraft, removeOfflineDraft,
+  cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache,
+  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, queueOfflineDraft,
+  removeLocalDraft, removeOfflineDraft, type OfflineDraft,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
 import NoteList from './components/NoteList';
@@ -18,7 +19,6 @@ const CommandPalette = lazy(() => import('./components/CommandPalette'));
 const SecurityPanel = lazy(() => import('./components/SecurityPanel'));
 const BackupPanel = lazy(() => import('./components/BackupPanel'));
 const AIPanel = lazy(() => import('./components/AIPanel'));
-const HomelabView = lazy(() => import('./components/HomelabView'));
 const TemplatesModal = lazy(() => import('./components/TemplatesModal'));
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
@@ -26,6 +26,7 @@ type ConfirmKind = { type: 'delete-note' } | { type: 'delete-notebook'; nb: Note
 type SearchTarget = { noteId: number; query: string; nonce: number };
 type NotebookFilter = number | 'unfiled' | null;
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
+type SyncConflict = { draft: OfflineDraft; current: Note };
 
 function useTheme() {
   const [theme, setTheme] = useState<string>(() => localStorage.getItem('hn-theme') || 'system');
@@ -112,10 +113,10 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
   const [localDraft, setLocalDraft] = useState<{ title: string; content: string; tags: string; savedAt: number } | null>(null);
+  const [syncConflict, setSyncConflict] = useState<SyncConflict | null>(null);
   const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem('hn-sidebar-w') || 252));
   const [noteListWidth, setNoteListWidth] = useState(() => Number(localStorage.getItem('hn-notelist-w') || 320));
   const [noteListCollapsed, setNoteListCollapsed] = useState(false);
-  const [mainView, setMainView] = useState<'notes' | 'homelab'>('notes');
   const [aiOpen, setAiOpen] = useState(false);
   // AppFlowy workspace: nested-page tree + templates.
   const [treeNotes, setTreeNotes] = useState<TreeNote[]>([]);
@@ -277,13 +278,12 @@ export default function App() {
       // exists for this note, offer to restore it — server stays the source
       // of truth, the backup is only offered, never applied silently.
       try {
-        const raw = localStorage.getItem(`hn-draft-${selected.id}`);
-        if (raw) {
-          const b = JSON.parse(raw);
+        const b = userId ? getLocalDraft(userId, selected.id) : null;
+        if (b) {
           const serverTs = new Date(selected.updated_at + 'Z').getTime();
           if (b && b.savedAt > serverTs && (b.content !== selected.content || b.title !== selected.title)) {
             setLocalDraft(b);
-          } else { setLocalDraft(null); localStorage.removeItem(`hn-draft-${selected.id}`); }
+          } else { setLocalDraft(null); if (userId) removeLocalDraft(userId, selected.id); }
         } else setLocalDraft(null);
       } catch { setLocalDraft(null); }
     } else setLocalDraft(null);
@@ -329,12 +329,12 @@ export default function App() {
         if (userId) { removeOfflineDraft(userId, noteId); cacheOfflineNote(userId, updated); setSyncPending(getOfflineDrafts(userId).length); syncConflictBlocked.current = false; }
         if (seq !== saveSeq.current || selectedIdRef.current !== noteId) return;
         setSelected(updated); setDirty(false); setSaveState('saved'); setLastSaved(new Date().toLocaleTimeString('vi-VN'));
-        try { localStorage.removeItem(`hn-draft-${noteId}`); } catch {}
+        if (userId) removeLocalDraft(userId, noteId);
         setLocalDraft(null);
         loadNotes(); loadAll(); loadTree(); loadMeta(noteId);
       } catch (e: any) {
         if (seq !== saveSeq.current || selectedIdRef.current !== noteId) return;
-        try { localStorage.setItem(`hn-draft-${noteId}`, JSON.stringify({ ...d, savedAt: Date.now() })); } catch {}
+        if (userId) cacheLocalDraft(userId, noteId, { ...d, savedAt: Date.now() });
         if (!(e instanceof ApiError) || e.status === 0 || !navigator.onLine) { storeOffline(); return; }
         setSaveState('error');
         toastMsg(e instanceof ApiError && e.status === 409
@@ -367,7 +367,7 @@ export default function App() {
           noteRevisions.current.set(item.noteId, updated.revision || item.baseRevision + 1);
           if (selectedIdRef.current === item.noteId) {
             setSelected(updated); setDirty(false); setSaveState('saved');
-            try { localStorage.removeItem(`hn-draft-${item.noteId}`); } catch {}
+            removeLocalDraft(userId, item.noteId);
           }
         } catch (error: any) {
           const current = error instanceof ApiError && error.status === 409 ? error.data?.current as Note | undefined : undefined;
@@ -378,7 +378,11 @@ export default function App() {
             if (selectedIdRef.current === item.noteId) setSelected(current);
             continue;
           }
-          if (current) { conflictCount++; continue; }
+          if (current) {
+            conflictCount++;
+            setSyncConflict({ draft: item, current });
+            break;
+          }
           throw error;
         }
       }
@@ -417,7 +421,7 @@ export default function App() {
     clearTimeout(draftBackupTimer.current);
     draftBackupTimer.current = setTimeout(() => {
       try {
-        localStorage.setItem(`hn-draft-${selected.id}`, JSON.stringify({ ...draft, savedAt: Date.now() }));
+        if (userId) cacheLocalDraft(userId, selected.id, { ...draft, savedAt: Date.now() });
       } catch {}
     }, 500);
     return () => clearTimeout(draftBackupTimer.current);
@@ -439,7 +443,7 @@ export default function App() {
   // re-open. Call this in every path that changes `selected`.
   const flushPendingSave = useCallback(async () => {
     if (!selected || !dirty) return;
-    try { localStorage.setItem(`hn-draft-${selected.id}`, JSON.stringify({ ...draft, savedAt: Date.now() })); } catch {}
+    if (userId) cacheLocalDraft(userId, selected.id, { ...draft, savedAt: Date.now() });
     clearTimeout(saveTimer.current);
     try { await saveNote(); } catch {}
   }, [selected, dirty, draft, saveNote]);
@@ -509,7 +513,67 @@ export default function App() {
     } catch (err: any) { setSecErr(err.message); }
     finally { setAuthBusy(false); }
   }
-  async function doLogout() { await flushPendingSave(); try { await apiPost('/api/logout', {}); } catch {} clearOfflineUser(); setUser(null); setSelected(null); }
+  async function doLogout() {
+    await flushPendingSave();
+    const pending = userId ? getOfflineDrafts(userId).length : 0;
+    if (pending > 0 && !window.confirm(`Còn ${pending} bản nháp chưa đồng bộ. Đăng xuất sẽ giữ chúng trên thiết bị và xóa cache đã đồng bộ. Tiếp tục?`)) return;
+    try { await apiPost('/api/logout', {}); } catch {}
+    if (userId) clearSyncedOfflineCache(userId);
+    clearOfflineUser(); setUser(null); setSelected(null);
+  }
+  function finishSyncConflict(note: Note) {
+    if (!userId || !syncConflict) return;
+    removeOfflineDraft(userId, syncConflict.draft.noteId);
+    removeLocalDraft(userId, syncConflict.draft.noteId);
+    cacheOfflineNote(userId, note);
+    noteRevisions.current.set(note.id, note.revision || 1);
+    if (selectedIdRef.current === note.id) { setSelected(note); setDirty(false); setSaveState('saved'); }
+    setSyncPending(getOfflineDrafts(userId).length);
+    setSyncConflict(null);
+    syncConflictBlocked.current = false;
+    window.setTimeout(() => void syncOfflineDrafts(), 0);
+  }
+  async function keepServerConflict() {
+    if (!syncConflict) return;
+    finishSyncConflict(syncConflict.current);
+    toastMsg('Đã giữ phiên bản trên máy chủ');
+  }
+  async function overwriteConflictWithOffline() {
+    if (!syncConflict) return;
+    const { draft: offlineDraft, current } = syncConflict;
+    try {
+      const updated = await apiPut(`/api/notes/${offlineDraft.noteId}`, {
+        title: offlineDraft.title,
+        content: offlineDraft.content,
+        tags: offlineDraft.tags.split(',').map(tag => tag.trim()).filter(Boolean),
+        expected_revision: current.revision,
+      });
+      finishSyncConflict(updated);
+      toastMsg('Đã ghi phiên bản offline lên máy chủ');
+      await Promise.all([loadNotes(), loadAll(), loadTree()]);
+    } catch (error: any) {
+      const latest = error instanceof ApiError && error.status === 409 ? error.data?.current as Note | undefined : undefined;
+      if (latest) setSyncConflict({ draft: offlineDraft, current: latest });
+      toastMsg('Chưa xử lý được xung đột: ' + error.message, 'err');
+    }
+  }
+  async function duplicateOfflineConflict() {
+    if (!syncConflict) return;
+    const { draft: offlineDraft, current } = syncConflict;
+    try {
+      await apiPost('/api/notes', {
+        title: `${offlineDraft.title || current.title} (bản offline)`,
+        content: offlineDraft.content,
+        notebook_id: current.notebook_id,
+        tags: offlineDraft.tags.split(',').map(tag => tag.trim()).filter(Boolean),
+      });
+      finishSyncConflict(current);
+      toastMsg('Đã giữ bản máy chủ và tạo bản sao offline');
+      await Promise.all([loadNotes(), loadAll(), loadTree()]);
+    } catch (error: any) {
+      toastMsg('Không tạo được bản sao: ' + error.message, 'err');
+    }
+  }
   async function createNote() {
     if (!online) { toastMsg('Tạo ghi chú mới cần mạng. Bạn vẫn có thể sửa ghi chú đã mở trước đó.', 'err'); return; }
     await flushPendingSave();
@@ -646,7 +710,7 @@ export default function App() {
     toastMsg(`Đang import ${markdownFiles.length} file Markdown…`);
     try {
       const result = await api('/api/import/folder', { method: 'POST', body: form });
-      setFilter(''); setTagFilter(''); setNotebookFilter(result.rootNotebookId); setMainView('notes');
+      setFilter(''); setTagFilter(''); setNotebookFilter(result.rootNotebookId);
       await Promise.all([loadAll(), loadTree()]);
       if (result.firstNote) setSelected(result.firstNote);
       toastMsg(`Đã import ${result.notesCreated} ghi chú vào ${result.notebooksCreated} notebook`);
@@ -701,7 +765,7 @@ export default function App() {
     toastMsg('Đã khôi phục bản nháp chưa đồng bộ');
   }
   function discardLocalDraft() {
-    if (selected) { try { localStorage.removeItem(`hn-draft-${selected.id}`); } catch {} }
+    if (selected && userId) removeLocalDraft(userId, selected.id);
     setLocalDraft(null);
   }
   // AI result insertion: the AI panel never writes to a note by itself —
@@ -792,7 +856,7 @@ export default function App() {
               onRenameNotebook={nb => setRenameNb({ nb, title: nb.title })}
               onDeleteNotebook={nb => setConfirm({ type: 'delete-notebook', nb })}
               onOpenBackup={() => setBackupOpen(true)}
-              onOpenAI={() => setAiOpen(true)} onOpenHomelab={() => setMainView('homelab')} mainView={mainView} onGoNotes={() => setMainView('notes')}
+              onOpenAI={() => setAiOpen(true)}
               treeNotes={treeNotes} selectedNoteId={selected?.id ?? null} onSelectNote={n => selectNoteById(n.id)}
               onMoveNote={moveNote} onCreateChildNote={createChildNote} onOpenMoveMenu={n => setMoveTarget(n)}
               templates={templates} onCreateFromTemplate={createFromTemplate} onOpenTemplates={() => setTemplatesOpen(true)}
@@ -807,15 +871,11 @@ export default function App() {
             }} />
           </>
         )}
-        {mainView === 'homelab' ? (
-          <Suspense fallback={<div className="flex-1 grid place-items-center text-sm text-muted">Đang tải Homelab…</div>}><HomelabView toast={toastMsg} /></Suspense>
-        ) : (
-          <>
         {!focusMode && !noteListCollapsed && (
           <>
             <div className={selected ? 'hidden xl:contents' : 'contents'}>
               <NoteList notes={notes} notebooks={notebooks} notebookFilter={notebookFilter}
-                onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); setMainView('notes'); }}
+                onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); }}
                 loading={notesLoading} selectedId={selected?.id ?? null} width={noteListWidth}
                 onSelect={n => { selectNoteById(n.id); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
                 onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
@@ -861,8 +921,6 @@ export default function App() {
             searchRequest={searchTarget?.noteId === selected?.id ? searchTarget : null} onClearSearch={() => setSearchTarget(null)}
             syncPending={!!selected && getOfflineDrafts(userId).some(item => item.noteId === selected.id)} />
         </div>
-          </>
-        )}
       </div>
 
       <Suspense fallback={null}>
@@ -924,6 +982,28 @@ export default function App() {
         confirmLabel="Vẫn import" danger={false}
         onCancel={() => setImportWarning(null)}
         onConfirm={async () => { if (!importWarning) return; const f = importWarning.file; setImportWarning(null); await doImportMd(f); }} />
+      <Modal open={!!syncConflict} onClose={() => {}} title="Xung đột đồng bộ" wide closable={false}>
+        {syncConflict && <>
+          <p className="text-sm text-muted leading-relaxed">Ghi chú này đã đổi trên máy chủ trong lúc thiết bị offline. Chọn rõ phiên bản cần giữ; không dữ liệu nào bị ghi đè tự động.</p>
+          <div className="grid sm:grid-cols-2 gap-3 mt-4">
+            <section className="rounded-[12px] border border-line bg-bg p-3 min-w-0">
+              <div className="text-xs font-semibold text-muted mb-2">TRÊN MÁY CHỦ · revision {syncConflict.current.revision}</div>
+              <div className="font-medium text-sm truncate mb-2">{syncConflict.current.title}</div>
+              <pre className="text-xs whitespace-pre-wrap break-words max-h-[34dvh] overflow-y-auto">{syncConflict.current.content || '— trống —'}</pre>
+            </section>
+            <section className="rounded-[12px] border border-warning/50 bg-warning/5 p-3 min-w-0">
+              <div className="text-xs font-semibold text-muted mb-2">BẢN OFFLINE · từ revision {syncConflict.draft.baseRevision}</div>
+              <div className="font-medium text-sm truncate mb-2">{syncConflict.draft.title}</div>
+              <pre className="text-xs whitespace-pre-wrap break-words max-h-[34dvh] overflow-y-auto">{syncConflict.draft.content || '— trống —'}</pre>
+            </section>
+          </div>
+          <div className="flex flex-col sm:flex-row sm:justify-end gap-2 mt-5">
+            <button type="button" className="min-h-[40px] px-4 rounded-[10px] border border-line text-sm font-medium hover:bg-hover" onClick={keepServerConflict}>Giữ bản máy chủ</button>
+            <button type="button" className="min-h-[40px] px-4 rounded-[10px] border border-line text-sm font-medium hover:bg-hover" onClick={duplicateOfflineConflict}>Tạo bản sao offline</button>
+            <button type="button" className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium hover:brightness-110" onClick={overwriteConflictWithOffline}>Dùng bản offline</button>
+          </div>
+        </>}
+      </Modal>
       <ConfirmDialog open={confirm?.type === 'delete-note'} title="Xóa vĩnh viễn ghi chú?"
         body={<>Ghi chú “{selected?.title}” và các file đính kèm của nó sẽ bị xóa vĩnh viễn và không thể khôi phục.
           {selected && treeNotes.some(t => t.parent_note_id === selected.id) && <> Các trang con của nó cũng sẽ bị xóa vĩnh viễn cùng lúc.</>}</>}

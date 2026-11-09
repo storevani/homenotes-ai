@@ -88,6 +88,12 @@ function dbHash(dir) {
   db.close();
   return row ? row.password_hash : null;
 }
+function dbTotpSecrets(dir) {
+  const db = new DatabaseSync(path.join(dir, 'homenotes.db'));
+  const value = db.prepare('SELECT totp_secret, totp_pending_secret FROM users WHERE username=?').get('alice');
+  db.close();
+  return value || { totp_secret: null, totp_pending_secret: null };
+}
 
 // Phases (rate limits are in-memory, so each phase runs on a fresh server
 // start; see scripts/run-phase-c-tests.sh):
@@ -115,6 +121,8 @@ authed(r);
 r = await req('/api/2fa/setup/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
 assert(r.status === 200 && r.body.secret && r.body.qrDataUrl && r.body.qrDataUrl.startsWith('data:image/png'), 'setup start returns secret + QR data URL');
 const secret = r.body.secret;
+let storedSecrets = dbTotpSecrets(DATA_DIR);
+assert(storedSecrets.totp_pending_secret?.startsWith('sk1:') && storedSecrets.totp_pending_secret !== secret, 'pending TOTP secret encrypted at rest');
 await logout();
 r = await loginPw('alice', 'AlicePass123');
 assert(r.status === 200 && !r.body.needs2fa, 'pending secret does not trigger 2FA login');
@@ -129,6 +137,8 @@ assert(r.status === 200 && r.body.enabled === false, '2FA still disabled after w
 // Correct code activates + returns 10 recovery codes.
 r = await req('/api/2fa/setup/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: totp(secret) }) });
 assert(r.status === 200 && Array.isArray(r.body.recoveryCodes) && r.body.recoveryCodes.length === 10, 'setup verify with correct code activates + 10 recovery codes');
+storedSecrets = dbTotpSecrets(DATA_DIR);
+assert(storedSecrets.totp_secret?.startsWith('sk1:') && storedSecrets.totp_pending_secret === null, 'active TOTP secret remains encrypted at rest');
 const recoveryCodes = r.body.recoveryCodes;
 assert(recoveryCodes.every(c => /^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(c)), 'recovery code format');
 lastTotpStep = Math.floor(Date.now() / 30000); // activation step is now used

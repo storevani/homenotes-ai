@@ -27,6 +27,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR, DB_PATH, ATTACH_DIR, db, row, all } from './db.js';
+export { encryptWithServerKey, decryptWithServerKey } from './server-key.js';
+import { encryptWithServerKey, decryptWithServerKey } from './server-key.js';
 
 export const BACKUP_FORMAT = 1;
 // Schema 6 = migration 006 (AppFlowy workspace: nested pages, icon/cover,
@@ -37,44 +39,10 @@ export const CURRENT_SCHEMA_VERSION = 7;
 export const BACKUP_MAGIC = 'HNB1';
 export const BACKUP_EXT = '.hnbak';
 export const BACKUP_DIR = path.join(DATA_DIR, 'backups');
-export const APP_VERSION = '0.8.5';
+export const APP_VERSION = '0.8.6';
 
 export function sha256Hex(data: string | Buffer): string {
   return crypto.createHash('sha256').update(data).digest('hex');
-}
-
-// ---- Server key (encrypts stored secrets at rest: auto-backup key, Drive
-// tokens). Env var wins; otherwise a key file is generated once, 0600. ----
-const SERVER_KEY_FILE = path.join(DATA_DIR, '.server-key');
-export function getServerKey(): Buffer {
-  const env = process.env.HOMENOTES_SERVER_KEY;
-  if (env) {
-    const b = Buffer.from(env.trim(), 'hex');
-    if (b.length !== 32) throw new Error('HOMENOTES_SERVER_KEY must be 32 bytes, hex-encoded');
-    return b;
-  }
-  if (fs.existsSync(SERVER_KEY_FILE)) return fs.readFileSync(SERVER_KEY_FILE);
-  const key = crypto.randomBytes(32);
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(SERVER_KEY_FILE, key, { mode: 0o600 });
-  try { fs.chmodSync(SERVER_KEY_FILE, 0o600); } catch {}
-  return key;
-}
-export function encryptWithServerKey(data: Buffer): string {
-  const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', getServerKey(), iv);
-  const ct = Buffer.concat([c.update(data), c.final()]);
-  return `sk1:${iv.toString('base64')}:${c.getAuthTag().toString('base64')}:${ct.toString('base64')}`;
-}
-export function decryptWithServerKey(enc: string): Buffer {
-  const parts = String(enc || '').split(':');
-  if (parts.length !== 4 || parts[0] !== 'sk1') throw new Error('bad server-key envelope');
-  const iv = Buffer.from(parts[1], 'base64');
-  const tag = Buffer.from(parts[2], 'base64');
-  const ct = Buffer.from(parts[3], 'base64');
-  const d = crypto.createDecipheriv('aes-256-gcm', getServerKey(), iv);
-  d.setAuthTag(tag);
-  return Buffer.concat([d.update(ct), d.final()]);
 }
 
 // ---- Backup passphrase / recovery key ----
@@ -179,7 +147,11 @@ export function noteChecksum(n: any): string {
   return sha256Hex(`${n.id}\n${n.title}\n${n.content}\n${n.updated_at}`);
 }
 export function buildBackupPayload(snap: DatabaseSync): any {
-  const users = snap.prepare('SELECT * FROM users ORDER BY id').all();
+  const users = (snap.prepare('SELECT * FROM users ORDER BY id').all() as any[]).map((user) => ({
+    ...user,
+    totp_secret: user.totp_secret?.startsWith('sk1:') ? decryptWithServerKey(user.totp_secret).toString('utf8') : user.totp_secret,
+    totp_pending_secret: user.totp_pending_secret?.startsWith('sk1:') ? decryptWithServerKey(user.totp_pending_secret).toString('utf8') : user.totp_pending_secret,
+  }));
   const notebooks = snap.prepare('SELECT * FROM notebooks ORDER BY id').all();
   const notes = snap.prepare('SELECT * FROM notes ORDER BY id').all();
   const tags = snap.prepare('SELECT * FROM tags ORDER BY id').all();
@@ -198,7 +170,7 @@ export function buildBackupPayload(snap: DatabaseSync): any {
   }
   const schemaVersion = (snap.prepare('PRAGMA user_version').get() as any)?.user_version ?? 0;
   const templates = snap.prepare('SELECT * FROM note_templates ORDER BY id').all();
-  const data = { users, notebooks, notes, tags, noteTags, versions, attachments, recoveryCodes, settings, templates,
+  const data = { totpSecretStorage: 'plaintext-in-encrypted-payload', users, notebooks, notes, tags, noteTags, versions, attachments, recoveryCodes, settings, templates,
     aiChats: snap.prepare('SELECT * FROM ai_chats ORDER BY id').all(),
     aiMessages: snap.prepare('SELECT * FROM ai_messages ORDER BY id').all(),
     hlServers: snap.prepare('SELECT * FROM hl_servers ORDER BY id').all(),
@@ -331,7 +303,7 @@ function rebuildBacklinks(target: DatabaseSync) {
 }
 /** Replace ALL data rows in `target` with the payload (one transaction).
  * Sessions are deliberately NOT restored: every user must log in again. */
-export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
+export function restorePayloadIntoDb(target: DatabaseSync, payload: any, options: { encryptTotpSecrets?: boolean } = {}): void {
   const v = verifyPayload(payload);
   if (!v.ok) throw new Error('backup verification failed: ' + v.errors.join('; '));
   const d = payload.data;
@@ -372,7 +344,17 @@ export function restorePayloadIntoDb(target: DatabaseSync, payload: any): void {
       const stmt = target.prepare(`INSERT INTO ${table} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`);
       for (const r of rows) stmt.run(...cols.map((c) => r[c] ?? defaults[c] ?? null));
     };
-    ins('users', ['id', 'username', 'email', 'password_hash', 'totp_secret', 'totp_pending_secret', 'totp_enabled', 'totp_last_step', 'created_at'], d.users);
+    const encryptTotpSecrets = options.encryptTotpSecrets !== false;
+    const restoredUsers = (d.users || []).map((user: any) => {
+      const normalize = (value: string | null | undefined) => {
+        if (!value) return null;
+        let plaintext = value;
+        if (value.startsWith('sk1:')) plaintext = decryptWithServerKey(value).toString('utf8');
+        return encryptTotpSecrets ? encryptWithServerKey(Buffer.from(plaintext, 'utf8')) : plaintext;
+      };
+      return { ...user, totp_secret: normalize(user.totp_secret), totp_pending_secret: normalize(user.totp_pending_secret) };
+    });
+    ins('users', ['id', 'username', 'email', 'password_hash', 'totp_secret', 'totp_pending_secret', 'totp_enabled', 'totp_last_step', 'created_at'], restoredUsers);
     ins('notebooks', ['id', 'title', 'parent_id', 'user_id', 'created_at', 'updated_at'], d.notebooks);
     // New columns default safely for pre-schema-6 backups (rows without
     // them): nested-page fields are null, sort_order 0, properties '{}'.
@@ -435,12 +417,12 @@ export function replaceAttachments(stageDir: string, attachDir: string): () => v
 }
 /** Server-side restore (server running): stage files, swap attachments, then
  * replace DB rows. On DB failure the attachment swap is rolled back. */
-export function restoreFromPayload(payload: any): void {
+export function restoreFromPayload(payload: any, options: { encryptTotpSecrets?: boolean } = {}): void {
   const stageDir = path.join(BACKUP_DIR, `.restore-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`);
   stageAttachments(payload, stageDir);
   const rollbackAtt = replaceAttachments(stageDir, ATTACH_DIR);
   try {
-    restorePayloadIntoDb(db, payload);
+    restorePayloadIntoDb(db, payload, options);
   } catch (e) {
     rollbackAtt();
     throw e;

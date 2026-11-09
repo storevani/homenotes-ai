@@ -9,6 +9,8 @@ Object.defineProperty(globalThis, 'localStorage', {
     setItem: (key: string, value: string) => { values.set(key, String(value)); },
     removeItem: (key: string) => { values.delete(key); },
     clear: () => values.clear(),
+    key: (index: number) => [...values.keys()][index] ?? null,
+    get length() { return values.size; },
   },
 });
 
@@ -24,6 +26,11 @@ assert.equal(offline.getOfflineUser()?.id, 7);
 offline.cacheOfflineNote(7, note);
 assert.equal(offline.getOfflineNote(7, 9)?.content, 'Body');
 assert.equal(offline.getOfflineNote(8, 9), null, 'cache must be user-scoped');
+offline.cacheLocalDraft(7, 9, { title: 'Local', content: 'Draft', tags: '', savedAt: 1 });
+assert.equal(offline.getLocalDraft(7, 9)?.content, 'Draft', 'local draft backup must be user-scoped');
+values.set('hn-draft-10', JSON.stringify({ title: 'Legacy', content: 'Migrated', tags: '', savedAt: 2 }));
+assert.equal(offline.getLocalDraft(7, 10)?.content, 'Migrated', 'legacy local draft migrates into user scope');
+assert.equal(values.has('hn-draft-10'), false, 'legacy unscoped draft is removed after migration');
 
 offline.queueOfflineDraft(7, { noteId: 9, title: 'First', content: 'A', tags: 'one', baseRevision: 4 });
 offline.queueOfflineDraft(7, { noteId: 9, title: 'Latest', content: 'B', tags: 'two', baseRevision: 8 });
@@ -33,6 +40,12 @@ assert.equal(queued[0].title, 'Latest', 'latest content replaces previous draft'
 assert.equal(queued[0].baseRevision, 4, 'earliest base revision is preserved');
 offline.removeOfflineDraft(7, 9);
 assert.equal(offline.getOfflineDrafts(7).length, 0);
+offline.queueOfflineDraft(7, { noteId: 9, title: 'Keep', content: 'Unsynced', tags: '', baseRevision: 4 });
+const cleared = offline.clearSyncedOfflineCache(7);
+assert.ok(cleared >= 2, 'logout cleanup removes synced note and local backup caches');
+assert.equal(offline.getOfflineNote(7, 9), null, 'synced note cache removed on logout');
+assert.equal(offline.getLocalDraft(7, 9), null, 'redundant local backup removed on logout');
+assert.equal(offline.getOfflineDrafts(7).length, 1, 'unsynced queue survives logout cleanup');
 
 const dist = resolve('dist-client');
 for (const file of ['index.html', 'manifest.webmanifest', 'sw.js', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png']) {
@@ -54,6 +67,9 @@ assert.match(app, /hidden xl:contents/, 'responsive note-list breakpoint must re
 assert.match(app, /hn-app-header/, 'app header must use the PWA safe-area class');
 assert.match(app, /noteEditorMode === 'block'\) setBlockKey/, 'AI insert must refresh the block editor');
 assert.match(app, /title: draft\.title, content: draft\.content/, 'AI actions must receive the current editor draft');
+assert.doesNotMatch(app, /HomelabView|mainView === 'homelab'/, 'removed Homelab module must stay out of the app bundle');
+const sidebarSource = readFileSync(resolve('client/src/components/Sidebar.tsx'), 'utf8');
+assert.doesNotMatch(sidebarSource, /> Homelab</, 'removed Homelab navigation must stay hidden');
 const css = readFileSync(resolve('client/src/index.css'), 'utf8');
 assert.match(css, /safe-area-inset-top/, 'mobile PWA header must account for the status-bar safe area');
 const blockEditor = readFileSync(resolve('client/src/components/BlockEditor.tsx'), 'utf8');

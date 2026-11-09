@@ -1,5 +1,8 @@
 # TEST REPORT — Phase E: AI Provider Adapter + AI Sidebar + Homelab Module (v0.7.0)
 
+> Historical report: Homelab runtime described here was removed in v0.8.6. AI remains supported.
+
+
 > Branch: `feature/phase-e-ai-homelab` (tạo từ `feature/phase-d-backup`,
 > commit LOCAL, CHƯA push, CHƯA merge, CHƯA deploy). Tất cả test chạy trên
 > Muse VM ngày 2026-11-05, trên DB tạm trong `/tmp` — KHÔNG dùng server

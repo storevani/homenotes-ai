@@ -3,10 +3,48 @@ import { TOTP, Secret } from 'otpauth';
 import QRCode from 'qrcode';
 import { db, row, all } from './db.js';
 import { sha256 } from './auth.js';
+import { decryptWithServerKey, encryptWithServerKey } from './server-key.js';
 
 export const TOTP_ISSUER = 'HomeNotes AI';
 export const TOTP_PERIOD_SECONDS = 30;
 export const RECOVERY_CODE_COUNT = 10;
+
+export function encryptTotpSecret(secretBase32: string): string {
+  if (secretBase32.startsWith('sk1:')) return secretBase32;
+  return encryptWithServerKey(Buffer.from(secretBase32, 'utf8'));
+}
+
+export function decryptTotpSecret(storedSecret: string): string {
+  if (!storedSecret.startsWith('sk1:')) return storedSecret;
+  return decryptWithServerKey(storedSecret).toString('utf8');
+}
+
+export function migrateTotpSecrets(): number {
+  const users = all<{ id: number; totp_secret: string | null; totp_pending_secret: string | null }>(
+    'SELECT id, totp_secret, totp_pending_secret FROM users WHERE totp_secret IS NOT NULL OR totp_pending_secret IS NOT NULL',
+  );
+  let changed = 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const update = db.prepare('UPDATE users SET totp_secret=?, totp_pending_secret=? WHERE id=?');
+    for (const user of users) {
+      const active = user.totp_secret ? encryptTotpSecret(user.totp_secret) : null;
+      const pending = user.totp_pending_secret ? encryptTotpSecret(user.totp_pending_secret) : null;
+      if (active !== user.totp_secret || pending !== user.totp_pending_secret) {
+        update.run(active, pending, user.id);
+        changed++;
+      }
+      if (active) decryptTotpSecret(active);
+      if (pending) decryptTotpSecret(pending);
+    }
+    db.prepare("INSERT INTO settings (key, value) VALUES ('totp_secret_encryption','sk1') ON CONFLICT(key) DO UPDATE SET value=excluded.value").run();
+    db.exec('COMMIT');
+    return changed;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw error;
+  }
+}
 
 // ---- TOTP (RFC 6238, via otpauth) ----
 // Never log the secret, the otpauth URL, a code, or recovery codes.

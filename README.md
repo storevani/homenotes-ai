@@ -1,10 +1,10 @@
-# HomeNotes AI — Full-stack Web Notes + AI + Homelab
+# HomeNotes AI — Full-stack Web Notes + AI
 
 Ứng dụng ghi chú Markdown tự host, lấy cảm hứng từ Joplin / Obsidian / Notion.
 Monolith đơn giản, ít tài nguyên: React + TypeScript + Vite + Tailwind (frontend),
 Express + TypeScript + SQLite (node:sqlite) + FTS5 (backend), Docker Compose.
 
-## Trạng thái — v0.8.5 + hardening — 2026-11-06
+## Trạng thái — v0.8.6 hardening — 2026-11-09
 - ✅ Phase A: kiến trúc, schema, API, docs nền tảng.
 - ✅ Phase B: login, notebooks nhiều cấp, notes CRUD, pin/favorite, tags + lọc,
   trash + restore, editor CodeMirror 6 + live preview + split view, search FTS5,
@@ -15,13 +15,13 @@ Express + TypeScript + SQLite (node:sqlite) + FTS5 (backend), Docker Compose.
   TOTP 2FA (QR + secret nhập tay, kích hoạt sau khi xác minh mã), login 2
   bước bằng challenge dùng 1 lần, chống replay và rate limit bước 2FA,
   10 recovery codes dùng 1 lần (chỉ lưu hash), tắt/tạo lại 2FA cần xác thực
-  lại, đổi mật khẩu, chính sách bắt buộc 2FA (mặc định tắt).
-  Xem `docs/TEST-REPORT-phase-c.md`. Phase C mới ở commit local, chưa push,
-  chưa deploy.
+  lại, đổi mật khẩu, chính sách bắt buộc 2FA (mặc định tắt), secret TOTP mã hóa
+  AES-256-GCM bằng server key ngoài SQLite.
+  Xem `docs/TEST-REPORT-phase-c.md`.
 - ✅ Phase D: backup mã hóa, restore CLI/UI, lịch backup và Google Drive adapter.
-- ✅ Phase E: AI Assistant, RAG theo user, Homelab inventory/collector SSH đọc-only.
+- ✅ Phase E: AI Assistant và RAG theo user.
 - ✅ Hardening: OAuth `state`, optimistic note revisions, upload magic-byte checks,
-  ProxyJump validation, DB indexes, Docker log rotation và lazy-loaded panels.
+  ownership/IDOR tests, DB indexes, Docker log rotation và lazy-loaded panels.
 
 ## Chạy nhanh (dev, trên Muse VM / máy dev)
 ```bash

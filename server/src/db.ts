@@ -91,8 +91,8 @@ END;
 
 // Migration 002 (Phase C): 2FA + Argon2id-ready schema. Users table keeps its
 // password_hash column (format now argon2id; old scrypt rows are rehashed on
-// successful login, see auth.ts). TOTP secrets are stored in this SQLite file:
-// protect the DB file itself (permissions + encrypted backup in Phase D).
+// successful login, see auth.ts). TOTP secrets are encrypted after schema
+// migration during server startup (see totp.ts).
 function hasColumn(table: string, col: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   return cols.some((c) => c.name === col);

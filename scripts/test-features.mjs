@@ -34,7 +34,7 @@ async function login() {
 }
 
 const health = await req('/api/health');
-check(health.status === 200 && health.body.version === '0.8.5', 'health reports 0.8.5');
+check(health.status === 200 && health.body.version === '0.8.6', 'health reports 0.8.6');
 
 const setup = await req('/api/setup', { method: 'POST', body: JSON.stringify(USER) });
 check(setup.status === 200, 'setup admin');
@@ -175,7 +175,7 @@ check(invalidFolderImport.status === 400, 'folder import rejects path traversal'
 const noteExport = await req(`/api/notes/${imported.body.id}/export`);
 check(noteExport.status === 200 && noteExport.text.includes('# imported-note') && noteExport.text.includes('Imported body'), 'export one note as Markdown');
 const jsonExport = await req('/api/export/all');
-check(jsonExport.status === 200 && jsonExport.body.version === '0.8.5' && jsonExport.body.notes.some((item) => item.id === imported.body.id), 'export all notes as JSON');
+check(jsonExport.status === 200 && jsonExport.body.version === '0.8.6' && jsonExport.body.notes.some((item) => item.id === imported.body.id), 'export all notes as JSON');
 const zipExport = await req('/api/export/zip');
 check(zipExport.status === 200 && zipExport.bytes.subarray(0, 2).toString('ascii') === 'PK', 'export notes and attachments as ZIP');
 
@@ -195,23 +195,6 @@ const chatDetail = await req(`/api/ai/chats/${aiChat.body.chatId}`);
 check(chatDetail.status === 200 && chatDetail.body.messages.length === 2, 'persist AI chat messages');
 const deleteChat = await req(`/api/ai/chats/${aiChat.body.chatId}`, { method: 'DELETE', body: '{}' });
 check(deleteChat.status === 200, 'delete AI chat');
-
-const server = await req('/api/homelab/servers', { method: 'POST', body: JSON.stringify({ name: 'Disposable Host', role: 'docker', host: '127.0.0.1', port: 1, sshUser: 'root', services: 'none' }) });
-check(server.status === 201, 'create homelab server');
-const serverUpdate = await req(`/api/homelab/servers/${server.body.id}`, { method: 'PUT', body: JSON.stringify({ notes: 'Updated' }) });
-check(serverUpdate.status === 200 && serverUpdate.body.notes === 'Updated', 'update homelab server');
-const incident = await req('/api/homelab/incidents', { method: 'POST', body: JSON.stringify({ title: 'Feature test incident', serverId: server.body.id }) });
-check(incident.status === 201 && incident.body.status === 'open', 'create homelab incident');
-const resolvedIncident = await req(`/api/homelab/incidents/${incident.body.id}`, { method: 'PUT', body: JSON.stringify({ status: 'resolved' }) });
-check(resolvedIncident.status === 200 && resolvedIncident.body.resolved_at, 'resolve homelab incident');
-const checklist = await req('/api/homelab/checklists', { method: 'POST', body: JSON.stringify({ title: 'Maintenance', serverId: server.body.id, items: ['Backup', 'Update'] }) });
-check(checklist.status === 201 && checklist.body.items.length === 2, 'create homelab checklist');
-const checkedItem = await req(`/api/homelab/checklist-items/${checklist.body.items[0].id}`, { method: 'PUT', body: JSON.stringify({ done: true }) });
-check(checkedItem.status === 200 && checkedItem.body.done === true, 'complete checklist item');
-const addedItem = await req(`/api/homelab/checklists/${checklist.body.id}/items`, { method: 'POST', body: JSON.stringify({ label: 'Restart' }) });
-check(addedItem.status === 201, 'add checklist item');
-const overview = await req('/api/homelab/overview');
-check(overview.status === 200 && overview.body.servers.some((item) => item.id === server.body.id), 'homelab overview');
 
 const trashed = await req(`/api/notes/${parent.body.id}/trash`, { method: 'POST', body: '{}' });
 check(trashed.status === 200 && trashed.body.trashed === 2, 'trash nested note subtree');
@@ -249,8 +232,6 @@ const restoredParent = await req(`/api/notes/${parent.body.id}`);
 check(restoredParent.status === 200 && restoredParent.body.cover_attachment_id === attachment.body.id, 'restore preserves attachment cover reference');
 const restoredAttachment = await req(`/api/attachments/${attachment.body.id}/download`);
 check(restoredAttachment.status === 200 && restoredAttachment.text === 'attachment text', 'restore preserves attachment file');
-const restoredHomelab = await req('/api/homelab/overview');
-check(restoredHomelab.status === 200 && restoredHomelab.body.servers.some((item) => item.id === server.body.id), 'restore preserves homelab data');
 
 const logout = await req('/api/logout', { method: 'POST', body: '{}' });
 check(logout.status === 200, 'logout');
