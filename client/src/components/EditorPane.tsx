@@ -263,7 +263,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
       </div>
 
       {/* Footer */}
-      <div className="border-t border-line bg-surface px-3 sm:px-5 py-2 flex items-center gap-3 flex-wrap text-xs text-muted shrink-0">
+      <div className="border-t border-line bg-surface px-3 sm:px-5 py-2 hn-safe-bottom flex items-center gap-3 flex-wrap text-xs text-muted shrink-0">
         <span>{counts.words} từ · {counts.chars} ký tự</span>
         <span className="inline-flex items-center gap-1"><Clock size={12} /> Tạo {fmtDateTime(note.created_at)}</span>
         <label className="inline-flex items-center gap-1 cursor-pointer text-accentink font-medium min-h-[32px]"><Paperclip size={13} /> Đính kèm ({attachments.length})<input type="file" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} /></label>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, Plus, FileText, Folder, Sun, Moon, Monitor, Shield, Trash2, Star, Pin, Clock, X } from 'lucide-react';
+import { Search, Plus, FileText, Folder, Sun, Moon, Monitor, Shield, Trash2, Star, Pin, Clock, X, PenLine, ListChecks } from 'lucide-react';
 import { apiGet } from '../lib/api';
 import type { Note, Notebook } from '../lib/types';
 import { plainPreview } from '../lib/types';
@@ -73,6 +73,8 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
     if (it.id === 'pinned') return <Pin size={16} className="text-muted shrink-0" />;
     if (it.id === 'trash') return <Trash2 size={16} className="text-muted shrink-0" />;
     if (it.id === 'recent') return <Clock size={16} className="text-muted shrink-0" />;
+    if (it.id === 'capture') return <PenLine size={16} className="text-muted shrink-0" />;
+    if (it.id === 'tasks') return <ListChecks size={16} className="text-muted shrink-0" />;
     if (it.id.startsWith('theme-')) return it.id === 'theme-light' ? <Sun size={16} className="text-muted shrink-0" /> : it.id === 'theme-dark' ? <Moon size={16} className="text-muted shrink-0" /> : <Monitor size={16} className="text-muted shrink-0" />;
     if (it.id === 'security') return <Shield size={16} className="text-muted shrink-0" />;
     return <Search size={16} className="text-muted shrink-0" />;

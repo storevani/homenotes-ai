@@ -278,6 +278,9 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
   padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
 }
+.hn-safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
 @media (min-width: 640px) {
   .hn-app-header {
     padding-left: max(0.75rem, env(safe-area-inset-left, 0px));

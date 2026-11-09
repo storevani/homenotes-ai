@@ -54,7 +54,7 @@ export function Modal({ open, onClose, title, children, wide, closable = true }:
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 anim-fade-in" onClick={closable ? onClose : undefined} role="dialog" aria-modal="true">
-      <div className={`w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'} max-h-[92dvh] overflow-y-auto bg-surface rounded-t-2xl sm:rounded-2xl shadow-[var(--hn-shadow)] p-5 anim-scale-in`} onClick={e => e.stopPropagation()}>
+      <div className={`w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'} max-h-[92dvh] overflow-y-auto bg-surface rounded-t-2xl sm:rounded-2xl shadow-[var(--hn-shadow)] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] anim-scale-in`} onClick={e => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div className="text-base font-semibold">{title}</div>
           {closable && <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] hover:bg-hover"><X size={18} /></button>}

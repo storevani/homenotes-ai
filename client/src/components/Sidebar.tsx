@@ -99,7 +99,7 @@ function SidebarBody(props: SidebarProps) {
         <div className="flex items-center gap-2 px-1 pb-3">
           <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
           <span className="flex-1 min-w-0 font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v0.9.0</span>
+          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v1.0.0</span>
         </div>
       )}
       <div className="relative" ref={newMenuAnchorRef} data-new-menu-anchor>
@@ -199,7 +199,7 @@ function SidebarBody(props: SidebarProps) {
           </details>
         </>
       )}
-      <div className="mt-auto pt-4 border-t border-line">
+      <div className="mt-auto pt-4 border-t border-line hn-safe-bottom">
         <div className="flex items-center gap-2.5 px-1 py-2">
           <span className="w-8 h-8 rounded-full bg-accentsoft text-accentink inline-flex items-center justify-center text-sm font-semibold shrink-0">{(user?.username || '?').slice(0, 1).toUpperCase()}</span>
           {!collapsed && <span className="text-sm font-medium truncate">{user?.username}</span>}

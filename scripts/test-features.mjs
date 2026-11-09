@@ -34,7 +34,7 @@ async function login() {
 }
 
 const health = await req('/api/health');
-check(health.status === 200 && health.body.version === '0.9.0', 'health reports 0.9.0');
+check(health.status === 200 && health.body.version === '1.0.0', 'health reports 1.0.0');
 
 const setup = await req('/api/setup', { method: 'POST', body: JSON.stringify(USER) });
 check(setup.status === 200, 'setup admin');
@@ -184,7 +184,7 @@ check(invalidFolderImport.status === 400, 'folder import rejects path traversal'
 const noteExport = await req(`/api/notes/${imported.body.id}/export`);
 check(noteExport.status === 200 && noteExport.text.includes('# imported-note') && noteExport.text.includes('Imported body'), 'export one note as Markdown');
 const jsonExport = await req('/api/export/all');
-check(jsonExport.status === 200 && jsonExport.body.version === '0.9.0' && jsonExport.body.notes.some((item) => item.id === imported.body.id), 'export all notes as JSON');
+check(jsonExport.status === 200 && jsonExport.body.version === '1.0.0' && jsonExport.body.notes.some((item) => item.id === imported.body.id), 'export all notes as JSON');
 const zipExport = await req('/api/export/zip');
 check(zipExport.status === 200 && zipExport.bytes.subarray(0, 2).toString('ascii') === 'PK', 'export notes and attachments as ZIP');
 

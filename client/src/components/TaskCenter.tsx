@@ -17,9 +17,12 @@ export default function TaskCenter({ open, notebooks, onClose, onOpenTask }: {
 
   useEffect(() => {
     if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', handleKeyDown);
     setLoading(true); setError('');
     apiGet('/api/tasks').then(setTasks).catch((err: Error) => setError(err.message)).finally(() => setLoading(false));
-  }, [open]);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
 
   const filtered = useMemo(() => tasks.filter(task => {
     if (status === 'open' && task.checked) return false;
@@ -33,7 +36,7 @@ export default function TaskCenter({ open, notebooks, onClose, onOpenTask }: {
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 bg-bg flex flex-col anim-fade-in" role="dialog" aria-modal="true" aria-label="Task Center">
-      <header className="h-16 px-4 sm:px-6 border-b border-line bg-surface flex items-center gap-3 shrink-0">
+      <header className="min-h-16 pt-[env(safe-area-inset-top,0px)] px-4 sm:px-6 border-b border-line bg-surface flex items-center gap-3 shrink-0">
         <span className="w-9 h-9 rounded-[10px] bg-accentsoft text-accentink inline-flex items-center justify-center"><ListChecks size={19} /></span>
         <div className="min-w-0"><h2 className="font-semibold">Task Center</h2><p className="text-xs text-muted">Checklist từ mọi ghi chú Markdown</p></div>
         <button type="button" onClick={onClose} className="ml-auto min-h-[40px] px-4 rounded-[10px] bg-hover text-sm font-medium">Đóng</button>
