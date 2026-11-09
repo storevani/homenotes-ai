@@ -46,7 +46,7 @@ export default function TaskCenter({ open, notebooks, onClose, onOpenTask }: {
         <select className={`${inputCls} sm:w-48`} value={notebookId} onChange={e => setNotebookId(e.target.value)}><option value="all">Mọi notebook</option><option value="unfiled">Không notebook</option>{notebooks.map(nb => <option key={nb.id} value={nb.id}>{nb.title}</option>)}</select>
         <div className="inline-flex rounded-[10px] bg-hover p-0.5 shrink-0">{([['open', 'Chưa xong'], ['done', 'Đã xong'], ['all', 'Tất cả']] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setStatus(value)} className={`min-h-[40px] px-3 rounded-lg text-xs font-medium ${status === value ? 'bg-surface shadow-sm text-ink' : 'text-muted'}`}>{label}</button>)}</div>
       </div>
-      <main className="flex-1 overflow-y-auto p-4 sm:p-6">
+      <main className="flex-1 overflow-y-auto p-4 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
         <div className="max-w-4xl mx-auto space-y-2">
           {loading && <p className="text-sm text-muted py-8 text-center">Đang quét checklist…</p>}
           {error && <p className="text-sm text-danger py-8 text-center">Không tải được Task Center: {error}</p>}

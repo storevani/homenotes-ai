@@ -181,7 +181,7 @@ function SidebarBody(props: SidebarProps) {
             <LayoutTemplate size={16} className="text-muted shrink-0" /> Mẫu ghi chú
           </button>
           <label className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover cursor-pointer">
-            <Search size={16} className="text-muted shrink-0" /> Import Markdown (.md)
+            <FileText size={16} className="text-muted shrink-0" /> Import Markdown (.md)
             <input type="file" accept=".md,.txt" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) onImport(f); e.target.value = ''; }} />
           </label>
           <label title="Giữ cây thư mục thành notebook; hiện chỉ nhập file .md, bỏ qua thư mục _resources"
@@ -191,10 +191,10 @@ function SidebarBody(props: SidebarProps) {
               {...({ webkitdirectory: '', directory: '' } as any)}
               onChange={e => { if (e.target.files?.length) onImportFolder(e.target.files); e.target.value = ''; }} />
           </label>
-          <a href="/api/export/all" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover">Export tất cả (JSON)</a>
-          <a href="/api/export/zip" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover">Export tất cả (ZIP .md)</a>
+          <a href="/api/export/all" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover"><Download size={16} className="text-muted shrink-0" /> Export tất cả (JSON)</a>
+          <a href="/api/export/zip" className="flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover"><Download size={16} className="text-muted shrink-0" /> Export tất cả (ZIP .md)</a>
           <button type="button" onClick={() => { onOpenAI(); onCloseMobile(); }} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm hover:bg-hover"><Sparkles size={16} className="text-muted shrink-0" /> AI Assistant</button>
-          <button type="button" onClick={onOpenBackup} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm text-muted hover:bg-hover"><HardDrive size={16} /> Backup & Restore <span className="ml-auto text-[10px]">Phase D</span></button>
+          <button type="button" onClick={onOpenBackup} className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm text-muted hover:bg-hover"><HardDrive size={16} /> Backup & Restore</button>
           </div>
           </details>
         </>
@@ -221,11 +221,11 @@ export default function Sidebar(props: SidebarProps) {
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-black/45 anim-fade-in" onClick={onCloseMobile} />
-          <aside className="absolute inset-y-0 left-0 w-[280px] max-w-[85vw] bg-sidebar shadow-[var(--hn-shadow)] anim-fade-in">
-            <div className="flex justify-end p-2">
+          <aside className="absolute inset-y-0 left-0 w-[280px] max-w-[85vw] bg-sidebar shadow-[var(--hn-shadow)] anim-fade-in flex flex-col pt-[env(safe-area-inset-top,0px)]">
+            <div className="flex justify-end p-2 shrink-0">
               <button type="button" aria-label="Đóng menu" onClick={onCloseMobile} className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] hover:bg-hover"><X size={18} /></button>
             </div>
-            <div className="h-[calc(100%-52px)]"><SidebarBody {...props} /></div>
+            <div className="flex-1 min-h-0"><SidebarBody {...props} /></div>
           </aside>
         </div>
       )}

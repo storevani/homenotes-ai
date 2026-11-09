@@ -327,7 +327,7 @@ console.log('--- Flow C: migration from Phase B DB ---');
     // (backups), Phase E adds 005 (AI chats + Homelab), and AppFlowy adds
     // 006 (nested pages, icon/cover, note_templates), so a Phase B DB
     // now upgrades to user_version 6, not 2, 3 or 5.
-    assert(ver.user_version === 6, 'old DB upgraded to user_version=6');
+    assert(ver.user_version === 7, 'old DB upgraded to user_version=7');
     const cols = db2.prepare('PRAGMA table_info(users)').all().map(c => c.name);
     assert(cols.includes('totp_secret') && cols.includes('totp_enabled'), 'totp columns exist after migration');
     const eTables = db2.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ai_chats','ai_messages','hl_servers','hl_incidents','hl_checklists','hl_checklist_items','hl_status','backups','note_templates')").all().map(r => r.name);

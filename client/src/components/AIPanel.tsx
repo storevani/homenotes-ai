@@ -175,7 +175,7 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
   const panelCls = 'fixed inset-y-0 right-0 z-40 w-full sm:w-[420px] max-w-[100vw] bg-surface border-l border-line shadow-[var(--hn-shadow)] flex flex-col anim-fade-in';
   return (
     <div className={panelCls} role="dialog" aria-label="AI Assistant">
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-line shrink-0">
+      <div className="flex items-center gap-2 px-4 py-3 pt-[max(0.75rem,env(safe-area-inset-top,0px))] border-b border-line shrink-0">
         <Sparkles size={18} className="text-accent shrink-0" />
         <span className="font-semibold">AI Assistant</span>
         <span className="text-xs text-muted truncate hidden sm:inline">{providerLabel}</span>
@@ -312,7 +312,7 @@ export default function AIPanel({ open, onClose, note, notes, onInsertResult, to
             </div>
             {err && <p className="text-sm text-danger py-1">{err}</p>}
             {chatSources.length > 0 && <p className="text-xs text-muted py-1">Nguồn cho câu trả lời cuối: {chatSources.map(s => s.title).join(', ')}</p>}
-            <div className="flex gap-2 pt-2 shrink-0">
+            <div className="flex gap-2 pt-2 shrink-0 pb-[max(0.5rem,env(safe-area-inset-bottom,0px))]">
               <input value={input} onChange={e => setInput(e.target.value)} placeholder="Hỏi AI về ghi chú…"
                 className={`${inputCls} flex-1 min-w-0`}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void sendChat(); } }} disabled={streaming} />

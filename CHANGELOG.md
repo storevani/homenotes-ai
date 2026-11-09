@@ -1,5 +1,16 @@
 # CHANGELOG — HomeNotes AI
 
+## [1.0.0] — 2026-11-09 — Stable Release
+> Phiên bản ổn định 1.0.0. Toàn bộ tính năng cốt lõi hoàn tất, kiểm thử an toàn dữ liệu, bảo mật và trải nghiệm mobile PWA.
+### UI & Mobile PWA
+- Polish vùng an toàn (safe area insets) toàn diện: app header, mobile sidebar drawer, AI Assistant drawer/chat input, Task Center, và Toast thông báo tránh bị che bởi notch/Dynamic Island và Home Indicator bar.
+- Service Worker cập nhật cache shell v6 (homenotes-shell-v6).
+- Chuẩn hóa icon công cụ: sửa icon Import Markdown từ Search sang FileText, thêm icon Download cho export JSON/ZIP, dọn bỏ badge nhãn phát triển Phase D.
+### Security & Reliability
+- Mã hóa TOTP AES-256-GCM tại chỗ và khi backup/restore di động.
+- Xác thực quyền sở hữu đa tài khoản (IDOR protection) trên toàn bộ tài nguyên note, notebook, version, task, attachment, export.
+- Kiểm thử hồi quy 73/73 feature checks, hardening, ownership, migration DB cũ sang user_version=7, và 24/24 Markdown round-trip tests đạt tuyệt đối.
+
 ## [0.8.6] — 2026-11-09 — Data safety hardening
 > Không đổi schema (`user_version` vẫn 7). Bảng Homelab cũ được giữ trong SQLite/backup để tương thích, nhưng UI, API và collector đã bị gỡ.
 ### Security
