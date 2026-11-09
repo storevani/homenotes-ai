@@ -1,7 +1,9 @@
 # Test Report — HomeNotes AI v0.8.6
 
-Date: 2026-11-09  
-Branch: `hardening/v0.8.6-data-safety`  
+Date: 2026-11-09
+
+Branch: `hardening/v0.8.6-data-safety`
+
 Database schema: `user_version=7` (no destructive migration)
 
 ## Scope
