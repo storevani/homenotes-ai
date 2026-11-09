@@ -51,8 +51,13 @@ assert.match(sidebar, /hn-sidebar-group/, 'secondary sidebar sections must be co
 const app = readFileSync(resolve('client/src/App.tsx'), 'utf8');
 assert.match(app, /mobileOpen=\{sidebarOpen\}/, 'mobile sidebar wiring must remain available');
 assert.match(app, /hidden xl:contents/, 'responsive note-list breakpoint must remain available');
+assert.match(app, /hn-app-header/, 'app header must use the PWA safe-area class');
 assert.match(app, /noteEditorMode === 'block'\) setBlockKey/, 'AI insert must refresh the block editor');
 assert.match(app, /title: draft\.title, content: draft\.content/, 'AI actions must receive the current editor draft');
+const css = readFileSync(resolve('client/src/index.css'), 'utf8');
+assert.match(css, /safe-area-inset-top/, 'mobile PWA header must account for the status-bar safe area');
+const blockEditor = readFileSync(resolve('client/src/components/BlockEditor.tsx'), 'utf8');
+assert.doesNotMatch(blockEditor, /nội dung được giữ nguyên dạng gốc/, 'block editor must not show the preserved-content warning banner');
 const noteList = readFileSync(resolve('client/src/components/NoteList.tsx'), 'utf8');
 assert.match(noteList, /Chọn notebook để xem/, 'middle note list must expose notebook selection');
 assert.match(noteList, /Chưa phân loại/, 'middle notebook selection must expose unfiled notes');

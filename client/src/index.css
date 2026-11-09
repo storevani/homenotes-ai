@@ -269,3 +269,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   .hn-block-editor-wrap .ProseMirror h1 { font-size: 1.75em; }
   .hn-block-editor-wrap .ProseMirror h2 { font-size: 1.4em; }
 }
+
+/* PWA/mobile status bars can occupy the top viewport area when
+   viewport-fit=cover is active. Keep every header action below that inset. */
+.hn-app-header {
+  min-height: calc(3.5rem + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+}
+@media (min-width: 640px) {
+  .hn-app-header {
+    padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
+    padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
+  }
+}

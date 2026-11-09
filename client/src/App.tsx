@@ -760,7 +760,7 @@ export default function App() {
   return (
     <div className="h-dvh flex flex-col bg-bg text-ink overflow-hidden">
       {/* Header: single row, 56px */}
-      <header className="h-14 shrink-0 flex items-center gap-1.5 px-2 sm:px-3 border-b border-line bg-surface">
+      <header className="hn-app-header shrink-0 flex items-center gap-1.5 px-2 sm:px-3 border-b border-line bg-surface">
         <button type="button" className="lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover" onClick={() => setSidebarOpen(true)} aria-label="Mở menu"><Menu size={20} /></button>
         <button type="button" className="hidden lg:inline-flex min-w-[40px] min-h-[40px] items-center justify-center rounded-[10px] text-muted hover:bg-hover" onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label="Thu gọn sidebar"><PanelLeft size={18} /></button>
         <div className="flex-1" />

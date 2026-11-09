@@ -44,3 +44,17 @@ Date: 2026-11-06
 ## Operational note
 
 Service workers and PWA installation require HTTPS or localhost. The current direct URL `http://192.168.99.220:3020` cannot provide normal PWA installation/offline shell behavior. Configure an HTTPS hostname through Traefik before production acceptance testing.
+
+## Follow-up — 2026-11-09
+
+- Removed the preserved-syntax warning banner from Block Editor. Frontmatter,
+  inline KaTeX and raw HTML preservation behavior remains unchanged.
+- Added `safe-area-inset-*` spacing to the app header so standalone mobile PWA
+  status bars/notches do not cover the top action icons.
+- Bumped the service-worker shell cache to `homenotes-shell-v2` so installed
+  PWAs receive the corrected layout.
+- `npm run typecheck`: PASS.
+- `npm run build`: PASS.
+- `npm run test:pwa-offline`: PASS.
+- `npx tsx scripts/roundtrip-test.ts`: PASS, manager 24/24 and editor 24/24.
+- `git diff --check`: PASS.

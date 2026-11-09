@@ -263,6 +263,9 @@
 
 ## Unreleased — hardening and performance
 
+- Removed the noisy preserved-Markdown warning banner from Block Editor.
+- Added mobile/PWA safe-area spacing so the status bar no longer covers the
+  top action icons; bumped the app-shell cache version.
 - Added strict CSP, cross-origin isolation headers, API `no-store`, and
   `X-Robots-Tag` before public internet exposure.
 - Added exact-IP reverse-proxy trust support and secure cookie deletion.

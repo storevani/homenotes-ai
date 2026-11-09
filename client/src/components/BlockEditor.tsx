@@ -10,12 +10,11 @@ import {
   Bold, Italic, Strikethrough, Code, Heading1, Heading2, Heading3,
   List, ListOrdered, ListTodo, Quote, Code2, Table as TableIcon, Image as ImageIcon,
   Minus, MessageSquareQuote, ChevronDown, ChevronRight, Undo2, Redo2, Link2, GripVertical,
-  Plus, Sparkles, AlertTriangle, X, Copy, Check, Blocks,
+  Plus, Sparkles, X, Copy, Check, Blocks,
 } from 'lucide-react';
 import {
-  createBlockEditorExtensions, splitFrontmatter, joinFrontmatter, detectUnsupported,
+  createBlockEditorExtensions, splitFrontmatter, joinFrontmatter,
   Toggle,
-  type UnsupportedWarning,
 } from '../lib/blockEditor';
 import { findSearchMatch } from '../lib/search';
 import { api, apiGet } from '../lib/api';
@@ -78,7 +77,6 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage,
   // props/state forever (stale onChange would overwrite newer title edits;
   // stale slash=null would disable slash keyboard navigation entirely).
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
-  const [warnings, setWarnings] = useState<UnsupportedWarning[]>([]);
   const [slash, setSlash] = useState<{ query: string; index: number; top: number; caretTop: number; left: number } | null>(null);
   const slashMenuRef = useRef<HTMLDivElement>(null);
   const [slashMenuH, setSlashMenuH] = useState(0);
@@ -99,7 +97,6 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage,
   const [aiResult, setAiResult] = useState('');
   const [aiAction, setAiAction] = useState('');
   const [copied, setCopied] = useState(false);
-  const [warningsOpen, setWarningsOpen] = useState(false);
 
   // (continued) latest refs for state/callbacks defined below useEditor.
   const slashRef = useRef<typeof slash>(null); slashRef.current = slash;
@@ -133,7 +130,6 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage,
     onUpdate: ({ editor: ed }) => {
       if (suppressRef.current) { suppressRef.current = false; return; }
       const md = joinFrontmatter(fmRef.current, ed.getMarkdown());
-      setWarnings(detectUnsupported(md));
       onChangeRef.current(md);
     },
     onSelectionUpdate: ({ editor: ed }) => {
@@ -195,7 +191,6 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage,
     if (!editor || editor.isDestroyed) return;
     const { frontmatter, body } = splitFrontmatter(markdown);
     fmRef.current = frontmatter;
-    setWarnings(detectUnsupported(markdown));
     suppressRef.current = true;
     editor.commands.setContent(body, { contentType: 'markdown' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -455,32 +450,6 @@ export default function BlockEditor({ markdown, noteId, onChange, onUploadImage,
         </button>
       </div>
       <input ref={fileRef} type="file" className="hidden" accept="image/*" onChange={async e => { const f = e.target.files?.[0]; if (f) await uploadImage(f); e.target.value = ''; }} />
-
-      {/* Unsupported-syntax warnings (kept, never silently deleted) —
-          collapsed to one line on purpose (v0.8.1 mobile UX): the full
-          list used to take half the screen on a phone. */}
-      {warnings.length > 0 && (
-        <div className="mx-3 sm:mx-5 mt-2 rounded-[10px] border border-warning/40 bg-warnings text-xs px-3 py-2 shrink-0">
-          <div className="flex items-center gap-2">
-            <AlertTriangle size={13} className="shrink-0" />
-            <p className="flex-1 min-w-0 truncate">
-              {warnings.length === 1 ? warnings[0].detail : `${warnings.length} nội dung được giữ nguyên dạng gốc trong Block Editor.`}
-            </p>
-            <button type="button" onClick={() => setWarningsOpen(o => !o)} aria-expanded={warningsOpen}
-              className="shrink-0 font-medium text-accentink hover:underline">
-              {warningsOpen ? 'Thu gọn' : 'Chi tiết'}
-            </button>
-          </div>
-          {warningsOpen && (
-            <>
-              <ul className="mt-1 space-y-0.5 list-disc pl-5">
-                {warnings.map((w, i) => <li key={i}>{w.detail}</li>)}
-              </ul>
-              <p className="mt-1 text-muted">Muốn sửa trực tiếp, chuyển sang chế độ Markdown.</p>
-            </>
-          )}
-        </div>
-      )}
 
       {/* Editable area */}
       <div ref={containerRef} className="relative flex-1 overflow-y-auto" onMouseMove={onEditorMouseMove} onMouseLeave={() => setDragHandle(null)}
