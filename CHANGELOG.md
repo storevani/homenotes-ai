@@ -263,6 +263,9 @@
 
 ## Unreleased — hardening and performance
 
+- Added strict CSP, cross-origin isolation headers, API `no-store`, and
+  `X-Robots-Tag` before public internet exposure.
+- Added exact-IP reverse-proxy trust support and secure cookie deletion.
 - Added OAuth `state` validation and escaped Drive callback errors.
 - Replaced arbitrary SSH `ProxyCommand` execution with validated `ProxyJump`.
 - Added optimistic note revisions and serialized client saves to prevent stale overwrites.

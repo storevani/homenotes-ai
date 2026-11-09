@@ -18,10 +18,14 @@ async function req(path, options = {}) {
   const text = await response.text();
   let body = text;
   try { body = text ? JSON.parse(text) : null; } catch {}
-  return { status: response.status, body, text };
+  return { status: response.status, body, text, headers: response.headers };
 }
 
 const setup = await req('/api/setup-status');
+assert(setup.headers.get('cache-control') === 'no-store', 'API responses disable shared/browser caching');
+assert(setup.headers.get('content-security-policy')?.includes("object-src 'none'"), 'Content Security Policy blocks active object content');
+assert(setup.headers.get('x-frame-options') === 'SAMEORIGIN', 'clickjacking protection is enabled');
+assert(setup.headers.get('x-robots-tag') === 'noindex, nofollow', 'private app requests no search indexing');
 if (setup.body.needsSetup) {
   const created = await req('/api/setup', { method: 'POST', body: JSON.stringify({ username: 'hardening-admin', password: 'hardening-pass-123' }) });
   assert(created.status === 200, 'setup admin');

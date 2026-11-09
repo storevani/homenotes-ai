@@ -28,7 +28,8 @@ import { collectServer, normalizeProxyJump, type HLServer, type HLMetrics } from
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '127.0.0.1';
 const app = express();
-if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
+const trustProxy = String(process.env.TRUST_PROXY || '').trim();
+if (trustProxy) app.set('trust proxy', trustProxy === '1' ? 1 : trustProxy);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '5mb' }));
 app.use((req, res, next) => {
@@ -36,6 +37,26 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "base-uri 'self'",
+    "connect-src 'self'",
+    "font-src 'self' data:",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+    "frame-src 'none'",
+    "img-src 'self' data: blob:",
+    "manifest-src 'self'",
+    "media-src 'self' blob:",
+    "object-src 'none'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "worker-src 'self' blob:",
+  ].join('; '));
+  if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
   next();
 });
 
@@ -53,7 +74,10 @@ function cookies(res: any, name: string, value: string, maxAge: number) {
   const secure = process.env.COOKIE_SECURE === '1' ? '; Secure' : '';
   res.setHeader('Set-Cookie', `${name}=${encodeURIComponent(value)}; HttpOnly; Path=/; Max-Age=${maxAge}; SameSite=Lax${secure}`);
 }
-function clearCookie(res: any, name: string) { res.setHeader('Set-Cookie', `${name}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax`); }
+function clearCookie(res: any, name: string) {
+  const secure = process.env.COOKIE_SECURE === '1' ? '; Secure' : '';
+  res.setHeader('Set-Cookie', `${name}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax${secure}`);
+}
 type Authed = { user: { id: number; username: string; email: string | null }; session: any };
 function requireAuth(req: any, res: any, next: any) {
   const auth = getSession(parseCookies(req.headers.cookie).hn_session);
