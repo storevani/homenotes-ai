@@ -812,24 +812,35 @@ export default function App() {
     }
   }
   async function createNote() {
+    const sessionEpoch = sessionEpochRef.current;
     if (!online) { toastMsg('Tạo ghi chú mới cần mạng. Bạn vẫn có thể sửa ghi chú đã mở trước đó.', 'err'); return; }
     if (!(await flushPendingSave())) return;
+    if (sessionEpoch !== sessionEpochRef.current) return;
     try {
       const n = await apiPost('/api/notes', { title: 'Ghi chú mới', content: '', notebook_id: typeof notebookFilter === 'number' ? notebookFilter : null });
-      await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo ghi chú');
+      if (sessionEpoch !== sessionEpochRef.current) return;
+      await loadNotes(); loadTree(); if (sessionEpoch !== sessionEpochRef.current) return;
+      setSelected(n); toastMsg('Đã tạo ghi chú');
     } catch (err: any) { toastMsg('Không tạo được ghi chú: ' + err.message, 'err'); }
   }
   async function createQuickCapture(value: { title: string; content: string; notebook_id: number | null }) {
+    const sessionEpoch = sessionEpochRef.current;
     if (!(await flushPendingSave())) return;
+    if (sessionEpoch !== sessionEpochRef.current) return;
     const n = await apiPost('/api/notes', value);
+    if (sessionEpoch !== sessionEpochRef.current) return;
     await Promise.all([loadNotes(), loadTree()]);
+    if (sessionEpoch !== sessionEpochRef.current) return;
     setSelected(n); setSearchTarget(null); toastMsg('Đã lưu ghi chú nhanh');
   }
   // AppFlowy workspace: nested pages, templates, icon/cover.
   async function selectNoteById(id: number, searchQuery = '') {
+    const sessionEpoch = sessionEpochRef.current;
     if (!(await flushPendingSave())) return;
+    if (sessionEpoch !== sessionEpochRef.current) return;
     try {
       const n = online ? await apiGet(`/api/notes/${id}`) : getOfflineNote(userId, id);
+      if (sessionEpoch !== sessionEpochRef.current) return;
       if (!n) { toastMsg('Ghi chú này chưa được lưu trên thiết bị. Hãy mở một lần khi có mạng.', 'err'); return; }
       if (userId) cacheOfflineNote(userId, n);
       setSelected(n);
@@ -841,11 +852,15 @@ export default function App() {
     catch (err: any) { toastMsg('Không mở được ghi chú: ' + err.message, 'err'); }
   }
   async function createChildNote(parentId: number) {
+    const sessionEpoch = sessionEpochRef.current;
     if (!online) { toastMsg('Tạo trang con cần kết nối mạng.', 'err'); return; }
     if (!(await flushPendingSave())) return;
+    if (sessionEpoch !== sessionEpochRef.current) return;
     try {
       const n = await apiPost('/api/notes', { title: 'Trang con mới', content: '', parent_note_id: parentId });
-      await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo trang con');
+      if (sessionEpoch !== sessionEpochRef.current) return;
+      await loadNotes(); loadTree(); if (sessionEpoch !== sessionEpochRef.current) return;
+      setSelected(n); toastMsg('Đã tạo trang con');
     } catch (err: any) { toastMsg('Không tạo được trang con: ' + err.message, 'err'); }
   }
   async function moveNote(dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null, notebookId?: number | null) {
@@ -855,11 +870,15 @@ export default function App() {
     } catch (err: any) { toastMsg('Không di chuyển được: ' + err.message, 'err'); }
   }
   async function createFromTemplate(t: Template) {
+    const sessionEpoch = sessionEpochRef.current;
     if (!online) { toastMsg('Tạo từ mẫu cần kết nối mạng.', 'err'); return; }
     if (!(await flushPendingSave())) return;
+    if (sessionEpoch !== sessionEpochRef.current) return;
     try {
       const n = await apiPost('/api/notes/from-template', { templateId: t.id, notebook_id: typeof notebookFilter === 'number' ? notebookFilter : null });
-      await loadNotes(); loadTree(); setSelected(n); toastMsg(`Đã tạo ghi chú từ mẫu “${t.title}”`);
+      if (sessionEpoch !== sessionEpochRef.current) return;
+      await loadNotes(); loadTree(); if (sessionEpoch !== sessionEpochRef.current) return;
+      setSelected(n); toastMsg(`Đã tạo ghi chú từ mẫu “${t.title}”`);
     } catch (err: any) { toastMsg('Không tạo được từ mẫu: ' + err.message, 'err'); }
   }
   async function saveAsTemplate(title: string) {
@@ -929,12 +948,20 @@ export default function App() {
     await doImportMd(file);
   }
   async function doImportMd(file: File) {
+    const sessionEpoch = sessionEpochRef.current;
     const fd = new FormData(); fd.append('file', file);
     if (!(await flushPendingSave())) return;
-    try { const n = await api('/api/import', { method: 'POST', body: fd }); await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã import Markdown'); }
+    if (sessionEpoch !== sessionEpochRef.current) return;
+    try {
+      const n = await api('/api/import', { method: 'POST', body: fd });
+      if (sessionEpoch !== sessionEpochRef.current) return;
+      await loadNotes(); loadTree(); if (sessionEpoch !== sessionEpochRef.current) return;
+      setSelected(n); toastMsg('Đã import Markdown');
+    }
     catch (e: any) { toastMsg('Import lỗi: ' + e.message, 'err'); }
   }
   async function importMdFolder(fileList: FileList) {
+    const sessionEpoch = sessionEpochRef.current;
     if (!online) { toastMsg('Import thư mục cần kết nối mạng.', 'err'); return; }
     const selectedFiles = Array.from(fileList);
     const markdownFiles = selectedFiles.filter(file => /\.md$/i.test(file.name) && !!(file as any).webkitRelativePath);
@@ -949,12 +976,15 @@ export default function App() {
     markdownFiles.forEach(file => form.append('files', file, file.name));
     form.append('paths', JSON.stringify(paths));
     if (!(await flushPendingSave())) return;
+    if (sessionEpoch !== sessionEpochRef.current) return;
     setFolderImportBusy(true);
     toastMsg(`Đang import ${markdownFiles.length} file Markdown…`);
     try {
       const result = await api('/api/import/folder', { method: 'POST', body: form });
+      if (sessionEpoch !== sessionEpochRef.current) return;
       setFilter(''); setTagFilter(''); setNotebookFilter(result.rootNotebookId);
       await Promise.all([loadAll(), loadTree()]);
+      if (sessionEpoch !== sessionEpochRef.current) return;
       if (result.firstNote) setSelected(result.firstNote);
       toastMsg(`Đã import ${result.notesCreated} ghi chú vào ${result.notebooksCreated} notebook`);
     } catch (e: any) {
