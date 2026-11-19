@@ -30,10 +30,10 @@ type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Pro
 type SyncConflict = { draft: OfflineDraft; current: Note };
 
 function useTheme() {
-  const [theme, setTheme] = useState<string>(() => localStorage.getItem('hn-theme') || 'system');
+  const [theme, setTheme] = useState<string>(() => { try { return localStorage.getItem('hn-theme') || 'system'; } catch { return 'system'; } });
   const [dark, setDark] = useState(false);
   useEffect(() => {
-    localStorage.setItem('hn-theme', theme);
+    try { localStorage.setItem('hn-theme', theme); } catch {}
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       const d = theme === 'dark' || (theme === 'system' && mq.matches);
@@ -115,8 +115,8 @@ export default function App() {
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
   const [localDraft, setLocalDraft] = useState<{ title: string; content: string; tags: string; savedAt: number } | null>(null);
   const [syncConflict, setSyncConflict] = useState<SyncConflict | null>(null);
-  const [sidebarWidth, setSidebarWidth] = useState(() => Number(localStorage.getItem('hn-sidebar-w') || 252));
-  const [noteListWidth, setNoteListWidth] = useState(() => Number(localStorage.getItem('hn-notelist-w') || 320));
+  const [sidebarWidth, setSidebarWidth] = useState(() => { try { return Number(localStorage.getItem('hn-sidebar-w') || 252); } catch { return 252; } });
+  const [noteListWidth, setNoteListWidth] = useState(() => { try { return Number(localStorage.getItem('hn-notelist-w') || 320); } catch { return 320; } });
   const [noteListCollapsed, setNoteListCollapsed] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   // AppFlowy workspace: nested-page tree + templates.
@@ -128,7 +128,7 @@ export default function App() {
   // properties_json.editor_mode; blockKey forces a BlockEditor remount when
   // its content is changed from outside (version restore, preview task
   // toggle while in block mode).
-  const [editorMode, setEditorMode] = useState<'source' | 'block'>(() => (localStorage.getItem('hn-editor-mode') as 'source' | 'block') || 'block');
+  const [editorMode, setEditorMode] = useState<'source' | 'block'>(() => { try { return (localStorage.getItem('hn-editor-mode') as 'source' | 'block') || 'block'; } catch { return 'block'; } });
   const [blockKey, setBlockKey] = useState(0);
   const [importWarning, setImportWarning] = useState<{ file: File; diff: string } | null>(null);
   const [folderImportBusy, setFolderImportBusy] = useState(false);
@@ -239,7 +239,8 @@ export default function App() {
       if (!selectedIdRef.current && typeof window !== 'undefined' && window.innerWidth >= 1280 && sorted.length > 0) {
         let targetId = sorted[0].id;
         try {
-          const savedId = Number(localStorage.getItem('hn-selected-id'));
+          let savedId = 0;
+      try { savedId = Number(localStorage.getItem('hn-selected-id')); } catch {}
           if (savedId && sorted.some(n => n.id === savedId)) targetId = savedId;
         } catch {}
         apiGet('/api/notes/' + targetId).then(n => {
@@ -254,7 +255,9 @@ export default function App() {
         const sorted = sortNotes(cached, effectiveSort);
         setNotes(sorted);
         if (!selectedIdRef.current && window.innerWidth >= 1280 && sorted.length > 0) {
-          const cachedNote = getOfflineNote(userId, Number(localStorage.getItem('hn-selected-id')) || sorted[0].id);
+          let cachedId = 0;
+          try { cachedId = Number(localStorage.getItem('hn-selected-id')); } catch {}
+          const cachedNote = getOfflineNote(userId, cachedId || sorted[0].id);
           if (cachedNote) setSelected(cachedNote);
         }
       } else toastMsg('Không tải được ghi chú: ' + e.message, 'err');
@@ -391,16 +394,21 @@ export default function App() {
     let conflictCount = 0;
     try {
       const me = await apiGet('/api/me');
+      if (Number(me.user?.id) !== userId) throw new Error('Tài khoản đã đổi. Không đồng bộ hàng đợi của người dùng khác.');
       setCsrf(me.csrfToken); setUser(me.user); cacheOfflineUser(me.user);
       for (const item of pending) {
+        const editVersion = editVersionRef.current;
         const tags = item.tags.split(',').map(tag => tag.trim()).filter(Boolean);
         try {
           const updated = await apiPut(`/api/notes/${item.noteId}`, {
             title: item.title, content: item.content, tags, expected_revision: item.baseRevision,
           });
-          removeOfflineDraft(userId, item.noteId); cacheOfflineNote(userId, updated);
+          const removed = removeOfflineDraftIfUnchanged(userId, item);
+          if (removed === 'failed') throw new Error('Không thể ghi trạng thái hàng đợi offline; bản nháp vẫn được giữ.');
           noteRevisions.current.set(item.noteId, updated.revision || item.baseRevision + 1);
-          if (selectedIdRef.current === item.noteId) {
+          if (removed === 'changed') continue; // A newer draft arrived during the request.
+          cacheOfflineNote(userId, updated);
+          if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion) {
             setSelected(updated); setDirty(false); setSaveState('saved');
             removeLocalDraft(userId, item.noteId);
           }
@@ -408,12 +416,21 @@ export default function App() {
           const current = error instanceof ApiError && error.status === 409 ? error.data?.current as Note | undefined : undefined;
           const sameTags = current && [...current.tags].sort().join('\n') === [...tags].sort().join('\n');
           if (current && current.title === item.title && current.content === item.content && sameTags) {
-            removeOfflineDraft(userId, item.noteId); cacheOfflineNote(userId, current);
+            const removed = removeOfflineDraftIfUnchanged(userId, item);
+            if (removed === 'failed') throw new Error('Không cập nhật được hàng đợi offline; bản nháp vẫn được giữ.');
             noteRevisions.current.set(item.noteId, current.revision || item.baseRevision + 1);
-            if (selectedIdRef.current === item.noteId) setSelected(current);
+            if (removed === 'removed') {
+              cacheOfflineNote(userId, current);
+              if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion) {
+                setSelected(current); setDirty(false); setSaveState('saved');
+                removeLocalDraft(userId, item.noteId);
+              }
+            }
             continue;
           }
           if (current) {
+            const latest = getOfflineDrafts(userId).find(draft => draft.noteId === item.noteId);
+            if (!latest || JSON.stringify(latest) !== JSON.stringify(item)) continue;
             conflictCount++;
             setSyncConflict({ draft: item, current });
             break;
@@ -427,7 +444,7 @@ export default function App() {
         syncConflictBlocked.current = true;
         toastMsg(`${conflictCount} ghi chú xung đột. Bản offline vẫn được giữ; mở ghi chú để xử lý.`, 'err');
       }
-      else toastMsg('Đã đồng bộ ghi chú offline');
+      else if (getOfflineDrafts(userId).length === 0) toastMsg('Đã đồng bộ ghi chú offline');
     } catch (error: any) {
       setSyncPending(getOfflineDrafts(userId).length);
       toastMsg('Chưa đồng bộ được: ' + error.message, 'err');
@@ -568,7 +585,15 @@ export default function App() {
   }
   function finishSyncConflict(note: Note) {
     if (!userId || !syncConflict) return;
-    removeOfflineDraft(userId, syncConflict.draft.noteId);
+    const removed = removeOfflineDraftIfUnchanged(userId, syncConflict.draft);
+    if (removed !== 'removed') {
+      if (removed === 'changed') {
+        const latest = getOfflineDrafts(userId).find(item => item.noteId === syncConflict.draft.noteId);
+        if (latest) setSyncConflict({ draft: latest, current: note });
+      }
+      toastMsg('Hàng đợi offline đã thay đổi hoặc chưa ghi được. Hãy kiểm tra bản nháp mới trước khi giải quyết xung đột.', 'err');
+      return;
+    }
     removeLocalDraft(userId, syncConflict.draft.noteId);
     cacheOfflineNote(userId, note);
     noteRevisions.current.set(note.id, note.revision || 1);
