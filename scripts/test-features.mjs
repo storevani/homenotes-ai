@@ -1,4 +1,5 @@
-const BASE = process.env.BASE || 'http://127.0.0.1:3011';
+import { requireIsolatedTestTarget } from './test-isolation.mjs';
+const BASE = await requireIsolatedTestTarget(process.env.BASE);
 const USER = { username: 'feature-admin', password: 'FeaturePass123!' };
 const BACKUP_PASSPHRASE = 'FeatureBackupPass123!';
 

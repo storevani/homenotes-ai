@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { acquireFreeLoopbackPort, stopTestChild } from './test-isolation.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Secret, TOTP } from 'otpauth';
 
-const dataDir = fs.mkdtempSync(path.join(process.env.TMPDIR || '/root/tmp', 'hn-totp-encryption-'));
-const port = Number(process.env.TOTP_TEST_PORT || 3128);
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hn-totp-encryption-'));
+const port = await acquireFreeLoopbackPort();
+const nonce = randomBytes(24).toString('hex');
 const base = `http://127.0.0.1:${port}`;
 let child;
 let log = '';
@@ -14,22 +18,21 @@ let log = '';
 async function start() {
   log = '';
   child = spawn('node', ['dist-server/src/index.js'], {
-    env: { ...process.env, DATA_DIR: dataDir, PORT: String(port), HOST: '127.0.0.1' },
+    env: { ...process.env, NODE_ENV: 'test', HOMENOTES_TEST_NONCE: nonce, COOKIE_SECURE: '0', TRUST_PROXY: '', DATA_DIR: dataDir, PORT: String(port), HOST: '127.0.0.1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   child.stdout.on('data', chunk => { log += chunk; });
   child.stderr.on('data', chunk => { log += chunk; });
   for (let attempt = 0; attempt < 80; attempt++) {
-    try { if ((await fetch(`${base}/api/health`)).ok) return; } catch {}
+    try { const health = await fetch(`${base}/api/health`);
+      if (health.ok && health.headers.get('x-homenotes-test-instance') === nonce) return; } catch {}
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   throw new Error(`server did not start\n${log}`);
 }
 
 async function stop() {
-  if (!child || child.exitCode !== null) return;
-  child.kill('SIGTERM');
-  await new Promise(resolve => child.once('exit', resolve));
+  await stopTestChild(child);
 }
 
 async function json(urlPath, options = {}) {
@@ -72,4 +75,5 @@ try {
   console.log('TOTP ENCRYPTION PASS');
 } finally {
   await stop();
+  fs.rmSync(dataDir, { recursive: true, force: true });
 }

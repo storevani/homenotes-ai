@@ -4,13 +4,14 @@
 //   BASE=http://127.0.0.1:3101 node scripts/test-phase-c.mjs
 // The migration section starts its own server on PORT+1 with a DB built
 // from the REAL Phase B migration SQL (git show <phase-b>:server/src/db.ts).
-import { spawn, execSync } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
+import { assertLoopbackTestUrl, requireIsolatedTestTarget, stopTestChild } from './test-isolation.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-const BASE = process.env.BASE || 'http://127.0.0.1:3101';
+const BASE = assertLoopbackTestUrl(process.env.BASE);
 const WORKSPACE = process.env.WORKSPACE || process.cwd();
 const PHASE_B_COMMIT = '84bfb1d';
 
@@ -73,7 +74,7 @@ function authed(r) { // adopt a login response's session
   if (r.setCookie) cookie = r.setCookie.split(';')[0];
   if (r.body && r.body.csrfToken) csrf = r.body.csrfToken;
 }
-function assert(cond, msg) { if (!cond) { console.error('FAIL:', msg); process.exit(1); } console.log('ok:', msg); }
+function assert(cond, msg) { if (!cond) throw new Error('FAIL: ' + msg); console.log('ok:', msg); }
 async function loginPw(username, password) {
   const r = await req('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password }) });
   return r;
@@ -104,7 +105,18 @@ function dbTotpSecrets(dir) {
 const PHASE = process.env.HN_PHASE || 'a';
 
 // ================= Flow A: fresh DB =================
-const DATA_DIR = process.env.DATA_DIR || '/tmp/hn-c-test';
+const DATA_DIR = process.env.DATA_DIR;
+const TEST_RUN_ROOT = process.env.HOMENOTES_TEST_RUN_ROOT;
+const NONCE = process.env.HOMENOTES_TEST_NONCE;
+if (process.env.NODE_ENV !== 'test' || !TEST_RUN_ROOT || !DATA_DIR || !NONCE ||
+    path.dirname(path.resolve(DATA_DIR)) !== path.resolve(TEST_RUN_ROOT)) {
+  throw new Error('Refusing Phase C tests outside their disposable test root');
+}
+if (PHASE === 'a' || PHASE === 'enforce' || PHASE === 'rate') {
+  await requireIsolatedTestTarget(BASE, { requireEmpty: PHASE !== 'rate' });
+} else if (PHASE !== 'mig') {
+  throw new Error('Unknown Phase C mode');
+}
 if (PHASE === 'a') {
 console.log('--- Flow A (fresh DB) ---');
 {
@@ -293,14 +305,14 @@ process.exit(0);
 if (PHASE === 'mig') {
 console.log('--- Flow C: migration from Phase B DB ---');
 {
-  const migDir = '/tmp/hn-c-mig';
-  fs.rmSync(migDir, { recursive: true, force: true });
+  const migDir = fs.mkdtempSync(path.join(TEST_RUN_ROOT, 'migration-'));
+  try {
   fs.mkdirSync(path.join(migDir, 'attachments'), { recursive: true });
-  const oldSrc = execSync(`git -C ${WORKSPACE} show ${PHASE_B_COMMIT}:server/src/db.ts`, { encoding: 'utf8' });
+  const oldSrc = execFileSync('git', ['-C', WORKSPACE, 'show', PHASE_B_COMMIT + ':server/src/db.ts'], { encoding: 'utf8' });
   const start = oldSrc.indexOf('const MIGRATIONS');
   const tick1 = oldSrc.indexOf('`', start);
   const tick2 = oldSrc.indexOf('`];', tick1);
-  if (start < 0 || tick1 < 0 || tick2 < 0) { console.error('FAIL: could not extract Phase B migration SQL'); process.exit(1); }
+  if (start < 0 || tick1 < 0 || tick2 < 0) throw new Error('Cannot extract Phase B migration SQL');
   const sql001 = oldSrc.slice(tick1 + 1, tick2);
   const db = new DatabaseSync(path.join(migDir, 'homenotes.db'));
   db.exec(sql001);
@@ -311,16 +323,26 @@ console.log('--- Flow C: migration from Phase B DB ---');
   db.exec('PRAGMA user_version = 1;');
   db.close();
   // Start the NEW server against the old DB on a second port.
-  const port2 = String(Number(new URL(BASE).port) + 1);
-  const base2 = BASE.replace(/:\d+$/, `:${port2}`);
+  const port2 = String(process.env.HOMENOTES_TEST_MIG_PORT || '');
+  const base2 = assertLoopbackTestUrl('http://127.0.0.1:' + port2);
+  if (!/^\d+$/.test(port2) || port2 === new URL(BASE).port) throw new Error('Invalid migration test port');
   const child = spawn('node', ['dist-server/src/index.js'], {
-    cwd: WORKSPACE, env: { ...process.env, DATA_DIR: migDir, PORT: port2, HOST: '127.0.0.1' }, stdio: 'ignore',
+    cwd: WORKSPACE, env: { ...process.env, NODE_ENV: 'test', HOMENOTES_TEST_NONCE: NONCE, DATA_DIR: migDir, PORT: port2, HOST: '127.0.0.1' }, stdio: 'ignore',
   });
   try {
-    for (let i = 0; i < 50; i++) {
-      try { const h = await fetch(base2 + '/api/health'); if (h.ok) break; } catch {}
-      await new Promise(res => setTimeout(res, 200));
+    let ready = false;
+    for (let i = 0; i < 100; i++) {
+      if (child.exitCode !== null || child.signalCode !== null) break;
+      try {
+        const h = await fetch(base2 + '/api/health', { signal: AbortSignal.timeout(1000) });
+        if (h.ok && h.headers.get('x-homenotes-test-instance') === NONCE) {
+          ready = true;
+          break;
+        }
+      } catch {}
+      await new Promise(res => setTimeout(res, 150));
     }
+    if (!ready) throw new Error('Migration test server did not start or nonce did not match');
     const db2 = new DatabaseSync(path.join(migDir, 'homenotes.db'));
     const ver = db2.prepare('PRAGMA user_version').get();
     // v0.5 adds migration 003 (per-user ownership), Phase D adds 004
@@ -352,9 +374,11 @@ console.log('--- Flow C: migration from Phase B DB ---');
     const found = await searchRes.json();
     assert(Array.isArray(found) && found.some(n => n.title === 'Old Note'), 'FTS search works on migrated DB');
   } finally {
-    child.kill('SIGTERM');
+    await stopTestChild(child);
   }
-  fs.rmSync(migDir, { recursive: true, force: true });
+  } finally {
+    fs.rmSync(migDir, { recursive: true, force: true });
+  }
   console.log('--- Flow C PASS ---');
   console.log('PHASE-C TESTS PASS (phase mig)');
   process.exit(0);

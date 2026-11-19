@@ -249,6 +249,10 @@ function noteParentChain(userId: number, noteId: number): { id: number; title: s
 
 // ---- public ----
 app.get('/api/health', (_req, res) => {
+  // Only test instances expose the random marker used by destructive CI checks.
+  if (process.env.NODE_ENV === 'test' && process.env.HOMENOTES_TEST_NONCE) {
+    res.setHeader('X-HomeNotes-Test-Instance', process.env.HOMENOTES_TEST_NONCE);
+  }
   try {
     row('SELECT 1 ok');
     res.json({ ok: true, version: APP_VERSION, db: 'sqlite' });

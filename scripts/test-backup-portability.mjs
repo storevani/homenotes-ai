@@ -1,19 +1,24 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { acquireFreeLoopbackPort, stopTestChild } from './test-isolation.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Secret, TOTP } from 'otpauth';
 
-const tmpRoot = process.env.TMPDIR || '/root/tmp';
+const tmpRoot = os.tmpdir();
 const sourceDir = fs.mkdtempSync(path.join(tmpRoot, 'hn-backup-source-'));
 const targetDir = fs.mkdtempSync(path.join(tmpRoot, 'hn-backup-target-'));
-const backupFile = path.join(tmpRoot, `hn-portable-${Date.now()}.hnbak`);
+const backupTempDir = fs.mkdtempSync(path.join(tmpRoot, 'hn-backup-artifact-'));
+const backupFile = path.join(backupTempDir, 'snapshot.hnbak');
 const sourceKey = '11'.repeat(32);
 const targetKey = '22'.repeat(32);
 const passphrase = 'PortableBackupPass123!';
 const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
-const port = 3129;
+const port = await acquireFreeLoopbackPort();
+const nonce = randomBytes(24).toString('hex');
 const base = `http://127.0.0.1:${port}`;
 let server;
 let serverLog = '';
@@ -21,22 +26,21 @@ let serverLog = '';
 async function start(dataDir, key) {
   serverLog = '';
   server = spawn('node', ['dist-server/src/index.js'], {
-    env: { ...process.env, DATA_DIR: dataDir, HOMENOTES_SERVER_KEY: key, PORT: String(port), HOST: '127.0.0.1' },
+    env: { ...process.env, NODE_ENV: 'test', HOMENOTES_TEST_NONCE: nonce, COOKIE_SECURE: '0', TRUST_PROXY: '', DATA_DIR: dataDir, HOMENOTES_SERVER_KEY: key, PORT: String(port), HOST: '127.0.0.1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   server.stdout.on('data', chunk => { serverLog += chunk; });
   server.stderr.on('data', chunk => { serverLog += chunk; });
   for (let attempt = 0; attempt < 80; attempt++) {
-    try { if ((await fetch(`${base}/api/health`)).ok) return; } catch {}
+    try { const health = await fetch(`${base}/api/health`);
+      if (health.ok && health.headers.get('x-homenotes-test-instance') === nonce) return; } catch {}
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   throw new Error(`server did not start\n${serverLog}`);
 }
 
 async function stop() {
-  if (!server || server.exitCode !== null) return;
-  server.kill('SIGTERM');
-  await new Promise(resolve => server.once('exit', resolve));
+  await stopTestChild(server);
 }
 
 function client() {
@@ -110,5 +114,7 @@ try {
   console.log('BACKUP PORTABILITY PASS');
 } finally {
   await stop();
-  try { fs.unlinkSync(backupFile); } catch {}
+  fs.rmSync(backupTempDir, { recursive: true, force: true });
+  fs.rmSync(sourceDir, { recursive: true, force: true });
+  fs.rmSync(targetDir, { recursive: true, force: true });
 }
