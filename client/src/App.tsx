@@ -3,7 +3,7 @@ import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/a
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor, TaskItem, NoteVersion } from './lib/types';
 import { sortNotes } from './lib/types';
 import {
-  cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache,
+  cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache, countLocalDraftBackups,
   getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft,
   removeLocalDraft, removeOfflineDraftIfUnchanged, type OfflineDraft,
 } from './lib/offline';
@@ -578,7 +578,12 @@ export default function App() {
   async function doLogout() {
     if (!(await flushPendingSave())) return;
     const pending = userId ? getOfflineDrafts(userId).length : 0;
-    if (pending > 0 && !window.confirm(`Còn ${pending} bản nháp chưa đồng bộ. Đăng xuất sẽ giữ chúng trên thiết bị và xóa cache đã đồng bộ. Tiếp tục?`)) return;
+    const backups = userId ? countLocalDraftBackups(userId) : 0;
+    if (backups < 0 && dirty) {
+      toastMsg('Không thể kiểm tra bản nháp trên thiết bị. Chưa thể đăng xuất an toàn.', 'err');
+      return;
+    }
+    if ((pending > 0 || backups > 0) && !window.confirm('Còn ' + pending + ' bản nháp chờ đồng bộ và ' + Math.max(0, backups) + ' bản sao dự phòng. Đăng xuất sẽ giữ chúng trên thiết bị này. Tiếp tục?')) return;
     try { await apiPost('/api/logout', {}); } catch {}
     if (userId) clearSyncedOfflineCache(userId);
     clearOfflineUser(); setUser(null); setSelected(null);
