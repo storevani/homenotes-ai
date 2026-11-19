@@ -323,6 +323,7 @@ export default function App() {
     const current = () => seq === saveSeq.current && selectedIdRef.current === noteId && editVersionRef.current === version;
     if (current()) setSaveState('saving');
     const run = async (): Promise<boolean> => {
+      if (!current()) return false; // A newer edit superseded this queued save.
       const tagsArr = d.tags.split(',').map(s => s.trim()).filter(Boolean);
       const revision = noteRevisions.current.get(noteId) || selected.revision || 1;
       const payload = { noteId, title: d.title, content: d.content, tags: d.tags, baseRevision: revision };
@@ -497,13 +498,19 @@ export default function App() {
   // re-open. Call this in every path that changes `selected`.
   const flushPendingSave = useCallback(async (): Promise<boolean> => {
     if (!selected || !dirty) return true;
-    const backedUp = !!userId && cacheLocalDraft(userId, selected.id, { ...draft, savedAt: Date.now() });
+    const editVersion = editVersionRef.current;
+    const noteId = selected.id;
+    const backedUp = !!userId && cacheLocalDraft(userId, noteId, { ...draft, savedAt: Date.now() });
     clearTimeout(saveTimer.current);
-    try {
-      if (await saveNote() || backedUp) return true;
-    } catch {
-      if (backedUp) return true;
+    let saved = false;
+    try { saved = await saveNote(); } catch {}
+    // Do not navigate away if a new keystroke arrived during the await,
+    // even if the older request has already been acknowledged by the server.
+    if (editVersionRef.current !== editVersion || selectedIdRef.current !== noteId) {
+      toastMsg('Bản nháp vừa thay đổi trong lúc lưu; hãy thử chuyển ghi chú lại.', 'err');
+      return false;
     }
+    if (saved || backedUp) return true;
     setSaveState('error');
     toastMsg('Bản nháp chưa được lưu an toàn. Vui lòng giữ trang mở và sao chép nội dung.', 'err');
     return false;

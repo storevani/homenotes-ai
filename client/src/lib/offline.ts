@@ -157,7 +157,7 @@ export function queueOfflineDraft(userId: number, draft: Omit<OfflineDraft, 'que
     ...draft,
     baseRevision: existing?.baseRevision ?? draft.baseRevision,
     queuedAt: Date.now(),
-    mutationId: crypto.randomUUID(),
+    mutationId: globalThis.crypto?.randomUUID?.() || String(Date.now()) + '-' + Math.random().toString(36).slice(2),
   };
   drafts[String(draft.noteId)] = stored;
   return writeJson(key, drafts) ? stored : null;
