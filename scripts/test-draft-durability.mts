@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {
   cacheLocalDraft, cacheOfflineData, cachedNoteUpdatedAt, clearSyncedOfflineCache, countLocalDraftBackups,
-  getLocalDraft, getOfflineData, getOfflineDrafts, persistOfflineDraft, queueOfflineDraft,
+  getLocalDraft, getOfflineData, getOfflineDrafts, hasNewerLocalBackup, persistOfflineDraft, queueOfflineDraft,
   removeOfflineDraft, removeOfflineDraftIfUnchanged,
 } from '../client/src/lib/offline.ts';
 
@@ -45,6 +45,12 @@ const newer = queueOfflineDraft(7, { ...initial, content: 'second', baseRevision
 assert.ok(newer?.mutationId && first.mutationId !== newer.mutationId);
 assert.equal(newer.baseRevision, 4, 'preserve earliest base revision');
 assert.equal(removeOfflineDraftIfUnchanged(7, first), 'changed', 'stale HTTP completion must not remove a newer draft');
+assert.equal(hasNewerLocalBackup(first, { title: 'A', content: 'newer backup', tags: '', savedAt: first.queuedAt + 1 }), true,
+  'newer differing backup blocks replay of stale queued draft');
+assert.equal(hasNewerLocalBackup(first, { title: 'A', content: 'first', tags: '', savedAt: first.queuedAt + 1 }), false,
+  'matching backup does not block sync');
+assert.equal(hasNewerLocalBackup(first, { title: 'A', content: 'older backup', tags: '', savedAt: first.queuedAt - 1 }), false,
+  'older backup does not block newer queued draft');
 assert.equal(getOfflineDrafts(7)[0].content, 'second');
 assert.equal(removeOfflineDraftIfUnchanged(7, newer), 'removed');
 assert.equal(getOfflineDrafts(7).length, 0);

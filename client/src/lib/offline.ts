@@ -173,6 +173,12 @@ export function queueOfflineDraft(userId: number, draft: Omit<OfflineDraft, 'que
 
 // The request may finish after another edit has replaced this queue entry.
 // Do not clear a newer mutation just because it has the same note ID.
+// Never replay an older queued mutation over a newer locally preserved draft.
+export function hasNewerLocalBackup(draft: OfflineDraft, backup: LocalDraftBackup | null): boolean {
+  return !!backup && backup.savedAt >= draft.queuedAt &&
+    (backup.title !== draft.title || backup.content !== draft.content || backup.tags !== draft.tags);
+}
+
 export function removeOfflineDraftIfUnchanged(userId: number, snapshot: OfflineDraft): QueueRemoval {
   const key = queueKey(userId);
   let drafts: Record<string, OfflineDraft>;

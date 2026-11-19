@@ -4,7 +4,7 @@ import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template,
 import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache, countLocalDraftBackups,
-  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, cachedNoteUpdatedAt,
+  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, cachedNoteUpdatedAt, hasNewerLocalBackup,
   removeLocalDraft, removeOfflineDraftIfUnchanged, type OfflineDraft,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
@@ -365,7 +365,14 @@ export default function App() {
         const queued = !!userId && getOfflineDrafts(userId).some(x => x.noteId === noteId);
         setSelected(updated); setDirty(false); setSaveState(queued ? 'local' : 'saved');
         setLastSaved(new Date().toLocaleTimeString('vi-VN'));
-        if (userId && !queued) removeLocalDraft(userId, noteId);
+        const latestBackup = userId ? getLocalDraft(userId, noteId) : null;
+        const backupChanged = !!latestBackup &&
+          (latestBackup.title !== d.title || latestBackup.content !== d.content || latestBackup.tags !== d.tags);
+        if (userId && !queued && !backupChanged) removeLocalDraft(userId, noteId);
+        if (backupChanged) {
+          setSaveState('backup');
+          toastMsg('Máy chủ đã lưu, nhưng còn bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi xóa.', 'err');
+        }
         setLocalDraft(null);
         loadNotes(); loadAll(); loadTree(); loadMeta(noteId);
         return true;
@@ -399,11 +406,17 @@ export default function App() {
       setCsrf(me.csrfToken); setUser(me.user); cacheOfflineUser(me.user);
       for (const item of pending) {
         const editVersion = editVersionRef.current;
+        if (hasNewerLocalBackup(item, getLocalDraft(userId, item.noteId))) {
+          throw new Error('Bản sao dự phòng mới hơn hàng đợi. Hãy mở ghi chú, khôi phục bản nháp và lưu lại.');
+        }
         const tags = item.tags.split(',').map(tag => tag.trim()).filter(Boolean);
         try {
           const updated = await apiPut(`/api/notes/${item.noteId}`, {
             title: item.title, content: item.content, tags, expected_revision: item.baseRevision,
           });
+          if (hasNewerLocalBackup(item, getLocalDraft(userId, item.noteId))) {
+            throw new Error('Có bản sao dự phòng mới hơn trong lúc đồng bộ. Đã giữ lại nội dung.');
+          }
           const removed = removeOfflineDraftIfUnchanged(userId, item);
           if (removed === 'failed') throw new Error('Không thể ghi trạng thái hàng đợi offline; bản nháp vẫn được giữ.');
           noteRevisions.current.set(item.noteId, updated.revision || item.baseRevision + 1);
@@ -417,6 +430,9 @@ export default function App() {
           const current = error instanceof ApiError && error.status === 409 ? error.data?.current as Note | undefined : undefined;
           const sameTags = current && [...current.tags].sort().join('\n') === [...tags].sort().join('\n');
           if (current && current.title === item.title && current.content === item.content && sameTags) {
+            if (hasNewerLocalBackup(item, getLocalDraft(userId, item.noteId))) {
+              throw new Error('Có bản sao dự phòng mới hơn; không xóa bản nháp.');
+            }
             const removed = removeOfflineDraftIfUnchanged(userId, item);
             if (removed === 'failed') throw new Error('Không cập nhật được hàng đợi offline; bản nháp vẫn được giữ.');
             noteRevisions.current.set(item.noteId, current.revision || item.baseRevision + 1);
