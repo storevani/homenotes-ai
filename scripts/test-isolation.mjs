@@ -24,7 +24,7 @@ export function assertLoopbackTestUrl(base) {
       url.pathname !== '/' || url.username || url.password || url.search || url.hash) {
     throw new Error('Refusing test target outside an explicit localhost port');
   }
-  return origin;
+  return url.origin;
 }
 
 export async function stopTestChild(child) {
@@ -61,5 +61,5 @@ export async function requireIsolatedTestTarget(base, { requireEmpty = true } = 
   if (!setup.ok || (requireEmpty && (await setup.json()).needsSetup !== true)) {
     throw new Error('Refusing writes: the test database is not empty');
   }
-  return url.origin;
+  return origin;
 }
