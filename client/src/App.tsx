@@ -988,7 +988,7 @@ export default function App() {
           </div>
         )}
         <div className={selected || focusMode ? 'contents' : 'hidden lg:contents'}>
-          <EditorPane note={selected} draft={draft} setDraft={setDraft} setDirty={markDirty} saveState={saveState} lastSaved={lastSaved}
+          <EditorPane note={selected} draft={draft} setDraft={setDraft} setDirty={markDirty} dirty={dirty} saveState={saveState} lastSaved={lastSaved}
             onSave={() => saveNote()} notebooks={notebooks}
             onChangeNotebook={async id => { if (!selected) return; const u = await apiPut(`/api/notes/${selected.id}`, { notebook_id: id }); setSelected(u); loadNotes(); }}
             onToggleFav={() => selected && toggleNoteFlag(selected, 'is_favorite')}

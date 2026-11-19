@@ -42,7 +42,7 @@ offline.removeOfflineDraft(7, 9);
 assert.equal(offline.getOfflineDrafts(7).length, 0);
 offline.queueOfflineDraft(7, { noteId: 9, title: 'Keep', content: 'Unsynced', tags: '', baseRevision: 4 });
 const cleared = offline.clearSyncedOfflineCache(7);
-assert.ok(cleared >= 2, 'logout cleanup removes synced note and local backup caches');
+assert.ok(cleared >= 1, 'logout cleanup removes synced note caches while preserving unsynced backups');
 assert.equal(offline.getOfflineNote(7, 9), null, 'synced note cache removed on logout');
 assert.equal(offline.getLocalDraft(7, 9)?.content, 'Draft', 'unsynced local backup survives logout cleanup');
 assert.equal(offline.getOfflineDrafts(7).length, 1, 'unsynced queue survives logout cleanup');

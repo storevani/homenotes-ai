@@ -21,14 +21,14 @@ const BlockEditor = lazy(() => import('./BlockEditor'));
 const MarkdownPreview = lazy(() => import('./MarkdownPreview'));
 const VersionDiffModal = lazy(() => import('./VersionDiffModal'));
 
-export default function EditorPane({ note, draft, setDraft, setDirty, saveState, lastSaved, onSave, notebooks,
+export default function EditorPane({ note, draft, setDraft, setDirty, dirty, saveState, lastSaved, onSave, notebooks,
   onChangeNotebook, onToggleFav, onTogglePin, onTrash, onRestore, onRequestDelete, view, setView,
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
   onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI,
   ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate,
   editorMode, onSetEditorMode, blockKey, searchRequest, onClearSearch, syncPending }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
-  setDirty: (b: boolean) => void; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
+  setDirty: (b: boolean) => void; dirty: boolean; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
   onTrash: () => void; onRestore: () => void; onRequestDelete: () => void; view: ViewMode; setView: (v: ViewMode) => void;
   focusMode: boolean; onToggleFocus: () => void; dark: boolean; versions: NoteVersion[]; backlinks: any[]; attachments: any[];
@@ -90,6 +90,8 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
       ? <button type="button" onClick={onSave} className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Chỉ có bản sao dự phòng · Thử đồng bộ lại</button>
       : saveState === 'saving'
         ? <span className="inline-flex items-center gap-1.5 text-xs text-muted"><Loader2 size={13} className="animate-spin" /> Đang lưu…</span>
+        : dirty
+          ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><AlertTriangle size={13} /> Có thay đổi chưa lưu</span>
         : syncPending || saveState === 'local'
           ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Đã lưu trên thiết bị · chờ đồng bộ</span>
           : saveState === 'saved'
