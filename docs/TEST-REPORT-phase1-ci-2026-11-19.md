@@ -30,6 +30,8 @@ npm run test:features
 npm run test:ownership
 npm run test:totp-encryption
 npm run test:backup-portability
+npm run test:phase-c
+node scripts/test-isolation-guards.mjs
 npm audit --omit=dev --audit-level=high
 ```
 
@@ -38,4 +40,4 @@ npm audit --omit=dev --audit-level=high
 - All API integration tests use temporary databases. The direct destructive tests reject any endpoint without their own server nonce. The standalone suites also verify the nonce before proceeding.
 - CI grants only `contents: read`; no write packages permissions, deployment environment, Docker build/push, GHCR publishing, or merge.
 - Existing app data, Docker Compose, deployment credentials and production instances are untouched.
-- Legacy `scripts/run-phase-c-tests.sh` is not part of this CI workflow. Its older fixed-path test harness deserves separate isolation work before enabling it in CI.
+- Final review replaced legacy Phase C fixed-path deletion with a unique temporary root, nonce-authenticated loopback servers, bounded shutdown and isolated migration. Phase C is now part of CI.
