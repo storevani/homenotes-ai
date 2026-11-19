@@ -653,6 +653,7 @@ export default function App() {
     } catch (err: any) { toastMsg('Không tạo được ghi chú: ' + err.message, 'err'); }
   }
   async function createQuickCapture(value: { title: string; content: string; notebook_id: number | null }) {
+    if (!(await flushPendingSave())) return;
     const n = await apiPost('/api/notes', value);
     await Promise.all([loadNotes(), loadTree()]);
     setSelected(n); setSearchTarget(null); toastMsg('Đã lưu ghi chú nhanh');
@@ -674,7 +675,7 @@ export default function App() {
   }
   async function createChildNote(parentId: number) {
     if (!online) { toastMsg('Tạo trang con cần kết nối mạng.', 'err'); return; }
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
     try {
       const n = await apiPost('/api/notes', { title: 'Trang con mới', content: '', parent_note_id: parentId });
       await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo trang con');
@@ -940,7 +941,7 @@ export default function App() {
               if (sidebarCollapsed) return;
               setSidebarWidth(prev => {
                 const w = Math.min(360, Math.max(200, prev + dx));
-                localStorage.setItem('hn-sidebar-w', String(w));
+                try { localStorage.setItem('hn-sidebar-w', String(w)); } catch {}
                 return w;
               });
             }} />
@@ -959,7 +960,7 @@ export default function App() {
             <ResizeHandle onResize={dx => {
               setNoteListWidth(prev => {
                 const w = Math.min(480, Math.max(240, prev + dx));
-                localStorage.setItem('hn-notelist-w', String(w));
+                try { localStorage.setItem('hn-notelist-w', String(w)); } catch {}
                 return w;
               });
             }} />
@@ -1089,7 +1090,7 @@ export default function App() {
           {selected && treeNotes.some(t => t.parent_note_id === selected.id) && <> Các trang con của nó cũng sẽ bị xóa vĩnh viễn cùng lúc.</>}</>}
         confirmLabel="Xóa vĩnh viễn" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { if (!selected) return; await apiDel(`/api/notes/${selected.id}`); setConfirm(null); try { localStorage.removeItem('hn-selected-id'); } catch {} loadNotes(); loadTree(); setSelected(null); toastMsg('Đã xóa vĩnh viễn'); }} />
+        onConfirm={async () => { if (!selected || !(await flushPendingSave())) return; await apiDel(`/api/notes/${selected.id}`); setConfirm(null); try { localStorage.removeItem('hn-selected-id'); } catch {} loadNotes(); loadTree(); setSelected(null); toastMsg('Đã xóa vĩnh viễn'); }} />
       <ConfirmDialog open={confirm?.type === 'delete-notebook'} title="Xóa notebook?"
         body={<>Notebook “{confirm && confirm.type === 'delete-notebook' ? confirm.nb.title : ''}” sẽ bị xóa. Các ghi chú trong đó chuyển về “Không notebook”, notebook con chuyển về gốc. Hành động này không thể hoàn tác.</>}
         confirmLabel="Xóa notebook" danger

@@ -84,17 +84,19 @@ export default function EditorPane({ note, draft, setDraft, setDirty, saveState,
   const parents = ancestors.filter(a => a.id !== note.id);
   const showEditor = editorMode === 'block' ? true : (view === 'edit' || (view === 'split' && (isDesktop || mobilePane === 'edit')));
   const showPreview = editorMode === 'block' ? false : (view === 'preview' || (view === 'split' && (isDesktop || mobilePane === 'preview')));
-  const savePill = syncPending
-    ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Đã lưu trên thiết bị · chờ đồng bộ</span>
-    : !online
-      ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến</span>
-    : saveState === 'saving'
-    ? <span className="inline-flex items-center gap-1.5 text-xs text-muted"><Loader2 size={13} className="animate-spin" /> Đang lưu…</span>
-    : saveState === 'error'
-      ? <button type="button" onClick={onSave} className="inline-flex items-center gap-1.5 text-xs text-danger font-medium"><AlertTriangle size={13} /> Lưu lỗi — Thử lại</button>
-      : saveState === 'saved'
-        ? <span className="inline-flex items-center gap-1.5 text-xs text-success"><Check size={13} /> Đã lưu{lastSaved ? ` · ${lastSaved}` : ''}</span>
-        : <span className="text-xs text-muted">Chưa lưu…</span>;
+  const savePill = saveState === 'error'
+    ? <button type="button" onClick={onSave} className="inline-flex items-center gap-1.5 text-xs text-danger font-medium"><AlertTriangle size={13} /> Chưa lưu an toàn — Thử lại</button>
+    : saveState === 'backup'
+      ? <button type="button" onClick={onSave} className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Chỉ có bản sao dự phòng · Thử đồng bộ lại</button>
+      : saveState === 'saving'
+        ? <span className="inline-flex items-center gap-1.5 text-xs text-muted"><Loader2 size={13} className="animate-spin" /> Đang lưu…</span>
+        : syncPending || saveState === 'local'
+          ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Đã lưu trên thiết bị · chờ đồng bộ</span>
+          : saveState === 'saved'
+            ? <span className="inline-flex items-center gap-1.5 text-xs text-success"><Check size={13} /> Đã lưu lên máy chủ{lastSaved ? ' · ' + lastSaved : ''}</span>
+            : !online
+              ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến · chưa lưu</span>
+              : <span className="text-xs text-muted">Chưa lưu…</span>;
 
   const handleFiles = async (files: FileList | File[]) => {
     for (const f of Array.from(files)) {
