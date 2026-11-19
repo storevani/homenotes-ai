@@ -4,7 +4,7 @@ import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template,
 import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache, countLocalDraftBackups,
-  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft,
+  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, cachedNoteUpdatedAt,
   removeLocalDraft, removeOfflineDraftIfUnchanged, type OfflineDraft,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
@@ -291,7 +291,7 @@ export default function App() {
       try {
         const b = userId ? getLocalDraft(userId, selected.id) : null;
         if (b) {
-          const serverTs = new Date(selected.updated_at + 'Z').getTime();
+          const serverTs = cachedNoteUpdatedAt(selected.updated_at);
           if (b && b.savedAt > serverTs && (b.content !== selected.content || b.title !== selected.title)) {
             setLocalDraft(b);
           } else { setLocalDraft(null); if (userId) removeLocalDraft(userId, selected.id); }

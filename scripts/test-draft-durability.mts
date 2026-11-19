@@ -1,7 +1,7 @@
 // Fail-closed offline draft storage tests; fake localStorage, no network/DB.
 import assert from 'node:assert/strict';
 import {
-  cacheLocalDraft, cacheOfflineData, clearSyncedOfflineCache, countLocalDraftBackups,
+  cacheLocalDraft, cacheOfflineData, cachedNoteUpdatedAt, clearSyncedOfflineCache, countLocalDraftBackups,
   getLocalDraft, getOfflineData, getOfflineDrafts, persistOfflineDraft, queueOfflineDraft,
   removeOfflineDraft, removeOfflineDraftIfUnchanged,
 } from '../client/src/lib/offline.ts';
@@ -28,6 +28,11 @@ Object.defineProperty(globalThis, 'localStorage', {
 });
 
 const initial = { noteId: 20, title: 'A', content: 'first', tags: '', baseRevision: 4 };
+const utc = Date.parse('2026-11-06T00:00:00Z');
+assert.equal(cachedNoteUpdatedAt('2026-11-06 00:00:00'), utc, 'SQLite UTC timestamps parse');
+assert.equal(cachedNoteUpdatedAt('2026-11-06T00:00:00Z'), utc, 'ISO cached timestamps must not gain an extra Z');
+assert.equal(cachedNoteUpdatedAt('invalid'), 0, 'invalid cache timestamp favours recoverable backup');
+
 assert.equal(cacheLocalDraft(7, 20, { title: 'A', content: 'backup', tags: '', savedAt: 1 }), true);
 assert.equal(getLocalDraft(7, 20)?.content, 'backup');
 assert.equal(countLocalDraftBackups(7), 1);
