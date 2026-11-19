@@ -25,7 +25,7 @@ export type Ancestor = { id: number; title: string; icon: string | null };
 export type EditorMode = 'source' | 'block';
 export type TagCount = { name: string; count: number };
 export type ViewMode = 'edit' | 'preview' | 'split';
-export type SaveState = 'idle' | 'saving' | 'saved' | 'error';
+export type SaveState = 'idle' | 'saving' | 'local' | 'backup' | 'saved' | 'error';
 
 export function fmtRelative(iso: string): string {
   const s = String(iso || '');

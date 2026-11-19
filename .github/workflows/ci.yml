@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, chore/phase1-ci-isolated-tests]
   push:
     branches: [main]
 
@@ -39,6 +39,7 @@ jobs:
         run: |
           npm run test:v090
           npm run test:pwa-offline
+          npm run test:draft-durability
           npx --no-install tsx scripts/roundtrip-test.ts
           node scripts/test-isolation-guards.mjs
       - name: Isolated API and data safety regressions

@@ -19,7 +19,8 @@
     "test:backup-portability": "node scripts/test-backup-portability.mjs",
     "test:pwa-offline": "node --experimental-strip-types scripts/test-pwa-offline.mts",
     "test:v090": "tsx scripts/test-v090.mts",
-    "test:phase-c": "bash scripts/run-phase-c-tests.sh"
+    "test:phase-c": "bash scripts/run-phase-c-tests.sh",
+    "test:draft-durability": "node --experimental-strip-types scripts/test-draft-durability.mts"
   },
   "dependencies": {
     "archiver": "^8.0.0",
