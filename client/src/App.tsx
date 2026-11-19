@@ -188,11 +188,14 @@ export default function App() {
   }, []);
 
   const loadAll = useCallback(async () => {
+    const sessionEpoch = sessionEpochRef.current;
     try {
       const [nb, tg] = await Promise.all([apiGet('/api/notebooks'), apiGet('/api/tags')]);
+      if (sessionEpoch !== sessionEpochRef.current) return;
       setNotebooks(nb); setTags(tg);
       if (userId) { cacheOfflineData(userId, 'notebooks', nb); cacheOfflineData(userId, 'tags', tg); }
     } catch (e: any) {
+      if (sessionEpoch !== sessionEpochRef.current) return;
       const nb = userId ? getOfflineData<Notebook[]>(userId, 'notebooks') : null;
       const tg = userId ? getOfflineData<TagCount[]>(userId, 'tags') : null;
       if (nb && tg) { setNotebooks(nb); setTags(tg); }
@@ -202,12 +205,14 @@ export default function App() {
 
   // Sidebar page tree (nested pages): lightweight, no content.
   const loadTree = useCallback(async () => {
-    try { const data = await apiGet('/api/notes/tree'); setTreeNotes(data); if (userId) cacheOfflineData(userId, 'tree', data); }
-    catch (e: any) { const data = userId ? getOfflineData<TreeNote[]>(userId, 'tree') : null; if (data) setTreeNotes(data); else toastMsg('Không tải được cây trang: ' + e.message, 'err'); }
+    const sessionEpoch = sessionEpochRef.current;
+    try { const data = await apiGet('/api/notes/tree'); if (sessionEpoch !== sessionEpochRef.current) return; setTreeNotes(data); if (userId) cacheOfflineData(userId, 'tree', data); }
+    catch (e: any) { if (sessionEpoch !== sessionEpochRef.current) return; const data = userId ? getOfflineData<TreeNote[]>(userId, 'tree') : null; if (data) setTreeNotes(data); else toastMsg('Không tải được cây trang: ' + e.message, 'err'); }
   }, [toastMsg, userId]);
   const loadTemplates = useCallback(async () => {
-    try { const data = await apiGet('/api/templates'); setTemplates(data); if (userId) cacheOfflineData(userId, 'templates', data); }
-    catch (e: any) { const data = userId ? getOfflineData<Template[]>(userId, 'templates') : null; if (data) setTemplates(data); else toastMsg('Không tải được mẫu: ' + e.message, 'err'); }
+    const sessionEpoch = sessionEpochRef.current;
+    try { const data = await apiGet('/api/templates'); if (sessionEpoch !== sessionEpochRef.current) return; setTemplates(data); if (userId) cacheOfflineData(userId, 'templates', data); }
+    catch (e: any) { if (sessionEpoch !== sessionEpochRef.current) return; const data = userId ? getOfflineData<Template[]>(userId, 'templates') : null; if (data) setTemplates(data); else toastMsg('Không tải được mẫu: ' + e.message, 'err'); }
   }, [toastMsg, userId]);
 
   // Ancestor chain of the selected note, computed from the tree (root first,
@@ -228,6 +233,7 @@ export default function App() {
   }, [selected, treeNotes]);
 
   const loadNotes = useCallback(async () => {
+    const sessionEpoch = sessionEpochRef.current;
     const params = new URLSearchParams();
     if (tagFilter) params.set('tag', tagFilter);
     if (notebookFilter === 'unfiled') params.set('unfiled', '1');
@@ -236,6 +242,7 @@ export default function App() {
     try {
       if (notes.length === 0) setNotesLoading(true);
       const data = await apiGet('/api/notes?' + params.toString());
+      if (sessionEpoch !== sessionEpochRef.current) return;
       const effectiveSort = filter === 'recent' ? 'updated' : sort;
       const sorted = sortNotes(data, effectiveSort);
       setNotes(sorted);
@@ -248,11 +255,13 @@ export default function App() {
           if (savedId && sorted.some(n => n.id === savedId)) targetId = savedId;
         } catch {}
         apiGet('/api/notes/' + targetId).then(n => {
+          if (sessionEpoch !== sessionEpochRef.current) return;
           if (userId) cacheOfflineNote(userId, n);
           if (!selectedIdRef.current) setSelected(n);
         }).catch(() => {});
       }
     } catch (e: any) {
+      if (sessionEpoch !== sessionEpochRef.current) return;
       const cached = userId ? getOfflineData<Note[]>(userId, `notes-${params.toString() || 'all'}`) : null;
       if (cached) {
         const effectiveSort = filter === 'recent' ? 'updated' : sort;
@@ -270,15 +279,19 @@ export default function App() {
   }, [tagFilter, notebookFilter, filter, sort, notes.length, toastMsg, userId]);
 
   useEffect(() => {
+    const sessionEpoch = sessionEpochRef.current;
     (async () => {
       try {
-        const me = await apiGet('/api/me'); setUser(me.user); setCsrf(me.csrfToken); cacheOfflineUser(me.user);
+        const me = await apiGet('/api/me');
+        if (sessionEpoch !== sessionEpochRef.current) return;
+        setUser(me.user); setCsrf(me.csrfToken); cacheOfflineUser(me.user);
       } catch {
+        if (sessionEpoch !== sessionEpochRef.current) return;
         if (!navigator.onLine) {
           const cachedUser = getOfflineUser();
           if (cachedUser) { setUser(cachedUser); setSyncPending(getOfflineDrafts(Number(cachedUser.id)).length); return; }
         }
-        try { const s = await apiGet('/api/setup-status'); setNeedsSetup(s.needsSetup); } catch {}
+        try { const s = await apiGet('/api/setup-status'); if (sessionEpoch === sessionEpochRef.current) setNeedsSetup(s.needsSetup); } catch {}
       }
     })();
   }, []);
@@ -311,8 +324,10 @@ export default function App() {
   }, [selected?.id, selected?.revision]);
 
   async function loadMeta(id: number) {
+    const sessionEpoch = sessionEpochRef.current;
     try {
       const [v, b, a] = await Promise.all([apiGet(`/api/notes/${id}/versions`), apiGet(`/api/notes/${id}/backlinks`), apiGet(`/api/notes/${id}/attachments`)]);
+      if (sessionEpoch !== sessionEpochRef.current) return;
       setVersions(v); setBacklinks(b); setAttachments(a);
     } catch {}
   }
