@@ -622,12 +622,14 @@ export default function App() {
     finally { setAuthBusy(false); }
   }
   async function openSecurity() {
+    const sessionEpoch = sessionEpochRef.current;
     setSecurityOpen(true); setSecErr(''); setSecMsg(''); setRecoveryCodes(null); setSetupData(null);
     try {
       const [st, ss] = await Promise.all([apiGet('/api/2fa/status'), apiGet('/api/sessions')]);
+      if (sessionEpoch !== sessionEpochRef.current) return;
       setSecStatus(st); setSecSessions(ss);
-      if (st.isAdmin) { try { const a = await apiGet('/api/admin/require-2fa'); setSecStatus((s: any) => ({ ...s, require2fa: a.require2fa })); } catch {} }
-    } catch (err: any) { setSecErr(err.message); }
+      if (st.isAdmin) { try { const a = await apiGet('/api/admin/require-2fa'); if (sessionEpoch === sessionEpochRef.current) setSecStatus((s: any) => ({ ...s, require2fa: a.require2fa })); } catch {} }
+    } catch (err: any) { if (sessionEpoch === sessionEpochRef.current) setSecErr(err.message); }
   }
   async function startSetup() {
     setSecErr('');
@@ -671,6 +673,11 @@ export default function App() {
     setDirty(false); setSaveState('idle'); setLastSaved(null);
     setNotes([]); setTreeNotes([]); setNotebooks([]); setTags([]); setTemplates([]);
     setVersions([]); setBacklinks([]); setAttachments([]);
+    setSecStatus(null); setSecSessions([]); setRecoveryCodes(null); setSetupData(null);
+    setSecErr(''); setSecMsg(''); setConfirm(null); setMoveTarget(null);
+    setAiOpen(false); setBackupOpen(false); setSecurityOpen(false);
+    setPaletteOpen(false); setTemplatesOpen(false); setTaskCenterOpen(false);
+    setQuickCaptureOpen(false); setRenameNb(null); setImportWarning(null);
     noteRevisions.current.clear();
     setUser(null);
   }
