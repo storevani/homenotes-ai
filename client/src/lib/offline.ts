@@ -210,6 +210,15 @@ export function canReadOfflineDraftQueue(userId: number): boolean {
   return readQueueForWrite(userId) !== null;
 }
 
+export function canFinalizeOfflineDraft(
+  snapshot: OfflineDraft, latest: OfflineDraft | null,
+  backup: LocalDraftBackup | null, hasUnsavedEdits: boolean,
+): boolean {
+  return !hasUnsavedEdits && !!latest &&
+    JSON.stringify(snapshot) === JSON.stringify(latest) &&
+    !hasDivergentLocalBackup(snapshot, backup);
+}
+
 export function removeOfflineDraftIfUnchanged(userId: number, snapshot: OfflineDraft): QueueRemoval {
   const key = queueKey(userId);
   let drafts: Record<string, OfflineDraft>;

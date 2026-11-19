@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, clearSyncedOfflineCache, countLocalDraftBackups,
   getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, hasDivergentLocalBackup, canReadOfflineDraftQueue,
+  canFinalizeOfflineDraft,
   persistOfflineDraft, queueOfflineDraft, removeOfflineDraft, removeOfflineDraftIfUnchanged,
   removeLocalDraft, removeLocalDraftIfMatching,
 } from '../client/src/lib/offline.ts';
@@ -74,6 +75,15 @@ assert.equal(hasDivergentLocalBackup(first, { title: 'A', content: 'first', tags
 assert.equal(hasDivergentLocalBackup(first, { title: 'A', content: 'older backup', tags: '', savedAt: first.queuedAt - 1 }), true,
   'a different older recovery copy must not be automatically discarded');
 assert.equal(hasDivergentLocalBackup(first, null), false);
+assert.equal(canFinalizeOfflineDraft(first, first, null, false), true,
+  'unchanged queued draft may be resolved explicitly');
+assert.equal(canFinalizeOfflineDraft(first, newer, null, false), false,
+  'never finalize a stale conflict after a queued mutation changes');
+assert.equal(canFinalizeOfflineDraft(first, first, null, true), false,
+  'never finalize a conflict while new edits are unsaved');
+assert.equal(canFinalizeOfflineDraft(first, first,
+  { title: 'A', content: 'different backup', tags: '', savedAt: 0 }, false), false,
+  'older divergent backup still blocks destructive conflict resolution');
 assert.equal(getOfflineDrafts(7)[0].content, 'second');
 assert.equal(removeOfflineDraftIfUnchanged(7, newer), 'removed');
 assert.equal(getOfflineDrafts(7).length, 0);
