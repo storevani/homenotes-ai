@@ -3,7 +3,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { acquireFreeLoopbackPort } from './test-isolation.mjs';
+import { acquireFreeLoopbackPort, stopTestChild } from './test-isolation.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Secret, TOTP } from 'otpauth';
@@ -11,7 +11,8 @@ import { Secret, TOTP } from 'otpauth';
 const tmpRoot = os.tmpdir();
 const sourceDir = fs.mkdtempSync(path.join(tmpRoot, 'hn-backup-source-'));
 const targetDir = fs.mkdtempSync(path.join(tmpRoot, 'hn-backup-target-'));
-const backupFile = path.join(tmpRoot, `hn-portable-${Date.now()}.hnbak`);
+const backupTempDir = fs.mkdtempSync(path.join(tmpRoot, 'hn-backup-artifact-'));
+const backupFile = path.join(backupTempDir, 'snapshot.hnbak');
 const sourceKey = '11'.repeat(32);
 const targetKey = '22'.repeat(32);
 const passphrase = 'PortableBackupPass123!';
@@ -39,9 +40,7 @@ async function start(dataDir, key) {
 }
 
 async function stop() {
-  if (!server || server.exitCode !== null) return;
-  server.kill('SIGTERM');
-  await new Promise(resolve => server.once('exit', resolve));
+  await stopTestChild(server);
 }
 
 function client() {
@@ -115,7 +114,7 @@ try {
   console.log('BACKUP PORTABILITY PASS');
 } finally {
   await stop();
-  try { fs.unlinkSync(backupFile); } catch {}
+  fs.rmSync(backupTempDir, { recursive: true, force: true });
   fs.rmSync(sourceDir, { recursive: true, force: true });
   fs.rmSync(targetDir, { recursive: true, force: true });
 }

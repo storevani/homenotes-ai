@@ -2,13 +2,12 @@
 // The nonce handshake prevents accidental writes to an unrelated local server.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { acquireFreeLoopbackPort } from './test-isolation.mjs';
+import { acquireFreeLoopbackPort, stopTestChild } from './test-isolation.mjs';
 
 const scripts = {
   smoke: 'scripts/smoke.mjs',
@@ -33,20 +32,11 @@ function appendServerLog(chunk) {
   serverLog = (serverLog + String(chunk)).slice(-5000);
 }
 
-async function stopProcess(child) {
-  if (!child || child.exitCode !== null || child.signalCode !== null) return;
-  await new Promise(resolve => {
-    const killTimer = setTimeout(() => child.kill('SIGKILL'), 3000);
-    const finish = () => { clearTimeout(killTimer); resolve(); };
-    child.once('exit', finish);
-    child.kill('SIGTERM');
-  });
-}
 
 function interrupt() {
   interrupted = true;
-  if (testProcess) testProcess.kill('SIGTERM');
-  if (server) server.kill('SIGTERM');
+  if (testProcess?.pid) testProcess.kill('SIGTERM');
+  if (server?.pid) server.kill('SIGTERM');
 }
 process.once('SIGINT', interrupt);
 process.once('SIGTERM', interrupt);
@@ -106,8 +96,11 @@ async function run() {
   });
   const timeout = setTimeout(() => testProcess.kill('SIGKILL'), 180000);
   try {
-    const [code, signal] = await once(testProcess, 'exit');
-    if (code !== 0) throw new Error(name + ' failed (exit=' + code + ', signal=' + signal + ')');
+    const result = await new Promise((resolve, reject) => {
+      testProcess.once('error', reject);
+      testProcess.once('exit', (code, signal) => resolve({ code, signal }));
+    });
+    if (result.code !== 0) throw new Error(name + ' failed (exit=' + result.code + ', signal=' + result.signal + ')');
   } finally {
     clearTimeout(timeout);
   }
@@ -120,9 +113,16 @@ try {
   console.error('ISOLATED TEST FAILED:', error);
   process.exitCode = 1;
 } finally {
-  await stopProcess(testProcess);
-  await stopProcess(server);
-  fs.rmSync(testRoot, { recursive: true, force: true });
+  try {
+    await stopTestChild(testProcess);
+  } finally {
+    try {
+      await stopTestChild(server);
+    } finally {
+      // Only remove the directory created by mkdtempSync.
+      fs.rmSync(testRoot, { recursive: true, force: true });
+    }
+  }
   process.removeListener('SIGINT', interrupt);
   process.removeListener('SIGTERM', interrupt);
   if (interrupted) process.exitCode = 130;

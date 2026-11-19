@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { acquireFreeLoopbackPort } from './test-isolation.mjs';
+import { acquireFreeLoopbackPort, stopTestChild } from './test-isolation.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import argon2 from 'argon2';
@@ -128,10 +128,6 @@ try {
   ok(response.status === 200 && response.body.content === 'private v2', 'owner note unchanged after IDOR attempts');
   console.log('OWNERSHIP PASS');
 } finally {
-  if (server.exitCode === null && server.signalCode === null) {
-    const exited = new Promise(resolve => server.once('exit', resolve));
-    server.kill('SIGTERM');
-    await exited;
-  }
-  fs.rmSync(dataDir, { recursive: true, force: true });
+  try { await stopTestChild(server); }
+  finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
 }

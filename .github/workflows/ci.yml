@@ -20,11 +20,11 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
       - name: Set up Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '24'
           cache: npm
@@ -39,6 +39,7 @@ jobs:
           npm run test:v090
           npm run test:pwa-offline
           npx --no-install tsx scripts/roundtrip-test.ts
+          node scripts/test-isolation-guards.mjs
       - name: Isolated API and data safety regressions
         run: |
           npm run test:smoke

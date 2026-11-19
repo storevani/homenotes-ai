@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { acquireFreeLoopbackPort } from './test-isolation.mjs';
+import { acquireFreeLoopbackPort, stopTestChild } from './test-isolation.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Secret, TOTP } from 'otpauth';
@@ -32,9 +32,7 @@ async function start() {
 }
 
 async function stop() {
-  if (!child || child.exitCode !== null) return;
-  child.kill('SIGTERM');
-  await new Promise(resolve => child.once('exit', resolve));
+  await stopTestChild(child);
 }
 
 async function json(urlPath, options = {}) {
