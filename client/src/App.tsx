@@ -5,7 +5,7 @@ import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache, countLocalDraftBackups, canReadOfflineDraftQueue,
   getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, hasDivergentLocalBackup, canFinalizeOfflineDraft,
-  removeLocalDraft, removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, type OfflineDraft,
+  removeLocalDraft, removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, sameDraftContent, type OfflineDraft,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
 import NoteList from './components/NoteList';
@@ -360,7 +360,10 @@ export default function App() {
         });
         noteRevisions.current.set(noteId, updated.revision || revision + 1);
         if (userId) {
-          if (prior && removeOfflineDraftIfUnchanged(userId, prior) === 'failed') {
+          // A successful online save does not automatically supersede a
+          // different queued draft (which may contain unique offline edits).
+          if (prior && sameDraftContent(prior, d) &&
+              removeOfflineDraftIfUnchanged(userId, prior) === 'failed') {
             toastMsg('Server đã lưu nhưng không cập nhật được hàng đợi offline.', 'err');
           }
           cacheOfflineNote(userId, updated);
@@ -419,6 +422,9 @@ export default function App() {
         const editVersion = editVersionRef.current;
         const latestBeforeSend = getOfflineDrafts(userId).find(d => d.noteId === item.noteId);
         if (!latestBeforeSend || JSON.stringify(latestBeforeSend) !== JSON.stringify(item)) continue;
+        // A queued version cannot replace a still-unsaved edit in the
+        // currently open editor, even when editing began before sync started.
+        if (selectedIdRef.current === item.noteId && dirtyRef.current) continue;
         if (hasDivergentLocalBackup(item, getLocalDraft(userId, item.noteId))) {
           throw new Error('Bản sao dự phòng mới hơn hàng đợi. Hãy mở ghi chú, khôi phục bản nháp và lưu lại.');
         }
@@ -435,7 +441,7 @@ export default function App() {
           noteRevisions.current.set(item.noteId, updated.revision || item.baseRevision + 1);
           if (removed === 'changed') continue; // A newer draft arrived during the request.
           cacheOfflineNote(userId, updated);
-          if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion) {
+          if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion && !dirtyRef.current) {
             setSelected(updated); setDirty(false); setSaveState('saved');
             const clearResult = removeLocalDraftIfMatching(userId, item.noteId, item);
             if (clearResult === 'changed') {
@@ -456,7 +462,7 @@ export default function App() {
             noteRevisions.current.set(item.noteId, current.revision || item.baseRevision + 1);
             if (removed === 'removed') {
               cacheOfflineNote(userId, current);
-              if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion) {
+              if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion && !dirtyRef.current) {
                 setSelected(current); setDirty(false); setSaveState('saved');
                 const clearResult = removeLocalDraftIfMatching(userId, item.noteId, item);
                 if (clearResult === 'changed') {
@@ -715,7 +721,10 @@ export default function App() {
         return;
       }
       if (finishSyncConflict(updated)) toastMsg('Đã ghi phiên bản offline lên máy chủ');
-      else setSyncConflict({ draft: offlineDraft, current: updated });
+      else {
+        const latest = getOfflineDrafts(userId).find(d => d.noteId === offlineDraft.noteId) || offlineDraft;
+        setSyncConflict({ draft: latest, current: updated });
+      }
       await Promise.all([loadNotes(), loadAll(), loadTree()]);
     } catch (error: any) {
       const latest = error instanceof ApiError && error.status === 409 ? error.data?.current as Note | undefined : undefined;

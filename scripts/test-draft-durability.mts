@@ -5,7 +5,7 @@ import {
   getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, hasDivergentLocalBackup, canReadOfflineDraftQueue,
   canFinalizeOfflineDraft,
   persistOfflineDraft, queueOfflineDraft, removeOfflineDraft, removeOfflineDraftIfUnchanged,
-  removeLocalDraft, removeLocalDraftIfMatching,
+  removeLocalDraft, removeLocalDraftIfMatching, sameDraftContent,
 } from '../client/src/lib/offline.ts';
 
 const values = new Map<string, string>();
@@ -75,6 +75,10 @@ assert.equal(hasDivergentLocalBackup(first, { title: 'A', content: 'first', tags
 assert.equal(hasDivergentLocalBackup(first, { title: 'A', content: 'older backup', tags: '', savedAt: first.queuedAt - 1 }), true,
   'a different older recovery copy must not be automatically discarded');
 assert.equal(hasDivergentLocalBackup(first, null), false);
+assert.equal(sameDraftContent(first, { title: 'A', content: 'first', tags: '' }), true,
+  'server acknowledgement for the exact queued content may clear it');
+assert.equal(sameDraftContent(first, { title: 'A', content: 'another edit', tags: '' }), false,
+  'server acknowledging different online content must preserve older queued data');
 assert.equal(canFinalizeOfflineDraft(first, first, null, false), true,
   'unchanged queued draft may be resolved explicitly');
 assert.equal(canFinalizeOfflineDraft(first, newer, null, false), false,
