@@ -120,14 +120,6 @@ function localDraftKey(userId: number, noteId: number): string {
   return scoped(userId, 'draft-' + noteId);
 }
 
-// Cached notes can contain SQLite UTC timestamps or ISO timestamps. Do not
-// append another "Z" to an already valid ISO string during recovery checks.
-export function cachedNoteUpdatedAt(value: string): number {
-  const raw = String(value || '');
-  const timestamp = new Date(raw.endsWith('Z') || raw.includes('T') ? raw : raw + 'Z').getTime();
-  return Number.isFinite(timestamp) ? timestamp : 0;
-}
-
 export function cacheLocalDraft(userId: number, noteId: number, draft: LocalDraftBackup): boolean {
   return writeJson(localDraftKey(userId, noteId), draft);
 }

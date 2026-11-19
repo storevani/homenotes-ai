@@ -4,7 +4,7 @@ import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template,
 import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache, countLocalDraftBackups,
-  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, cachedNoteUpdatedAt, hasNewerLocalBackup,
+  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, hasNewerLocalBackup,
   removeLocalDraft, removeOfflineDraftIfUnchanged, type OfflineDraft,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
@@ -291,8 +291,10 @@ export default function App() {
       try {
         const b = userId ? getLocalDraft(userId, selected.id) : null;
         if (b) {
-          const serverTs = cachedNoteUpdatedAt(selected.updated_at);
-          if (b && b.savedAt > serverTs && (b.content !== selected.content || b.title !== selected.title)) {
+          // Timestamps cannot prove a different backup is disposable.
+          // Even an older copy may contain unique unsynced edits.
+          if (b && (b.content !== selected.content || b.title !== selected.title ||
+              b.tags !== selected.tags.join(', '))) {
             setLocalDraft(b);
           } else { setLocalDraft(null); if (userId) removeLocalDraft(userId, selected.id); }
         } else setLocalDraft(null);
