@@ -18,8 +18,6 @@ jobs:
     name: Typecheck, build and isolated regression
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    env:
-      TMPDIR: ${{ runner.temp }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
