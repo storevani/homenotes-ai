@@ -4,8 +4,8 @@ import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template,
 import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache,
-  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, queueOfflineDraft,
-  removeLocalDraft, removeOfflineDraft, type OfflineDraft,
+  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft,
+  removeLocalDraft, removeOfflineDraftIfUnchanged, type OfflineDraft,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
 import NoteList from './components/NoteList';
@@ -140,6 +140,7 @@ export default function App() {
   const saveTimer = useRef<any>(null);
   const toastTimer = useRef<any>(null);
   const saveSeq = useRef(0);
+  const editVersionRef = useRef(0);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const noteRevisions = useRef(new Map<number, number>());
   const selectedIdRef = useRef<number | null>(null);
@@ -147,6 +148,10 @@ export default function App() {
   const syncRunning = useRef(false);
   const syncConflictBlocked = useRef(false);
   const userId = Number(user?.id || 0);
+  const markDirty = useCallback((value: boolean) => {
+    if (value) { editVersionRef.current++; setSaveState('idle'); }
+    setDirty(value);
+  }, []);
 
   const clearToast = useCallback(() => {
     clearTimeout(toastTimer.current);
@@ -307,47 +312,74 @@ export default function App() {
     window.addEventListener('beforeunload', h); return () => window.removeEventListener('beforeunload', h);
   }, [dirty]);
 
-  const saveNote = useCallback(async (d = draft) => {
-    if (!selected) return;
+  const saveNote = useCallback(async (d = draft): Promise<boolean> => {
+    if (!selected) return true;
     const noteId = selected.id;
     const seq = ++saveSeq.current;
-    setSaveState('saving');
-    const run = async () => {
+    const version = editVersionRef.current;
+    const current = () => seq === saveSeq.current && selectedIdRef.current === noteId && editVersionRef.current === version;
+    if (current()) setSaveState('saving');
+    const run = async (): Promise<boolean> => {
       const tagsArr = d.tags.split(',').map(s => s.trim()).filter(Boolean);
-      const expectedRevision = noteRevisions.current.get(noteId) || selected.revision || 1;
-      const storeOffline = () => {
-        if (!userId) return;
-        queueOfflineDraft(userId, { noteId, title: d.title, content: d.content, tags: d.tags, baseRevision: expectedRevision });
-        const cached: Note = { ...selected, title: d.title, content: d.content, tags: tagsArr, updated_at: new Date().toISOString() };
-        cacheOfflineNote(userId, cached);
-        setSyncPending(getOfflineDrafts(userId).length);
-        if (seq === saveSeq.current && selectedIdRef.current === noteId) {
-          setSelected(cached); setDirty(false); setSaveState('saved'); setLastSaved(new Date().toLocaleTimeString('vi-VN'));
+      const revision = noteRevisions.current.get(noteId) || selected.revision || 1;
+      const payload = { noteId, title: d.title, content: d.content, tags: d.tags, baseRevision: revision };
+      const prior = userId ? getOfflineDrafts(userId).find(x => x.noteId === noteId) : undefined;
+      const offline = (): boolean => {
+        const status = userId ? persistOfflineDraft(userId, payload) : 'failed';
+        if (status === 'queued') {
+          const cached: Note = { ...selected, title: d.title, content: d.content, tags: tagsArr, updated_at: new Date().toISOString() };
+          cacheOfflineNote(userId, cached);
+          setSyncPending(getOfflineDrafts(userId).length);
+          if (current()) {
+            setSelected(cached); setDirty(false); setSaveState('local');
+            setLastSaved(new Date().toLocaleTimeString('vi-VN'));
+          }
+        } else if (current()) {
+          setDirty(true); setLastSaved(null); setSaveState(status === 'backup' ? 'backup' : 'error');
+          toastMsg(status === 'backup'
+            ? 'Chỉ sao lưu được bản nháp trên thiết bị; chưa vào hàng đợi đồng bộ. Hãy thử lưu lại.'
+            : 'Không lưu được bản nháp (có thể hết dung lượng). Giữ trang mở và sao chép nội dung.', 'err');
         }
+        return status !== 'failed';
       };
-      if (!navigator.onLine) { storeOffline(); return; }
+      if (!navigator.onLine) return offline();
+      // Keep a recovery copy before a network request may stall or fail.
+      if (userId && current()) cacheLocalDraft(userId, noteId, { ...d, savedAt: Date.now() });
       try {
-        const updated = await apiPut(`/api/notes/${noteId}`, { title: d.title, content: d.content, tags: tagsArr, expected_revision: expectedRevision });
-        noteRevisions.current.set(noteId, updated.revision || expectedRevision + 1);
-        if (userId) { removeOfflineDraft(userId, noteId); cacheOfflineNote(userId, updated); setSyncPending(getOfflineDrafts(userId).length); syncConflictBlocked.current = false; }
-        if (seq !== saveSeq.current || selectedIdRef.current !== noteId) return;
-        setSelected(updated); setDirty(false); setSaveState('saved'); setLastSaved(new Date().toLocaleTimeString('vi-VN'));
-        if (userId) removeLocalDraft(userId, noteId);
+        const updated = await apiPut('/api/notes/' + noteId, {
+          title: d.title, content: d.content, tags: tagsArr, expected_revision: revision,
+        });
+        noteRevisions.current.set(noteId, updated.revision || revision + 1);
+        if (userId) {
+          if (prior && removeOfflineDraftIfUnchanged(userId, prior) === 'failed') {
+            toastMsg('Server đã lưu nhưng không cập nhật được hàng đợi offline.', 'err');
+          }
+          cacheOfflineNote(userId, updated);
+          setSyncPending(getOfflineDrafts(userId).length);
+        }
+        if (!current()) return true;
+        const queued = !!userId && getOfflineDrafts(userId).some(x => x.noteId === noteId);
+        setSelected(updated); setDirty(false); setSaveState(queued ? 'local' : 'saved');
+        setLastSaved(new Date().toLocaleTimeString('vi-VN'));
+        if (userId && !queued) removeLocalDraft(userId, noteId);
         setLocalDraft(null);
         loadNotes(); loadAll(); loadTree(); loadMeta(noteId);
+        return true;
       } catch (e: any) {
-        if (seq !== saveSeq.current || selectedIdRef.current !== noteId) return;
-        if (userId) cacheLocalDraft(userId, noteId, { ...d, savedAt: Date.now() });
-        if (!(e instanceof ApiError) || e.status === 0 || !navigator.onLine) { storeOffline(); return; }
-        setSaveState('error');
-        toastMsg(e instanceof ApiError && e.status === 409
-          ? 'Ghi chú đã đổi ở tab hoặc thiết bị khác. Bản nháp cục bộ được giữ lại; tải lại ghi chú trước khi lưu tiếp.'
-          : 'Lưu thất bại: ' + e.message, 'err');
+        // A later edit owns persistence. Never queue this older snapshot.
+        if (!current()) return false;
+        if (!(e instanceof ApiError) || e.status === 0 || !navigator.onLine) return offline();
+        const backup = !!userId && cacheLocalDraft(userId, noteId, { ...d, savedAt: Date.now() });
+        setSaveState('error'); setDirty(true); setLastSaved(null);
+        toastMsg(e.status === 409
+          ? 'Xung đột phiên bản; bản nháp ' + (backup ? 'còn trên thiết bị.' : 'chưa được sao lưu. Giữ trang mở.')
+          : 'Lưu lỗi: ' + e.message + (backup ? ' (có sao lưu trên thiết bị)' : ' (không sao lưu được)'), 'err');
+        return backup;
       }
     };
-    const queued = saveQueue.current.then(run, run);
-    saveQueue.current = queued.then(() => undefined, () => undefined);
-    await queued;
+    const promise = saveQueue.current.then(run, run);
+    saveQueue.current = promise.then(() => undefined, () => undefined);
+    return await promise;
   }, [selected, draft, loadNotes, loadAll, loadTree, toastMsg, userId]);
 
   const syncOfflineDrafts = useCallback(async () => {
@@ -424,7 +456,9 @@ export default function App() {
     clearTimeout(draftBackupTimer.current);
     draftBackupTimer.current = setTimeout(() => {
       try {
-        if (userId) cacheLocalDraft(userId, selected.id, { ...draft, savedAt: Date.now() });
+        if (userId && !cacheLocalDraft(userId, selected.id, { ...draft, savedAt: Date.now() })) {
+          setSaveState('error'); setLastSaved(null);
+        }
       } catch {}
     }, 500);
     return () => clearTimeout(draftBackupTimer.current);
@@ -444,12 +478,19 @@ export default function App() {
   // write is synchronous and happens FIRST, so even if the network save
   // fails (offline), the restore banner can offer the draft back on
   // re-open. Call this in every path that changes `selected`.
-  const flushPendingSave = useCallback(async () => {
-    if (!selected || !dirty) return;
-    if (userId) cacheLocalDraft(userId, selected.id, { ...draft, savedAt: Date.now() });
+  const flushPendingSave = useCallback(async (): Promise<boolean> => {
+    if (!selected || !dirty) return true;
+    const backedUp = !!userId && cacheLocalDraft(userId, selected.id, { ...draft, savedAt: Date.now() });
     clearTimeout(saveTimer.current);
-    try { await saveNote(); } catch {}
-  }, [selected, dirty, draft, saveNote]);
+    try {
+      if (await saveNote() || backedUp) return true;
+    } catch {
+      if (backedUp) return true;
+    }
+    setSaveState('error');
+    toastMsg('Bản nháp chưa được lưu an toàn. Vui lòng giữ trang mở và sao chép nội dung.', 'err');
+    return false;
+  }, [selected, dirty, draft, saveNote, userId, toastMsg]);
 
   // Global shortcuts: palette, quick capture, save, focus mode and drawer.
   useEffect(() => {
@@ -518,7 +559,7 @@ export default function App() {
     finally { setAuthBusy(false); }
   }
   async function doLogout() {
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
     const pending = userId ? getOfflineDrafts(userId).length : 0;
     if (pending > 0 && !window.confirm(`Còn ${pending} bản nháp chưa đồng bộ. Đăng xuất sẽ giữ chúng trên thiết bị và xóa cache đã đồng bộ. Tiếp tục?`)) return;
     try { await apiPost('/api/logout', {}); } catch {}
@@ -580,7 +621,7 @@ export default function App() {
   }
   async function createNote() {
     if (!online) { toastMsg('Tạo ghi chú mới cần mạng. Bạn vẫn có thể sửa ghi chú đã mở trước đó.', 'err'); return; }
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
     try {
       const n = await apiPost('/api/notes', { title: 'Ghi chú mới', content: '', notebook_id: typeof notebookFilter === 'number' ? notebookFilter : null });
       await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã tạo ghi chú');
@@ -593,7 +634,7 @@ export default function App() {
   }
   // AppFlowy workspace: nested pages, templates, icon/cover.
   async function selectNoteById(id: number, searchQuery = '') {
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
     try {
       const n = online ? await apiGet(`/api/notes/${id}`) : getOfflineNote(userId, id);
       if (!n) { toastMsg('Ghi chú này chưa được lưu trên thiết bị. Hãy mở một lần khi có mạng.', 'err'); return; }
@@ -622,7 +663,7 @@ export default function App() {
   }
   async function createFromTemplate(t: Template) {
     if (!online) { toastMsg('Tạo từ mẫu cần kết nối mạng.', 'err'); return; }
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
     try {
       const n = await apiPost('/api/notes/from-template', { templateId: t.id, notebook_id: typeof notebookFilter === 'number' ? notebookFilter : null });
       await loadNotes(); loadTree(); setSelected(n); toastMsg(`Đã tạo ghi chú từ mẫu “${t.title}”`);
@@ -696,7 +737,7 @@ export default function App() {
   }
   async function doImportMd(file: File) {
     const fd = new FormData(); fd.append('file', file);
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
     try { const n = await api('/api/import', { method: 'POST', body: fd }); await loadNotes(); loadTree(); setSelected(n); toastMsg('Đã import Markdown'); }
     catch (e: any) { toastMsg('Import lỗi: ' + e.message, 'err'); }
   }
@@ -714,7 +755,7 @@ export default function App() {
     const form = new FormData();
     markdownFiles.forEach(file => form.append('files', file, file.name));
     form.append('paths', JSON.stringify(paths));
-    await flushPendingSave();
+    if (!(await flushPendingSave())) return;
     setFolderImportBusy(true);
     toastMsg(`Đang import ${markdownFiles.length} file Markdown…`);
     try {
@@ -764,13 +805,13 @@ export default function App() {
     }
     if (seen < index) return;
     setDraft({ ...draft, content: lines.join('\n') });
-    setDirty(true);
+    markDirty(true);
     if (noteEditorMode === 'block') setBlockKey(k => k + 1);
   }
   function restoreLocalDraft() {
     if (!localDraft) return;
     setDraft({ title: localDraft.title, content: localDraft.content, tags: localDraft.tags });
-    setDirty(true); setLocalDraft(null);
+    markDirty(true); setLocalDraft(null);
     toastMsg('Đã khôi phục bản nháp chưa đồng bộ');
   }
   function discardLocalDraft() {
@@ -783,11 +824,11 @@ export default function App() {
     if (!selected) { toastMsg('Hãy mở một ghi chú trước', 'err'); return; }
     const content = mode === 'replace' ? text : (draft.content ? draft.content.replace(/\s+$/, '') + '\n\n' + text : text);
     setDraft({ ...draft, content });
-    setDirty(true);
+    markDirty(true);
     if (noteEditorMode === 'block') setBlockKey(key => key + 1);
   }
   async function trashNote(n: Note) {
-    if (selected?.id === n.id) await flushPendingSave();
+    if (selected?.id === n.id && !(await flushPendingSave())) return;
     try {
       await apiPost(`/api/notes/${n.id}/trash`, {});
       toastMsg('Đã chuyển vào thùng rác');
@@ -909,20 +950,20 @@ export default function App() {
           </div>
         )}
         <div className={selected || focusMode ? 'contents' : 'hidden lg:contents'}>
-          <EditorPane note={selected} draft={draft} setDraft={setDraft} setDirty={setDirty} saveState={saveState} lastSaved={lastSaved}
+          <EditorPane note={selected} draft={draft} setDraft={setDraft} setDirty={markDirty} saveState={saveState} lastSaved={lastSaved}
             onSave={() => saveNote()} notebooks={notebooks}
             onChangeNotebook={async id => { if (!selected) return; const u = await apiPut(`/api/notes/${selected.id}`, { notebook_id: id }); setSelected(u); loadNotes(); }}
             onToggleFav={() => selected && toggleNoteFlag(selected, 'is_favorite')}
             onTogglePin={() => selected && toggleNoteFlag(selected, 'is_pinned')}
-            onTrash={async () => { if (!selected) return; await flushPendingSave(); await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); try { localStorage.removeItem('hn-selected-id'); } catch {} setSelected(null); loadNotes(); loadTree(); }}
-            onRestore={async () => { if (!selected) return; await flushPendingSave(); await apiPost(`/api/notes/${selected.id}/restore`, {}); toastMsg('Đã khôi phục'); loadNotes(); loadTree(); setSelected(null); }}
+            onTrash={async () => { if (!selected || !(await flushPendingSave())) return; await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); try { localStorage.removeItem('hn-selected-id'); } catch {} setSelected(null); loadNotes(); loadTree(); }}
+            onRestore={async () => { if (!selected || !(await flushPendingSave())) return; await apiPost(`/api/notes/${selected.id}/restore`, {}); toastMsg('Đã khôi phục'); loadNotes(); loadTree(); setSelected(null); }}
             onRequestDelete={() => setConfirm({ type: 'delete-note' })}
             view={view} setView={setView} focusMode={focusMode} onToggleFocus={() => setFocusMode(f => !f)} dark={dark}
             versions={versions} backlinks={backlinks} attachments={attachments} showVersions={showVersions} setShowVersions={setShowVersions}
             onRestoreVersion={async vid => { if (!selected) return; const u = await apiPost(`/api/notes/${selected.id}/versions/${vid}/restore`, {}); setSelected(u); setDraft({ title: u.title, content: u.content, tags: u.tags.join(', ') }); loadMeta(selected.id); setBlockKey(k => k + 1); toastMsg('Đã khôi phục phiên bản'); }}
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
-            onSelectNote={async n => { if (n) selectNoteById(n.id); else { await flushPendingSave(); setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
+            onSelectNote={async n => { if (n) selectNoteById(n.id); else { if (!(await flushPendingSave())) return; setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
@@ -1033,12 +1074,12 @@ export default function App() {
         body="Tắt 2FA sẽ xóa secret và recovery codes, đồng thời đăng xuất tất cả thiết bị (kể cả thiết bị này). Bạn sẽ phải đăng nhập lại."
         confirmLabel="Tắt 2FA" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { setConfirm(null); setSecErr(''); try { await flushPendingSave(); const r = await apiPost('/api/2fa/disable', disableForm); if (r.loggedOut) { setUser(null); setSelected(null); setSecurityOpen(false); toastMsg('Đã tắt 2FA, hãy đăng nhập lại.'); } } catch (err: any) { setSecErr(err.message); } }} />
+        onConfirm={async () => { setConfirm(null); setSecErr(''); try { if (!(await flushPendingSave())) return; const r = await apiPost('/api/2fa/disable', disableForm); if (r.loggedOut) { setUser(null); setSelected(null); setSecurityOpen(false); toastMsg('Đã tắt 2FA, hãy đăng nhập lại.'); } } catch (err: any) { setSecErr(err.message); } }} />
       <ConfirmDialog open={confirm?.type === 'logout-all'} title="Đăng xuất tất cả thiết bị?"
         body="Tất cả phiên đăng nhập, kể cả phiên hiện tại, sẽ bị thu hồi. Bạn sẽ phải đăng nhập lại."
         confirmLabel="Đăng xuất tất cả" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { setConfirm(null); try { await flushPendingSave(); await apiPost('/api/logout-all', {}); setUser(null); setSelected(null); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }} />
+        onConfirm={async () => { setConfirm(null); try { if (!(await flushPendingSave())) return; await apiPost('/api/logout-all', {}); setUser(null); setSelected(null); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }} />
 
       <Modal open={!!renameNb} onClose={() => setRenameNb(null)} title="Đổi tên notebook">
         <input className={inputCls} value={renameNb?.title ?? ''} onChange={e => renameNb && setRenameNb({ ...renameNb, title: e.target.value })}
