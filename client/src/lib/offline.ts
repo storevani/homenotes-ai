@@ -99,7 +99,15 @@ export function cacheOfflineNote(userId: number, note: Note): void {
 }
 
 export function getOfflineNote(userId: number, noteId: number): Note | null {
-  return getOfflineData<Note>(userId, 'note-' + noteId);
+  const cached = getOfflineData<Note>(userId, 'note-' + noteId);
+  if (!cached) return null;
+  // The queue is the durable copy when refreshing the note cache failed
+  // (for example because storage quota was reached).
+  const queued = getOfflineDrafts(userId).find(item => item.noteId === noteId);
+  return queued ? {
+    ...cached, title: queued.title, content: queued.content,
+    tags: queued.tags.split(',').map(tag => tag.trim()).filter(Boolean),
+  } : cached;
 }
 
 function readQueueForWrite(userId: number): Record<string, OfflineDraft> | null {
@@ -138,8 +146,36 @@ export function getLocalDraft(userId: number, noteId: number): LocalDraftBackup 
   return legacy;
 }
 
-export function removeLocalDraft(userId: number, noteId: number): void {
-  try { localStorage.removeItem(localDraftKey(userId, noteId)); } catch {}
+// Report deletion failure so the UI never hides an unremoved recovery copy.
+export function removeLocalDraft(userId: number, noteId: number): boolean {
+  try {
+    const key = localDraftKey(userId, noteId);
+    localStorage.removeItem(key);
+    return localStorage.getItem(key) === null;
+  } catch { return false; }
+}
+
+export function sameDraftContent(
+  left: Pick<LocalDraftBackup, 'title' | 'content' | 'tags'>,
+  right: Pick<LocalDraftBackup, 'title' | 'content' | 'tags'>,
+): boolean {
+  return left.title === right.title && left.content === right.content && left.tags === right.tags;
+}
+
+export function removeLocalDraftIfMatching(
+  userId: number, noteId: number, expected: Pick<LocalDraftBackup, 'title' | 'content' | 'tags'>,
+): QueueRemoval {
+  try {
+    const key = localDraftKey(userId, noteId);
+    const raw = localStorage.getItem(key);
+    if (raw === null) return 'removed';
+    const current: unknown = JSON.parse(raw);
+    if (!current || typeof current !== 'object' || !('content' in current) ||
+        !('title' in current) || !('tags' in current)) return 'failed';
+    if (!sameDraftContent(current as LocalDraftBackup, expected)) return 'changed';
+    localStorage.removeItem(key);
+    return localStorage.getItem(key) === null ? 'removed' : 'failed';
+  } catch { return 'failed'; }
 }
 
 export function getOfflineDrafts(userId: number): OfflineDraft[] {
@@ -163,12 +199,15 @@ export function queueOfflineDraft(userId: number, draft: Omit<OfflineDraft, 'que
   return writeJson(key, drafts) ? stored : null;
 }
 
-// The request may finish after another edit has replaced this queue entry.
-// Do not clear a newer mutation just because it has the same note ID.
-// Never replay an older queued mutation over a newer locally preserved draft.
-export function hasNewerLocalBackup(draft: OfflineDraft, backup: LocalDraftBackup | null): boolean {
-  return !!backup && backup.savedAt >= draft.queuedAt &&
-    (backup.title !== draft.title || backup.content !== draft.content || backup.tags !== draft.tags);
+// Wall clocks, queue timestamps and cross-tab writes cannot prove that a
+// different backup is disposable. Require explicit user resolution instead
+// of uploading a queued version that differs from any recovery copy.
+export function hasDivergentLocalBackup(draft: OfflineDraft, backup: LocalDraftBackup | null): boolean {
+  return !!backup && !sameDraftContent(draft, backup);
+}
+
+export function canReadOfflineDraftQueue(userId: number): boolean {
+  return readQueueForWrite(userId) !== null;
 }
 
 export function removeOfflineDraftIfUnchanged(userId: number, snapshot: OfflineDraft): QueueRemoval {
