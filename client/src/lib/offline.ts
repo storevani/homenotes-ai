@@ -7,6 +7,9 @@ export type OfflineDraft = {
   tags: string;
   baseRevision: number;
   queuedAt: number;
+  // Unique token for compare-and-delete after a network call. Legacy
+  // drafts without a token remain readable and safely comparable.
+  mutationId?: string;
 };
 
 export type LocalDraftBackup = {
@@ -15,6 +18,9 @@ export type LocalDraftBackup = {
   tags: string;
   savedAt: number;
 };
+
+export type DraftPersistence = 'queued' | 'backup' | 'failed';
+export type QueueRemoval = 'removed' | 'changed' | 'failed';
 
 const USER_KEY = 'hn-offline-user';
 
@@ -25,12 +31,19 @@ function readJson<T>(key: string): T | null {
   } catch { return null; }
 }
 
-function writeJson(key: string, value: unknown): void {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+// Storage can be unavailable, full, or configured to silently reject writes.
+// A successful write is only reported after the exact value is readable.
+function writeJson(key: string, value: unknown): boolean {
+  try {
+    const json = JSON.stringify(value);
+    if (typeof json !== 'string') return false;
+    localStorage.setItem(key, json);
+    return localStorage.getItem(key) === json;
+  } catch { return false; }
 }
 
 function scoped(userId: number, name: string): string {
-  return `hn-offline-${userId}-${name}`;
+  return 'hn-offline-' + userId + '-' + name;
 }
 
 export function cacheOfflineUser(user: any): void {
@@ -68,11 +81,11 @@ export function getOfflineData<T>(userId: number, name: string): T | null {
 }
 
 export function cacheOfflineNote(userId: number, note: Note): void {
-  cacheOfflineData(userId, `note-${note.id}`, note);
+  cacheOfflineData(userId, 'note-' + note.id, note);
 }
 
 export function getOfflineNote(userId: number, noteId: number): Note | null {
-  return getOfflineData<Note>(userId, `note-${noteId}`);
+  return getOfflineData<Note>(userId, 'note-' + noteId);
 }
 
 function queueKey(userId: number): string {
@@ -80,21 +93,23 @@ function queueKey(userId: number): string {
 }
 
 function localDraftKey(userId: number, noteId: number): string {
-  return scoped(userId, `draft-${noteId}`);
+  return scoped(userId, 'draft-' + noteId);
 }
 
-export function cacheLocalDraft(userId: number, noteId: number, draft: LocalDraftBackup): void {
-  writeJson(localDraftKey(userId, noteId), draft);
+export function cacheLocalDraft(userId: number, noteId: number, draft: LocalDraftBackup): boolean {
+  return writeJson(localDraftKey(userId, noteId), draft);
 }
 
 export function getLocalDraft(userId: number, noteId: number): LocalDraftBackup | null {
   const current = readJson<LocalDraftBackup>(localDraftKey(userId, noteId));
   if (current) return current;
-  const legacyKey = `hn-draft-${noteId}`;
+  const legacyKey = 'hn-draft-' + noteId;
   const legacy = readJson<LocalDraftBackup>(legacyKey);
   if (legacy) {
-    writeJson(localDraftKey(userId, noteId), legacy);
-    try { localStorage.removeItem(legacyKey); } catch {}
+    // Never remove the only surviving draft after a failed migration.
+    if (writeJson(localDraftKey(userId, noteId), legacy)) {
+      try { localStorage.removeItem(legacyKey); } catch {}
+    }
   }
   return legacy;
 }
@@ -105,25 +120,55 @@ export function removeLocalDraft(userId: number, noteId: number): void {
 
 export function getOfflineDrafts(userId: number): OfflineDraft[] {
   const drafts = readJson<Record<string, OfflineDraft>>(queueKey(userId)) || {};
-  return Object.values(drafts).sort((left, right) => left.queuedAt - right.queuedAt);
+  return Object.values(drafts).filter(d => !!d && Number.isInteger(d.noteId))
+    .sort((left, right) => left.queuedAt - right.queuedAt);
 }
 
-export function queueOfflineDraft(userId: number, draft: Omit<OfflineDraft, 'queuedAt'>): void {
+export function queueOfflineDraft(userId: number, draft: Omit<OfflineDraft, 'queuedAt' | 'mutationId'>): OfflineDraft | null {
   const key = queueKey(userId);
   const drafts = readJson<Record<string, OfflineDraft>>(key) || {};
   const existing = drafts[String(draft.noteId)];
-  drafts[String(draft.noteId)] = {
+  const stored: OfflineDraft = {
     ...draft,
     baseRevision: existing?.baseRevision ?? draft.baseRevision,
     queuedAt: Date.now(),
+    mutationId: crypto.randomUUID(),
   };
-  writeJson(key, drafts);
+  drafts[String(draft.noteId)] = stored;
+  return writeJson(key, drafts) ? stored : null;
 }
 
-export function removeOfflineDraft(userId: number, noteId: number): void {
+// The request may finish after another edit has replaced this queue entry.
+// Do not clear a newer mutation just because it has the same note ID.
+export function removeOfflineDraftIfUnchanged(userId: number, snapshot: OfflineDraft): QueueRemoval {
+  const key = queueKey(userId);
+  let drafts: Record<string, OfflineDraft>;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw === null) return 'removed';
+    drafts = JSON.parse(raw);
+    if (!drafts || typeof drafts !== 'object' || Array.isArray(drafts)) return 'failed';
+  } catch { return 'failed'; }
+  const current = drafts[String(snapshot.noteId)];
+  if (!current) return 'removed';
+  if (JSON.stringify(current) !== JSON.stringify(snapshot)) return 'changed';
+  const next = { ...drafts };
+  delete next[String(snapshot.noteId)];
+  return writeJson(key, next) ? 'removed' : 'failed';
+}
+
+export function persistOfflineDraft(
+  userId: number, draft: Omit<OfflineDraft, 'queuedAt' | 'mutationId'>,
+): DraftPersistence {
+  if (queueOfflineDraft(userId, draft)) return 'queued';
+  return cacheLocalDraft(userId, draft.noteId, {
+    title: draft.title, content: draft.content, tags: draft.tags, savedAt: Date.now(),
+  }) ? 'backup' : 'failed';
+}
+
+export function removeOfflineDraft(userId: number, noteId: number): boolean {
   const key = queueKey(userId);
   const drafts = readJson<Record<string, OfflineDraft>>(key) || {};
   delete drafts[String(noteId)];
-  writeJson(key, drafts);
+  return writeJson(key, drafts);
 }
-
