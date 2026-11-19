@@ -4,7 +4,7 @@ import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template,
 import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache, countLocalDraftBackups, canReadOfflineDraftQueue,
-  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, hasDivergentLocalBackup,
+  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, hasDivergentLocalBackup, canFinalizeOfflineDraft,
   removeLocalDraft, removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, type OfflineDraft,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
@@ -141,6 +141,7 @@ export default function App() {
   const toastTimer = useRef<any>(null);
   const saveSeq = useRef(0);
   const editVersionRef = useRef(0);
+  const dirtyRef = useRef(false);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const noteRevisions = useRef(new Map<number, number>());
   const selectedIdRef = useRef<number | null>(null);
@@ -149,9 +150,11 @@ export default function App() {
   const syncConflictBlocked = useRef(false);
   const userId = Number(user?.id || 0);
   const markDirty = useCallback((value: boolean) => {
+    dirtyRef.current = value;
     if (value) { editVersionRef.current++; setSaveState('idle'); }
     setDirty(value);
   }, []);
+  useEffect(() => { dirtyRef.current = dirty; }, [dirty]);
 
   const clearToast = useCallback(() => {
     clearTimeout(toastTimer.current);
@@ -630,43 +633,89 @@ export default function App() {
     if (userId) clearSyncedOfflineCache(userId);
     clearOfflineUser(); setUser(null); setSelected(null);
   }
-  function finishSyncConflict(note: Note) {
-    if (!userId || !syncConflict) return;
-    const removed = removeOfflineDraftIfUnchanged(userId, syncConflict.draft);
+  // Resolve only the exact queued mutation the user saw. A newer backup,
+  // a changed queue or an active edit must never be dismissed by a stale click.
+  function canResolveSyncConflict(): boolean {
+    if (!userId || !syncConflict) return false;
+    if (!canReadOfflineDraftQueue(userId)) {
+      toastMsg('Không đọc được hàng đợi offline; chưa thể xử lý xung đột an toàn.', 'err');
+      return false;
+    }
+    const item = syncConflict.draft;
+    const latest = getOfflineDrafts(userId).find(d => d.noteId === item.noteId) || null;
+    const backup = getLocalDraft(userId, item.noteId);
+    const hasUnsavedEdits = selectedIdRef.current === item.noteId && dirtyRef.current;
+    if (!canFinalizeOfflineDraft(item, latest, backup, hasUnsavedEdits)) {
+      if (latest && JSON.stringify(latest) !== JSON.stringify(item)) {
+        setSyncConflict({ draft: latest, current: syncConflict.current });
+      }
+      if (hasDivergentLocalBackup(item, backup) && selectedIdRef.current === item.noteId) {
+        setLocalDraft(backup);
+      }
+      toastMsg('Có chỉnh sửa hoặc bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi quyết định xử lý xung đột.', 'err');
+      return false;
+    }
+    return true;
+  }
+
+  function finishSyncConflict(note: Note): boolean {
+    if (!syncConflict || !canResolveSyncConflict()) return false;
+    const item = syncConflict.draft;
+    const removed = removeOfflineDraftIfUnchanged(userId, item);
     if (removed !== 'removed') {
       if (removed === 'changed') {
-        const latest = getOfflineDrafts(userId).find(item => item.noteId === syncConflict.draft.noteId);
+        const latest = getOfflineDrafts(userId).find(d => d.noteId === item.noteId);
         if (latest) setSyncConflict({ draft: latest, current: note });
       }
-      toastMsg('Hàng đợi offline đã thay đổi hoặc chưa ghi được. Hãy kiểm tra bản nháp mới trước khi giải quyết xung đột.', 'err');
-      return;
+      toastMsg('Hàng đợi offline đã thay đổi hoặc chưa lưu được. Bản nháp vẫn được giữ.', 'err');
+      return false;
     }
-    removeLocalDraft(userId, syncConflict.draft.noteId);
+    const cleanup = removeLocalDraftIfMatching(userId, item.noteId, item);
     cacheOfflineNote(userId, note);
     noteRevisions.current.set(note.id, note.revision || 1);
-    if (selectedIdRef.current === note.id) { setSelected(note); setDirty(false); setSaveState('saved'); }
+    if (selectedIdRef.current === note.id) {
+      setSelected(note);
+      // The selected ID did not change, so the normal selection effect does
+      // not update the editor. Explicitly replace stale conflict content.
+      setDraft({ title: note.title, content: note.content, tags: note.tags.join(', ') });
+      setBlockKey(k => k + 1);
+      setDirty(false);
+      dirtyRef.current = false;
+      setSaveState(cleanup === 'changed' ? 'backup' : 'saved');
+      if (cleanup === 'changed') setLocalDraft(getLocalDraft(userId, item.noteId));
+      else setLocalDraft(null);
+    }
+    if (cleanup === 'failed') {
+      toastMsg('Đã xử lý xung đột trên máy chủ nhưng chưa xóa được bản sao cục bộ. Bản sao vẫn được giữ.', 'err');
+    }
     setSyncPending(getOfflineDrafts(userId).length);
     setSyncConflict(null);
     syncConflictBlocked.current = false;
     window.setTimeout(() => void syncOfflineDrafts(), 0);
+    return true;
   }
   async function keepServerConflict() {
     if (!syncConflict) return;
-    finishSyncConflict(syncConflict.current);
-    toastMsg('Đã giữ phiên bản trên máy chủ');
+    if (finishSyncConflict(syncConflict.current)) toastMsg('Đã giữ phiên bản trên máy chủ');
   }
   async function overwriteConflictWithOffline() {
-    if (!syncConflict) return;
+    if (!syncConflict || !canResolveSyncConflict()) return;
     const { draft: offlineDraft, current } = syncConflict;
+    const beforeVersion = editVersionRef.current;
     try {
-      const updated = await apiPut(`/api/notes/${offlineDraft.noteId}`, {
+      const updated = await apiPut('/api/notes/' + offlineDraft.noteId, {
         title: offlineDraft.title,
         content: offlineDraft.content,
         tags: offlineDraft.tags.split(',').map(tag => tag.trim()).filter(Boolean),
         expected_revision: current.revision,
       });
-      finishSyncConflict(updated);
-      toastMsg('Đã ghi phiên bản offline lên máy chủ');
+      if (editVersionRef.current !== beforeVersion) {
+        setSyncConflict({ draft: offlineDraft, current: updated });
+        toastMsg('Bản nháp đã thay đổi trong lúc lưu lên máy chủ. Chưa xóa bản offline.', 'err');
+        return;
+      }
+      if (finishSyncConflict(updated)) toastMsg('Đã ghi phiên bản offline lên máy chủ');
+      else setSyncConflict({ draft: offlineDraft, current: updated });
       await Promise.all([loadNotes(), loadAll(), loadTree()]);
     } catch (error: any) {
       const latest = error instanceof ApiError && error.status === 409 ? error.data?.current as Note | undefined : undefined;
@@ -675,17 +724,22 @@ export default function App() {
     }
   }
   async function duplicateOfflineConflict() {
-    if (!syncConflict) return;
+    if (!syncConflict || !canResolveSyncConflict()) return;
     const { draft: offlineDraft, current } = syncConflict;
+    const beforeVersion = editVersionRef.current;
     try {
       await apiPost('/api/notes', {
-        title: `${offlineDraft.title || current.title} (bản offline)`,
+        title: (offlineDraft.title || current.title) + ' (bản offline)',
         content: offlineDraft.content,
         notebook_id: current.notebook_id,
         tags: offlineDraft.tags.split(',').map(tag => tag.trim()).filter(Boolean),
       });
-      finishSyncConflict(current);
-      toastMsg('Đã giữ bản máy chủ và tạo bản sao offline');
+      if (editVersionRef.current !== beforeVersion) {
+        toastMsg('Đã tạo bản sao, nhưng có chỉnh sửa mới. Hàng đợi cũ vẫn được giữ; không tạo bản sao lần nữa.', 'err');
+        return;
+      }
+      if (finishSyncConflict(current)) toastMsg('Đã giữ bản máy chủ và tạo bản sao offline');
+      else toastMsg('Đã tạo bản sao, nhưng hàng đợi vẫn chưa được xử lý. Kiểm tra trước khi thao tác lại.', 'err');
       await Promise.all([loadNotes(), loadAll(), loadTree()]);
     } catch (error: any) {
       toastMsg('Không tạo được bản sao: ' + error.message, 'err');
