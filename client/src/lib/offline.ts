@@ -61,15 +61,29 @@ export function clearOfflineUser(): void {
 export function clearSyncedOfflineCache(userId: number): number {
   const prefix = scoped(userId, '');
   const preservedQueue = queueKey(userId);
+  const preservedBackups = scoped(userId, 'draft-');
   const keys: string[] = [];
   try {
     for (let index = 0; index < localStorage.length; index++) {
       const key = localStorage.key(index);
-      if (key && ((key.startsWith(prefix) && key !== preservedQueue) || key.startsWith('hn-draft-'))) keys.push(key);
+      // Unsynced backups are not disposable synced caches. Keep them, and
+      // keep unscoped legacy drafts until a future explicit migration.
+      if (key && key.startsWith(prefix) && key !== preservedQueue && !key.startsWith(preservedBackups)) keys.push(key);
     }
     for (const key of keys) localStorage.removeItem(key);
   } catch {}
   return keys.length;
+}
+
+export function countLocalDraftBackups(userId: number): number {
+  try {
+    let count = 0;
+    const prefix = scoped(userId, 'draft-');
+    for (let i = 0; i < localStorage.length; i++) {
+      if (localStorage.key(i)?.startsWith(prefix)) count++;
+    }
+    return count;
+  } catch { return -1; }
 }
 
 export function cacheOfflineData(userId: number, name: string, value: unknown): void {
@@ -86,6 +100,16 @@ export function cacheOfflineNote(userId: number, note: Note): void {
 
 export function getOfflineNote(userId: number, noteId: number): Note | null {
   return getOfflineData<Note>(userId, 'note-' + noteId);
+}
+
+function readQueueForWrite(userId: number): Record<string, OfflineDraft> | null {
+  try {
+    const raw = localStorage.getItem(queueKey(userId));
+    if (raw === null) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as Record<string, OfflineDraft>;
+  } catch { return null; }
 }
 
 function queueKey(userId: number): string {
@@ -126,7 +150,8 @@ export function getOfflineDrafts(userId: number): OfflineDraft[] {
 
 export function queueOfflineDraft(userId: number, draft: Omit<OfflineDraft, 'queuedAt' | 'mutationId'>): OfflineDraft | null {
   const key = queueKey(userId);
-  const drafts = readJson<Record<string, OfflineDraft>>(key) || {};
+  const drafts = readQueueForWrite(userId);
+  if (!drafts) return null;
   const existing = drafts[String(draft.noteId)];
   const stored: OfflineDraft = {
     ...draft,
@@ -168,7 +193,8 @@ export function persistOfflineDraft(
 
 export function removeOfflineDraft(userId: number, noteId: number): boolean {
   const key = queueKey(userId);
-  const drafts = readJson<Record<string, OfflineDraft>>(key) || {};
+  const drafts = readQueueForWrite(userId);
+  if (!drafts) return false;
   delete drafts[String(noteId)];
   return writeJson(key, drafts);
 }
