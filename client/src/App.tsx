@@ -142,6 +142,7 @@ export default function App() {
   const saveSeq = useRef(0);
   const editVersionRef = useRef(0);
   const dirtyRef = useRef(false);
+  const sessionEpochRef = useRef(0);
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const noteRevisions = useRef(new Map<number, number>());
   const selectedIdRef = useRef<number | null>(null);
@@ -325,7 +326,9 @@ export default function App() {
     const noteId = selected.id;
     const seq = ++saveSeq.current;
     const version = editVersionRef.current;
-    const current = () => seq === saveSeq.current && selectedIdRef.current === noteId && editVersionRef.current === version;
+    const epoch = sessionEpochRef.current;
+    const current = () => epoch === sessionEpochRef.current &&
+      seq === saveSeq.current && selectedIdRef.current === noteId && editVersionRef.current === version;
     if (current()) setSaveState('saving');
     const run = async (): Promise<boolean> => {
       if (!current()) return false; // A newer edit superseded this queued save.
@@ -358,6 +361,7 @@ export default function App() {
         const updated = await apiPut('/api/notes/' + noteId, {
           title: d.title, content: d.content, tags: tagsArr, expected_revision: revision,
         });
+        if (epoch !== sessionEpochRef.current) return true; // Logout invalidated this response.
         noteRevisions.current.set(noteId, updated.revision || revision + 1);
         if (userId) {
           // A successful online save does not automatically supersede a
@@ -405,6 +409,7 @@ export default function App() {
 
   const syncOfflineDrafts = useCallback(async () => {
     if (!userId || syncRunning.current || syncConflictBlocked.current || !navigator.onLine) return;
+    const sessionEpoch = sessionEpochRef.current;
     if (!canReadOfflineDraftQueue(userId)) {
       toastMsg('Không đọc được hàng đợi offline. Hãy kiểm tra dữ liệu trên thiết bị trước khi đồng bộ.', 'err');
       return;
@@ -416,9 +421,11 @@ export default function App() {
     let conflictCount = 0;
     try {
       const me = await apiGet('/api/me');
+      if (sessionEpoch !== sessionEpochRef.current) return;
       if (Number(me.user?.id) !== userId) throw new Error('Tài khoản đã đổi. Không đồng bộ hàng đợi của người dùng khác.');
       setCsrf(me.csrfToken); setUser(me.user); cacheOfflineUser(me.user);
       for (const item of pending) {
+        if (sessionEpoch !== sessionEpochRef.current) return;
         const editVersion = editVersionRef.current;
         const latestBeforeSend = getOfflineDrafts(userId).find(d => d.noteId === item.noteId);
         if (!latestBeforeSend || JSON.stringify(latestBeforeSend) !== JSON.stringify(item)) continue;
@@ -433,6 +440,7 @@ export default function App() {
           const updated = await apiPut(`/api/notes/${item.noteId}`, {
             title: item.title, content: item.content, tags, expected_revision: item.baseRevision,
           });
+          if (sessionEpoch !== sessionEpochRef.current) return;
           if (hasDivergentLocalBackup(item, getLocalDraft(userId, item.noteId))) {
             throw new Error('Có bản sao dự phòng mới hơn trong lúc đồng bộ. Đã giữ lại nội dung.');
           }
@@ -451,6 +459,7 @@ export default function App() {
             }
           }
         } catch (error: any) {
+          if (sessionEpoch !== sessionEpochRef.current) return;
           const current = error instanceof ApiError && error.status === 409 ? error.data?.current as Note | undefined : undefined;
           const sameTags = current && [...current.tags].sort().join('\n') === [...tags].sort().join('\n');
           if (current && current.title === item.title && current.content === item.content && sameTags) {
@@ -483,16 +492,20 @@ export default function App() {
           throw error;
         }
       }
+      if (sessionEpoch !== sessionEpochRef.current) return;
       setSyncPending(getOfflineDrafts(userId).length);
       await Promise.all([loadNotes(), loadAll(), loadTree()]);
+      if (sessionEpoch !== sessionEpochRef.current) return;
       if (conflictCount > 0) {
         syncConflictBlocked.current = true;
         toastMsg(`${conflictCount} ghi chú xung đột. Bản offline vẫn được giữ; mở ghi chú để xử lý.`, 'err');
       }
       else if (getOfflineDrafts(userId).length === 0) toastMsg('Đã đồng bộ ghi chú offline');
     } catch (error: any) {
-      setSyncPending(getOfflineDrafts(userId).length);
-      toastMsg('Chưa đồng bộ được: ' + error.message, 'err');
+      if (sessionEpoch === sessionEpochRef.current) {
+        setSyncPending(getOfflineDrafts(userId).length);
+        toastMsg('Chưa đồng bộ được: ' + error.message, 'err');
+      }
     } finally {
       syncRunning.current = false; setSyncing(false);
     }
@@ -626,6 +639,26 @@ export default function App() {
     } catch (err: any) { setSecErr(err.message); }
     finally { setAuthBusy(false); }
   }
+  // A revoked session must not leave the old account's editor, notes, or
+  // conflict modal visible when another account signs in.
+  function clearSessionUi() {
+    sessionEpochRef.current++;
+    saveSeq.current++;
+    editVersionRef.current++;
+    selectedIdRef.current = null;
+    dirtyRef.current = false;
+    syncConflictBlocked.current = false;
+    clearTimeout(saveTimer.current);
+    clearTimeout(draftBackupTimer.current);
+    setSyncConflict(null); setLocalDraft(null);
+    setSyncPending(0); setSyncing(false);
+    setSelected(null); setDraft({ title: '', content: '', tags: '' });
+    setDirty(false); setSaveState('idle'); setLastSaved(null);
+    setNotes([]); setTreeNotes([]); setNotebooks([]); setTags([]); setTemplates([]);
+    setVersions([]); setBacklinks([]); setAttachments([]);
+    noteRevisions.current.clear();
+    setUser(null);
+  }
   async function doLogout() {
     if (!(await flushPendingSave())) return;
     const pending = userId ? getOfflineDrafts(userId).length : 0;
@@ -635,9 +668,11 @@ export default function App() {
       return;
     }
     if ((pending > 0 || backups > 0) && !window.confirm('Còn ' + pending + ' bản nháp chờ đồng bộ và ' + Math.max(0, backups) + ' bản sao dự phòng. Đăng xuất sẽ giữ chúng trên thiết bị này. Tiếp tục?')) return;
+    // Invalidate in-flight responses before revoking the session.
+    sessionEpochRef.current++;
     try { await apiPost('/api/logout', {}); } catch {}
     if (userId) clearSyncedOfflineCache(userId);
-    clearOfflineUser(); setUser(null); setSelected(null);
+    clearOfflineUser(); clearSessionUi();
   }
   // Resolve only the exact queued mutation the user saw. A newer backup,
   // a changed queue or an active edit must never be dismissed by a stale click.
@@ -1213,12 +1248,12 @@ export default function App() {
         body="Tắt 2FA sẽ xóa secret và recovery codes, đồng thời đăng xuất tất cả thiết bị (kể cả thiết bị này). Bạn sẽ phải đăng nhập lại."
         confirmLabel="Tắt 2FA" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { setConfirm(null); setSecErr(''); try { if (!(await flushPendingSave())) return; const r = await apiPost('/api/2fa/disable', disableForm); if (r.loggedOut) { setUser(null); setSelected(null); setSecurityOpen(false); toastMsg('Đã tắt 2FA, hãy đăng nhập lại.'); } } catch (err: any) { setSecErr(err.message); } }} />
+        onConfirm={async () => { setConfirm(null); setSecErr(''); try { if (!(await flushPendingSave())) return; const r = await apiPost('/api/2fa/disable', disableForm); if (r.loggedOut) { if (userId) clearSyncedOfflineCache(userId); clearOfflineUser(); clearSessionUi(); setSecurityOpen(false); toastMsg('Đã tắt 2FA, hãy đăng nhập lại.'); } } catch (err: any) { setSecErr(err.message); } }} />
       <ConfirmDialog open={confirm?.type === 'logout-all'} title="Đăng xuất tất cả thiết bị?"
         body="Tất cả phiên đăng nhập, kể cả phiên hiện tại, sẽ bị thu hồi. Bạn sẽ phải đăng nhập lại."
         confirmLabel="Đăng xuất tất cả" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { setConfirm(null); try { if (!(await flushPendingSave())) return; await apiPost('/api/logout-all', {}); setUser(null); setSelected(null); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }} />
+        onConfirm={async () => { setConfirm(null); try { if (!(await flushPendingSave())) return; await apiPost('/api/logout-all', {}); if (userId) clearSyncedOfflineCache(userId); clearOfflineUser(); clearSessionUi(); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }} />
 
       <Modal open={!!renameNb} onClose={() => setRenameNb(null)} title="Đổi tên notebook">
         <input className={inputCls} value={renameNb?.title ?? ''} onChange={e => renameNb && setRenameNb({ ...renameNb, title: e.target.value })}
