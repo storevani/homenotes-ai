@@ -1,15 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { acquireFreeLoopbackPort } from './test-isolation.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import argon2 from 'argon2';
 
-const dataDir = fs.mkdtempSync(path.join(process.env.TMPDIR || '/root/tmp', 'hn-ownership-'));
-const port = Number(process.env.OWNERSHIP_PORT || 3127);
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hn-ownership-'));
+const port = await acquireFreeLoopbackPort();
+const nonce = randomBytes(24).toString('hex');
 const base = `http://127.0.0.1:${port}`;
 const server = spawn('node', ['dist-server/src/index.js'], {
-  env: { ...process.env, DATA_DIR: dataDir, PORT: String(port), HOST: '127.0.0.1' },
+  env: { ...process.env, NODE_ENV: 'test', HOMENOTES_TEST_NONCE: nonce, COOKIE_SECURE: '0', TRUST_PROXY: '', DATA_DIR: dataDir, PORT: String(port), HOST: '127.0.0.1' },
   stdio: ['ignore', 'pipe', 'pipe'],
 });
 let serverLog = '';
@@ -18,7 +22,8 @@ server.stderr.on('data', chunk => { serverLog += chunk; });
 
 async function waitForServer() {
   for (let attempt = 0; attempt < 80; attempt++) {
-    try { if ((await fetch(`${base}/api/health`)).ok) return; } catch {}
+    try { const health = await fetch(`${base}/api/health`);
+      if (health.ok && health.headers.get('x-homenotes-test-instance') === nonce) return; } catch {}
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   throw new Error(`server did not start\n${serverLog}`);
@@ -123,6 +128,10 @@ try {
   ok(response.status === 200 && response.body.content === 'private v2', 'owner note unchanged after IDOR attempts');
   console.log('OWNERSHIP PASS');
 } finally {
-  server.kill('SIGTERM');
-  await new Promise(resolve => server.once('exit', resolve));
+  if (server.exitCode === null && server.signalCode === null) {
+    const exited = new Promise(resolve => server.once('exit', resolve));
+    server.kill('SIGTERM');
+    await exited;
+  }
+  fs.rmSync(dataDir, { recursive: true, force: true });
 }

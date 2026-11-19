@@ -1,4 +1,5 @@
-const BASE = process.env.BASE || 'http://127.0.0.1:3000';
+import { requireIsolatedTestTarget } from './test-isolation.mjs';
+const BASE = await requireIsolatedTestTarget(process.env.BASE);
 let cookie = '';
 let csrf = '';
 

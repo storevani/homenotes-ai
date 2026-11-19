@@ -1,6 +1,7 @@
-// Smoke test against a running server on $BASE (default http://127.0.0.1:3000)
+import { requireIsolatedTestTarget } from './test-isolation.mjs';
+// Destructive smoke test: run only through the isolated npm test runner.
 // Uses cookie jar manually. Exits non-zero on failure. No secrets printed.
-const BASE = process.env.BASE || 'http://127.0.0.1:3000';
+const BASE = await requireIsolatedTestTarget(process.env.BASE);
 let cookie = '', csrf = '';
 async function req(path, opts = {}) {
   const headers = { ...(opts.headers || {}) };

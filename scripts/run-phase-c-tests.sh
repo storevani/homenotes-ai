@@ -36,7 +36,6 @@ stop_server
 echo "== Phase mig: Phase B DB -> v2 (own server on PORT+1) =="
 HN_PHASE=mig BASE="$BASE" node scripts/test-phase-c.mjs
 echo "== Regression: Phase B smoke on fresh DB =="
-start_server /tmp/hn-smoke
-BASE="$BASE" node scripts/smoke.mjs
-stop_server
+# Smoke now creates a separate temporary database and verified test server.
+npm run test:smoke
 echo "ALL PHASE-C TESTS PASS"
