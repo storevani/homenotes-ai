@@ -41,6 +41,7 @@ jobs:
           npm run test:pwa-offline
           npm run test:draft-durability
           npm run test:ux1
+          npm run test:ux2
           npx --no-install tsx scripts/roundtrip-test.ts
           node scripts/test-isolation-guards.mjs
       - name: Isolated API and data safety regressions
