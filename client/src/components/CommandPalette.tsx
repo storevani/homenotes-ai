@@ -17,6 +17,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState(false);
   const [idx, setIdx] = useState(0);
+  const [retry, setRetry] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (open) { setQ(''); setResults([]); setSearching(false); setSearchError(false); setIdx(0); inputRef.current?.focus(); } }, [open ]);
@@ -24,6 +25,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
     if (!open || !q.trim()) { setResults([]); setSearching(false); setSearchError(false); return; }
     let cancelled = false;
     setSearching(true);
+    setResults([]); setIdx(0);
     setSearchError(false);
     const t = setTimeout(async () => {
       try {
@@ -36,7 +38,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
       }
     }, 250);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [q, open]);
+  }, [q, open, retry]);
 
   if (!open) return null;
   const actions: Item[] = [
@@ -64,7 +66,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
   const all: Item[] = q.trim()
     ? [...noteItems, ...actions.filter(a => a.title.toLowerCase().includes(q.toLowerCase())), ...nbItems.filter(a => a.title.toLowerCase().includes(q.toLowerCase()))]
     : [...actions, ...nbItems];
-  const safeIdx = Math.min(idx, Math.max(0, all.length - 1));
+  const safeIdx = Math.max(0, Math.min(idx, Math.max(0, all.length - 1)));
   const iconFor = (it: Item) => {
     if (it.kind === 'note') return <FileText size={16} className="text-muted shrink-0" />;
     if (it.kind === 'notebook') return <Folder size={16} className="text-muted shrink-0" />;
@@ -85,10 +87,10 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
       <div className="w-full max-w-xl bg-surface rounded-2xl shadow-[var(--hn-shadow)] overflow-hidden anim-scale-in" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 border-b border-line">
           <Search size={18} className="text-muted shrink-0" />
-          <input ref={inputRef} value={q} onChange={e => setQ(e.target.value)} placeholder="Tìm ghi chú, notebook, lệnh…"
+          <input ref={inputRef} value={q} onChange={e => { setQ(e.target.value); setResults([]); setIdx(0); }} aria-label="Tìm kiếm ghi chú, notebook, lệnh" placeholder="Tìm ghi chú, notebook, lệnh…"
             className="flex-1 min-w-0 h-12 bg-transparent outline-none text-sm placeholder:text-faint"
             onKeyDown={e => {
-              if (e.key === 'ArrowDown') { e.preventDefault(); setIdx(i => Math.min(i + 1, all.length - 1)); }
+              if (e.key === 'ArrowDown') { e.preventDefault(); setIdx(i => Math.max(0, Math.min(i + 1, all.length - 1))); }
               if (e.key === 'ArrowUp') { e.preventDefault(); setIdx(i => Math.max(i - 1, 0)); }
               if (e.key === 'Enter' && all[safeIdx]) { e.preventDefault(); all[safeIdx].run(); }
               if (e.key === 'Escape') onClose();
@@ -96,14 +98,14 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
           <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><X size={16} /></button>
         </div>
         <div className="max-h-[55vh] overflow-y-auto p-2" aria-live="polite">
-          {searchError ? (
-            <p className="text-sm text-danger px-3 py-6 text-center">Không tìm kiếm được. Vui lòng thử lại.</p>
-          ) : searching && all.length === 0 ? (
-            <p className="text-sm text-muted px-3 py-6 text-center">Đang tìm kiếm…</p>
-          ) : all.length === 0 ? (
+          {searchError && <div className="text-sm text-danger px-3 py-2 text-center" role="alert">Không tìm kiếm được. <button type="button" className="underline" onClick={() => setRetry(n => n + 1)}>Thử lại</button></div>}
+          {searching && <p className="text-xs text-muted px-3 py-2" role="status">Đang tìm kiếm…</p>}
+          {!searchError && !searching && all.length === 0 ? (
             <p className="text-sm text-muted px-3 py-6 text-center">Không tìm thấy gì cho “{q}”.</p>
           ) : all.map((it, i) => (
-            <button key={it.id} type="button" onMouseEnter={() => setIdx(i)} onClick={() => it.run()}
+            <div key={it.id}>
+            {(i === 0 || all[i - 1].kind !== it.kind) && <p className="text-xs text-muted px-3 pt-3 pb-1 font-medium">{it.kind === 'note' ? 'Ghi chú' : it.kind === 'notebook' ? 'Notebook' : 'Lệnh'}</p>}
+            <button type="button" onMouseEnter={() => setIdx(i)} onClick={() => it.run()}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-left text-sm ${i === safeIdx ? 'bg-selected text-accentink' : 'hover:bg-hover'}`}>
               {iconFor(it)}
               <span className="flex-1 min-w-0">
@@ -112,6 +114,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
               </span>
               {it.hint && it.kind === 'action' && <kbd className="text-[11px] px-1.5 py-0.5 rounded bg-hover text-muted shrink-0">{it.hint}</kbd>}
             </button>
+            </div>
           ))}
         </div>
         <div className="px-4 py-2 border-t border-line text-[11px] text-faint">↑ ↓ di chuyển · Enter chọn · Esc đóng · Ctrl+K mở lại</div>
