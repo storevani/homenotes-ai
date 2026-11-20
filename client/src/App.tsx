@@ -9,11 +9,12 @@ import {
   removeLocalDraft, removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, sameDraftContent, type OfflineDraft,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
+import MenuPopover from './components/MenuPopover';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
 import LoginView from './components/LoginView';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
-import { Menu, Plus, Search, Moon, Sun, Monitor, PanelLeft, LogOut } from 'lucide-react';
+import { Menu, Plus, Search, Moon, Sun, Monitor, PanelLeft, LogOut, MoreHorizontal } from 'lucide-react';
 
 const CommandPalette = lazy(() => import('./components/CommandPalette'));
 const SecurityPanel = lazy(() => import('./components/SecurityPanel'));
@@ -86,6 +87,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
+  const [appMenuOpen, setAppMenuOpen] = useState(false);
+  const appMenuAnchor = useRef<HTMLButtonElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' }>({ msg: '', kind: 'ok' });
@@ -670,7 +673,7 @@ export default function App() {
     setVersions([]); setBacklinks([]); setAttachments([]);
     setSecStatus(null); setSecSessions([]); setRecoveryCodes(null); setSetupData(null);
     setSecErr(''); setSecMsg(''); setConfirm(null); setMoveTarget(null);
-    setAiOpen(false); setBackupOpen(false); setSecurityOpen(false);
+    setAiOpen(false); setBackupOpen(false); setSecurityOpen(false); setAppMenuOpen(false); setFocusMode(false);
     setPaletteOpen(false); setTemplatesOpen(false); setTaskCenterOpen(false);
     setQuickCaptureOpen(false); setRenameNb(null);
     noteRevisions.current.clear();
@@ -1065,14 +1068,15 @@ export default function App() {
     <div className="h-dvh flex flex-col bg-bg text-ink overflow-hidden">
       {/* Header: single row, 56px */}
       <header className="hn-app-header shrink-0 flex items-center gap-1.5 px-2 sm:px-3 border-b border-line bg-surface">
-        <button type="button" className="lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover" onClick={() => setSidebarOpen(true)} aria-label="Mở menu"><Menu size={20} /></button>
-        <button type="button" className="hidden lg:inline-flex min-w-[40px] min-h-[40px] items-center justify-center rounded-[10px] text-muted hover:bg-hover" onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label="Thu gọn sidebar"><PanelLeft size={18} /></button>
+        <button type="button" className={`${focusMode ? 'hidden' : 'lg:hidden inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarOpen(true)} aria-label="Mở menu"><Menu size={20} /></button>
+        <button type="button" className={`${focusMode ? 'hidden' : 'hidden lg:inline-flex'} min-w-[40px] min-h-[40px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label="Thu gọn sidebar"><PanelLeft size={18} /></button>
         <div className="flex-1" />
         {syncConflict && conflictDeferred && (
           <button type="button" onClick={() => setConflictDeferred(false)}
             className="min-h-[40px] px-2.5 rounded-[10px] bg-warningsoft text-warning text-xs font-medium"
             aria-label="Mở lại xung đột đồng bộ">Xung đột · Xem lại</button>
         )}
+        {!focusMode && <>
         <button type="button" onClick={() => setPaletteOpen(true)} title="Tìm kiếm / Command Palette (Ctrl+K)" aria-label="Tìm kiếm"
           className="min-h-[40px] hidden sm:flex items-center gap-2 px-3 rounded-[10px] bg-hover text-sm text-muted hover:text-ink">
           <Search size={15} /><span className="hidden md:inline">Tìm kiếm…</span><kbd className="hidden md:inline text-[11px] px-1.5 py-0.5 rounded bg-surface border border-line">Ctrl K</kbd>
@@ -1080,12 +1084,19 @@ export default function App() {
         <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Tìm kiếm" className="sm:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover"><Search size={19} /></button>
         <button type="button" onClick={createNote} aria-label="Tạo ghi chú mới" title="Ghi chú mới"
           className="min-w-[44px] min-h-[40px] sm:min-w-0 sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-[10px] bg-accent hover:brightness-110 text-white text-sm font-medium"><Plus size={17} /><span className="hidden sm:inline">Mới</span></button>
-        <button type="button" title="Đổi theme" aria-label="Đổi theme" onClick={() => setTheme(theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light')}
-          className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover">
-          {theme === 'dark' ? <Moon size={18} /> : theme === 'light' ? <Sun size={18} /> : <Monitor size={18} />}
-        </button>
-        <button type="button" onClick={doLogout} aria-label="Đăng xuất" title="Đăng xuất"
-          className="min-h-[40px] px-2.5 sm:px-3 inline-flex items-center gap-1.5 rounded-[10px] bg-hover text-sm font-medium whitespace-nowrap shrink-0"><LogOut size={16} /><span className="hidden sm:inline">Đăng xuất</span></button>
+        </>}
+        {focusMode ? <button type="button" className="min-h-[40px] px-2.5 text-sm rounded-lg bg-hover shrink-0" onClick={() => setFocusMode(false)}>Thoát Focus</button> :
+          <>
+            <button ref={appMenuAnchor} type="button" onClick={() => setAppMenuOpen(v => !v)} aria-label="Menu ứng dụng" aria-haspopup="menu" aria-expanded={appMenuOpen}
+              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><MoreHorizontal size={20} /></button>
+            <MenuPopover open={appMenuOpen} anchorEl={appMenuAnchor.current} onClose={() => setAppMenuOpen(false)} align="right" width={220} label="Menu ứng dụng">
+              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setTheme(theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light'); setAppMenuOpen(false); }}>
+                {theme === 'dark' ? <Moon size={17} /> : theme === 'light' ? <Sun size={17} /> : <Monitor size={17} />} Đổi giao diện
+              </button>
+              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); void openSecurity(); }}>Bảo mật &amp; 2FA</button>
+              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm text-danger hover:bg-hover" onClick={() => { setAppMenuOpen(false); void doLogout(); }}><LogOut size={16} /> Đăng xuất</button>
+            </MenuPopover>
+          </>}
       </header>
 
       <div className="flex-1 flex overflow-hidden">

@@ -42,10 +42,10 @@ export default function MarkdownToolbar({ editorRef, onPickImage }: { editorRef:
   return (
     <div className="scrollbar-none flex items-center gap-0.5 overflow-x-auto px-2 py-1.5 border-b border-line bg-surface shrink-0" role="toolbar" aria-label="Markdown toolbar">
       {ITEMS.map(({ action, label, hint, Icon }) => (
-        <button key={action} type="button" title={`${label} — ${hint}`} aria-label={label}
+        <button key={action} type="button" title={`${label} — ${hint}`} aria-label={hint}
           onMouseDown={e => e.preventDefault()}
           onClick={() => applyToolbarAction(editorRef.current, action, onPickImage)}
-          className="min-w-[36px] min-h-[36px] shrink-0 inline-flex items-center justify-center rounded-[8px] text-muted hover:bg-hover hover:text-ink">
+          className="min-w-[42px] min-h-[42px] sm:min-w-[36px] sm:min-h-[36px] shrink-0 inline-flex items-center justify-center rounded-[8px] text-muted hover:bg-hover hover:text-ink">
           <Icon size={16} />
         </button>
       ))}

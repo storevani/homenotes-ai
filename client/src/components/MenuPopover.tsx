@@ -81,7 +81,19 @@ export default function MenuPopover({ open, anchorEl, onClose, align = 'left', w
   // would close the menu the instant it opened.)
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    const onKey = (e: KeyboardEvent) => {
+      const menu = menuRef.current;
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); return; }
+      if (!menu || !menu.contains(document.activeElement) || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const items = Array.from(menu.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], [role="menuitem"][tabindex]'))
+        .filter(item => item.getClientRects().length > 0);
+      if (!items.length) return;
+      e.preventDefault(); e.stopPropagation();
+      const i = items.indexOf(document.activeElement as HTMLElement);
+      const n = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 :
+        (i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items[n].focus();
+    };
     const onResize = () => onClose();
     const onScroll = (e: Event) => {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return;
@@ -111,7 +123,10 @@ export default function MenuPopover({ open, anchorEl, onClose, align = 'left', w
     const first = menu?.querySelector<HTMLElement>('button, a[href], [tabindex]:not([tabindex="-1"])');
     first?.focus();
     return () => {
-      if (menu && menu.contains(document.activeElement)) anchorEl?.focus();
+      if (menu && menu.contains(document.activeElement)) {
+        const trigger = anchorEl?.matches('button, a[href], [tabindex]') ? anchorEl : anchorEl?.querySelector<HTMLElement>('button, a[href], [tabindex]');
+        trigger?.focus();
+      }
     };
   }, [open, anchorEl]);
 

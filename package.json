@@ -22,7 +22,8 @@
     "test:phase-c": "bash scripts/run-phase-c-tests.sh",
     "test:draft-durability": "node --experimental-strip-types scripts/test-draft-durability.mts",
     "test:ux1": "node --experimental-strip-types scripts/test-ux1.mts",
-    "test:ux2": "node --experimental-strip-types scripts/test-ux2.mts"
+    "test:ux2": "node --experimental-strip-types scripts/test-ux2.mts",
+    "test:ux3": "tsx scripts/test-ux3.mts"
   },
   "dependencies": {
     "archiver": "^8.0.0",

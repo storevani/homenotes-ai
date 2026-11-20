@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { fmtFileSize } from '../lib/types';
 import { searchCandidates } from '../lib/search';
 import { renderMarkdown } from '../lib/markdown';
+import { previewScrollPort, type ScrollPort } from '../lib/scrollSync';
 
 let mermaidModule: Promise<typeof import('mermaid')> | null = null;
 function loadMermaid() {
@@ -24,12 +25,20 @@ function fileKindLabel(mime: string, name: string): string {
   return 'File';
 }
 
-export default function MarkdownPreview({ markdown, dark, attachments = [], onToggleTask, searchRequest }: {
+export default function MarkdownPreview({ markdown, dark, attachments = [], onToggleTask, searchRequest, onScrollPort }: {
   markdown: string; dark: boolean; attachments?: AttachmentMeta[]; onToggleTask?: (index: number) => void;
   searchRequest?: { query: string; nonce: number } | null;
+  onScrollPort?: (port: ScrollPort | null) => void;
 }) {
-  const html = renderMarkdown(markdown);
+  const html = useMemo(() => renderMarkdown(markdown), [markdown]);
   const ref = useRef<HTMLDivElement>(null);
+  const lineCount = useMemo(() => markdown.split(/\r\n?|\n/).length, [markdown]);
+  const lineCountRef = useRef(lineCount); lineCountRef.current = lineCount;
+  useEffect(() => {
+    if (!ref.current || !onScrollPort) return;
+    onScrollPort(previewScrollPort(ref.current, () => lineCountRef.current));
+    return () => onScrollPort(null);
+  }, [onScrollPort]);
   const [copied, setCopied] = useState(false);
   const onToggleTaskRef = useRef(onToggleTask); onToggleTaskRef.current = onToggleTask;
   const attachmentsRef = useRef(attachments); attachmentsRef.current = attachments;

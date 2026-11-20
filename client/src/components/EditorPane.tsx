@@ -14,6 +14,7 @@ import MenuPopover from './MenuPopover';
 import { PageIcon } from './PageIcon';
 
 import { isImageMime } from '../lib/types';
+import { connectScrollSync, type ScrollPort } from '../lib/scrollSync';
 
 const MarkdownPreview = lazy(() => import('./MarkdownPreview'));
 const VersionDiffModal = lazy(() => import('./VersionDiffModal'));
@@ -40,6 +41,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   syncPending: boolean;
 }) {
   const editorRef = useRef<EditorHandle | null>(null);
+  const [editorPort, setEditorPort] = useState<ScrollPort | null>(null);
+  const [previewPort, setPreviewPort] = useState<ScrollPort | null>(null);
+  const [scrollSync, setScrollSync] = useState(() => { try { return localStorage.getItem('hn-scroll-sync') !== 'off'; } catch { return true; } });
+  const [metadataOpen, setMetadataOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -52,10 +57,17 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
     const h = () => setIsDesktop(window.innerWidth >= 768);
     window.addEventListener('resize', h); return () => window.removeEventListener('resize', h);
   }, []);
+  useEffect(() => {
+    setDiffVersion(null); setMenuOpen(false); setIconPickerOpen(false);
+  }, [note?.id]);
+  useEffect(() => {
+    if (!note || view !== 'split' || !isDesktop || !scrollSync || !editorPort || !previewPort) return;
+    return connectScrollSync(editorPort, previewPort);
+  }, [note?.id, view, isDesktop, scrollSync, editorPort, previewPort]);
   // Ctrl+B / Ctrl+I inside the editor pane.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (!note) return;
+      if (!note || !editorRef.current?.hasFocus() || e.defaultPrevented) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) { e.preventDefault(); applyToolbarAction(editorRef.current, 'bold'); }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'i' || e.key === 'I')) { e.preventDefault(); applyToolbarAction(editorRef.current, 'italic'); }
     };
@@ -137,7 +149,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
             ))}
             <span className="text-faint"> / </span> {note.title}
           </span>
-          <span className="ml-auto shrink-0">{savePill}</span>
+          <span className="ml-auto min-w-0 text-right" aria-live="polite">{savePill}</span>
         </div>
         <div className="flex items-center gap-2 mt-1.5">
           <div className="relative shrink-0" ref={iconAnchorRef}>
@@ -179,17 +191,27 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
           </div>
         </div>
         <div className="flex items-center gap-2 mt-2 flex-wrap">
+          <button type="button" className="min-h-[36px] px-2 rounded-lg text-xs text-muted hover:bg-hover md:hidden"
+            aria-expanded={metadataOpen} onClick={() => setMetadataOpen(v => !v)}>Notebook / Tags {metadataOpen ? '−' : '+'}</button>
+          <div className={`${metadataOpen ? 'flex' : 'hidden'} md:flex gap-2 flex-wrap flex-1 min-w-0`}>
           <select value={note.notebook_id ?? ''} onChange={e => onChangeNotebook(e.target.value ? Number(e.target.value) : null)} aria-label="Chọn notebook"
             className="min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm focus:border-accent focus:outline-none max-w-[180px]">
             <option value="">Không notebook</option>{notebooks.map(nb => <option key={nb.id} value={nb.id}>{nb.title}</option>)}
           </select>
           <input value={draft.tags} onChange={e => { setDraft({ ...draft, tags: e.target.value }); setDirty(true); }} placeholder="Tags, cách nhau bằng dấu phẩy"
             className="flex-1 min-w-[140px] min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm placeholder:text-faint focus:border-accent focus:outline-none" aria-label="Tags" />
+          </div>
           <SegmentedControl value={!isDesktop && view === 'split' ? 'edit' : view}
             onChange={setView} ariaLabel="Chế độ xem"
             options={isDesktop
               ? [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }, { value: 'split' as const, label: 'Chia đôi' }]
               : [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }]} />
+          {view === 'split' && isDesktop && <button type="button" aria-pressed={scrollSync}
+            title={scrollSync ? 'Tắt đồng bộ cuộn' : 'Bật đồng bộ cuộn'}
+            className={`min-h-[36px] inline-flex items-center gap-1.5 px-2 rounded-lg text-xs ${scrollSync ? 'bg-selected text-accentink' : 'text-muted hover:bg-hover'}`}
+            onClick={() => { const next = !scrollSync; setScrollSync(next); try { localStorage.setItem('hn-scroll-sync', next ? 'on' : 'off'); } catch {} }}>
+            <Link2 size={15} /> Đồng bộ cuộn
+          </button>}
         </div>
       </div>
 
@@ -221,17 +243,15 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
 
       {/* Body */}
       <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
-        <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
-          {showEditor && (
-            <div className={`${view === 'split' && isDesktop ? 'w-1/2 border-r border-line' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
-              <Editor ref={editorRef} value={draft.content} dark={dark} searchRequest={searchRequest}
-                onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
-            </div>
-          )}
+        <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode && view !== 'split' ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
+          <div className={`${!showEditor ? 'hidden' : view === 'split' && isDesktop ? 'flex w-1/2 border-r border-line' : 'flex flex-1'} h-full min-w-0 flex-col overflow-hidden`}>
+            <Editor ref={editorRef} visible={showEditor} onScrollPort={setEditorPort} value={draft.content} dark={dark} searchRequest={searchRequest}
+              onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
+          </div>
           {showPreview && (
             <div className={`${view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
               <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted">Đang dựng bản xem trước…</div>}>
-                <MarkdownPreview markdown={draft.content} dark={dark} attachments={attachments} searchRequest={searchRequest}
+                <MarkdownPreview markdown={draft.content} onScrollPort={setPreviewPort} dark={dark} attachments={attachments} searchRequest={searchRequest}
                   onToggleTask={onToggleTask} />
               </Suspense>
               {backlinks.length > 0 && (

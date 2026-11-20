@@ -1,18 +1,22 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { EditorState, Compartment } from '@codemirror/state';
+import { Annotation, EditorState, Compartment } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
 import { closeBrackets } from '@codemirror/autocomplete';
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
 import { findSearchMatch } from '../lib/search';
+import { scrollEdge, writeEdge, type ScrollPort } from '../lib/scrollSync';
 
 export type EditorHandle = {
   focus: () => void;
+  hasFocus: () => boolean;
   insertAtCursor: (text: string) => void;
   wrapSelection: (before: string, after?: string, placeholder?: string) => void;
   prefixLines: (fn: (line: string, i: number) => string) => void;
   wrapBlock: (before: string, after: string) => void;
 };
+
+const externalValue = Annotation.define<boolean>();
 
 function themeFor(dark: boolean) {
   return EditorView.theme({
@@ -25,7 +29,7 @@ function themeFor(dark: boolean) {
   });
 }
 
-const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null }>(function Editor({ value, onChange, dark, searchRequest }, ref) {
+const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void; visible?: boolean }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort, visible = true }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeComp = useRef(new Compartment());
@@ -47,17 +51,45 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
           closeBrackets(),
           EditorView.lineWrapping,
           themeComp.current.of(themeFor(dark)),
-          EditorView.updateListener.of(u => { if (u.docChanged) { const doc = u.state.doc.toString(); lastEmittedRef.current = doc; onChangeRef.current(doc); } }),
+          EditorView.updateListener.of(u => {
+            if (u.docChanged) {
+              const doc = u.state.doc.toString();
+              lastEmittedRef.current = doc;
+              if (!u.transactions.some(t => t.annotation(externalValue))) onChangeRef.current(doc);
+            }
+          }),
           keymap.of([{ key: 'Tab', run: (v) => { v.dispatch(v.state.replaceSelection('  ')); return true; } }]),
         ],
       }),
       parent: hostRef.current,
     });
     viewRef.current = view;
-    // Start at the end of the document: after an edit/preview tab switch
-    // the editor remounts, and attachment inserts must not land at the top.
+    // Initial insertion lands at the end. The editor stays mounted across view-mode switches.
     view.dispatch({ selection: { anchor: view.state.doc.length } });
-    return () => view.destroy();
+    const element = view.scrollDOM;
+    onScrollPort?.({
+      element,
+      read: () => {
+        const y = element.getBoundingClientRect().top - view.documentTop;
+        const block = view.lineBlockAtHeight(Math.max(0, y));
+        const line = view.state.doc.lineAt(block.from).number;
+        const fraction = block.height > 0 ? Math.max(0, Math.min(0.999, (y - block.top) / block.height)) : 0;
+        return { line: line + fraction, edge: scrollEdge(element) };
+      },
+      write: location => {
+        if (writeEdge(element, location)) return;
+        const line = Math.max(1, Math.min(view.state.doc.lines, Math.floor(location.line)));
+        const block = view.lineBlockAt(view.state.doc.line(line).from);
+        const y = block.top + Math.max(0, Math.min(1, location.line - line)) * block.height;
+        element.scrollTop += view.documentTop + y - element.getBoundingClientRect().top;
+      },
+      observe: refresh => {
+        const observer = new ResizeObserver(refresh);
+        observer.observe(element); observer.observe(view.contentDOM);
+        return () => observer.disconnect();
+      },
+    });
+    return () => { onScrollPort?.(null); viewRef.current = null; view.destroy(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -87,14 +119,14 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
     const v = viewRef.current;
     if (v && value !== lastEmittedRef.current) {
       const anchor = Math.min(v.state.selection.main.head, value.length);
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, selection: { anchor } });
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, selection: { anchor }, annotations: externalValue.of(true) });
       lastEmittedRef.current = value;
     }
   }, [value]);
 
   useEffect(() => {
     const v = viewRef.current;
-    if (!v || !searchRequest?.query) return;
+    if (!v || !visible || !searchRequest?.query) return;
     const match = findSearchMatch(v.state.doc.toString(), searchRequest.query);
     if (!match) return;
     v.dispatch({
@@ -102,13 +134,14 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
       effects: EditorView.scrollIntoView(match.from, { y: 'center' }),
     });
     v.focus();
-  }, [searchRequest?.query, searchRequest?.nonce, value]);
+  }, [searchRequest?.query, searchRequest?.nonce, visible]);
 
   useImperativeHandle(ref, () => {
     const scrollCursorIntoView = (v: EditorView) => {
       try { v.dispatch({ effects: EditorView.scrollIntoView(v.state.selection.main.head, { y: 'center' }) }); } catch {}
     };
     return {
+    hasFocus: () => !!viewRef.current?.hasFocus,
     focus: () => { const v = viewRef.current; if (!v) return; v.focus(); scrollCursorIntoView(v); },
     insertAtCursor: (text: string) => {
       const v = viewRef.current; if (!v) return;
