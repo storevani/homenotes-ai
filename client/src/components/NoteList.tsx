@@ -5,8 +5,8 @@ import type { Note, Notebook } from '../lib/types';
 import { fmtRelative, plainPreview } from '../lib/types';
 import { SkeletonList, EmptyState } from './ui';
 
-export default function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse }: {
-  notes: Note[]; loading: boolean; selectedId: number | null; onSelect: (n: Note) => void; filterLabel: string;
+export default function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse }: {
+  notes: Note[]; loading: boolean; error: string; cached: boolean; onRetry: () => void; selectedId: number | null; onSelect: (n: Note) => void; filterLabel: string;
   notebooks: Notebook[]; notebookFilter: number | 'unfiled' | null; onSelectNotebook: (id: number | 'unfiled' | null) => void;
   sort: 'updated' | 'created' | 'title'; setSort: (s: 'updated' | 'created' | 'title') => void;
   onCreateNote: () => void; onTogglePin: (n: Note) => void; onToggleFav: (n: Note) => void; onTrash: (n: Note) => void;
@@ -45,8 +45,10 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
         </div>
         <p className="text-xs text-muted mt-1">{loading ? 'Đang tải…' : `${notes.length} ghi chú`}</p>
       </div>
-      <div className="flex-1 overflow-y-auto px-2 py-2.5">
-        {loading ? <SkeletonList /> : notes.length === 0 ? (
+      <div className="flex-1 overflow-y-auto px-2 py-2.5" aria-busy={loading}>
+        {error && <div role="alert" className="p-3 mb-2 rounded-lg bg-dangersoft text-danger text-xs break-words">{error} <button type="button" className="underline min-h-[32px]" onClick={onRetry}>Thử lại</button></div>}
+        {cached && <div role="status" className="p-2 mb-2 rounded-lg bg-warningsoft text-xs">Đang hiển thị bản lưu trên thiết bị. <button type="button" className="underline min-h-[32px]" onClick={onRetry}>Tải lại</button></div>}
+        {loading ? <SkeletonList /> : error && notes.length === 0 ? null : notes.length === 0 ? (
           <EmptyState icon={<SearchX size={20} />} title="Không có ghi chú nào"
             body="Thử đổi bộ lọc, từ khóa tìm kiếm, hoặc tạo ghi chú mới để bắt đầu."
             action={<div className="flex flex-wrap justify-center gap-2"><button type="button" onClick={onCreateNote} className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium">Ghi chú mới</button><button type="button" onClick={() => onSelectNotebook(null)} className="min-h-[40px] px-3 rounded-lg bg-hover text-sm">Xem tất cả</button></div>} />

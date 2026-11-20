@@ -1,15 +1,18 @@
 import { submitQuickCaptureSafely } from './lib/uxSafety';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor, TaskItem, NoteVersion } from './lib/types';
 import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache, countLocalDraftBackups, canReadOfflineDraftQueue,
   getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, hasDivergentLocalBackup, canFinalizeOfflineDraft,
-  removeLocalDraft, removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, sameDraftContent, type OfflineDraft,
+  removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, sameDraftContent, type OfflineDraft, type LocalDraftBackup,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
 import MenuPopover from './components/MenuPopover';
+import { recoveryMatches, canRestoreRecovery } from './lib/recovery';
+import { RequestGate } from './lib/requestGate';
+import { isDialogActive } from './lib/dialogFocus';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
 import LoginView from './components/LoginView';
@@ -25,7 +28,7 @@ const TaskCenter = lazy(() => import('./components/TaskCenter'));
 const QuickCapture = lazy(() => import('./components/QuickCapture'));
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
-type ConfirmKind = { type: 'delete-note' } | { type: 'delete-notebook'; nb: Notebook } | { type: 'disable-2fa' } | { type: 'logout-all' } | null;
+type ConfirmKind = { type: 'delete-note'; noteId: number } | { type: 'delete-notebook'; nb: Notebook } | { type: 'disable-2fa' } | { type: 'logout-all' } | null;
 type SearchTarget = { noteId: number; query: string; nonce: number };
 type NotebookFilter = number | 'unfiled' | null;
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
@@ -93,6 +96,20 @@ export default function App() {
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' }>({ msg: '', kind: 'ok' });
   const [notesLoading, setNotesLoading] = useState(true);
+  const [notesError, setNotesError] = useState('');
+  const [notesCached, setNotesCached] = useState(false);
+  const [openingNote, setOpeningNote] = useState<number | null>(null);
+  const [openError, setOpenError] = useState<{ id: number; query: string; message: string } | null>(null);
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [metaError, setMetaError] = useState('');
+  const listGate = useRef(new RequestGate());
+  const openGate = useRef(new RequestGate());
+  const metaGate = useRef(new RequestGate());
+  const openingRef = useRef(false);
+  const cachedSelectionRef = useRef<number | null>(null);
+  const loadedListKey = useRef('');
+  const listKey = JSON.stringify([tagFilter, notebookFilter, filter, sort, user?.id]);
+  const listKeyRef = useRef(listKey); listKeyRef.current = listKey;
   const [versions, setVersions] = useState<NoteVersion[]>([]);
   const [backlinks, setBacklinks] = useState<any[]>([]);
   const [attachments, setAttachments] = useState<any[]>([]);
@@ -117,7 +134,13 @@ export default function App() {
   const [renameNb, setRenameNb] = useState<{ nb: Notebook; title: string } | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
-  const [localDraft, setLocalDraft] = useState<{ title: string; content: string; tags: string; savedAt: number } | null>(null);
+  const [recovery, setRecoveryState] = useState<{ noteId: number; backup: LocalDraftBackup } | null>(null);
+  const recoveryRef = useRef<typeof recovery>(null);
+  const setRecovery = useCallback((value: typeof recovery) => {
+    recoveryRef.current = value; setRecoveryState(value);
+  }, []);
+  const localDraft = selected && recovery?.noteId === selected.id ? recovery.backup : null;
+  const recoveryCopyBusy = useRef(false);
   const [syncConflict, setSyncConflict] = useState<SyncConflict | null>(null);
   const [conflictDeferred, setConflictDeferred] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => { try { return Number(localStorage.getItem('hn-sidebar-w') || 252); } catch { return 252; } });
@@ -231,50 +254,56 @@ export default function App() {
   }, [selected, treeNotes]);
 
   const loadNotes = useCallback(async () => {
-    const sessionEpoch = sessionEpochRef.current;
+    // A response for an earlier filter/account cannot update the visible list.
+    if (listKeyRef.current !== listKey) return;
+    const request = listGate.current.begin();
+    const epoch = sessionEpochRef.current;
+    const current = () => listGate.current.isCurrent(request) && listKeyRef.current === listKey && epoch === sessionEpochRef.current;
     const params = new URLSearchParams();
     if (tagFilter) params.set('tag', tagFilter);
     if (notebookFilter === 'unfiled') params.set('unfiled', '1');
     else if (notebookFilter !== null) params.set('notebook_id', String(notebookFilter));
     if (filter && filter !== 'recent') params.set('filter', filter);
-    try {
-      if (notes.length === 0) setNotesLoading(true);
-      const data = await apiGet('/api/notes?' + params.toString());
-      if (sessionEpoch !== sessionEpochRef.current) return;
-      const effectiveSort = filter === 'recent' ? 'updated' : sort;
-      const sorted = sortNotes(data, effectiveSort);
-      setNotes(sorted);
-      if (userId) cacheOfflineData(userId, `notes-${params.toString() || 'all'}`, sorted);
-      if (!selectedIdRef.current && typeof window !== 'undefined' && window.innerWidth >= 1280 && sorted.length > 0) {
-        let targetId = sorted[0].id;
-        try {
-          let savedId = 0;
+    const cacheKey = 'notes-' + (params.toString() || 'all');
+    if (loadedListKey.current !== listKey) { setNotesLoading(true); setNotes([]); }
+    setNotesError(''); setNotesCached(false);
+    const tryAutoOpen = async (sorted: Note[], cached: boolean) => {
+      if (!current() || openingRef.current || selectedIdRef.current || window.innerWidth < 1280 || !sorted.length) return;
+      const selection = openGate.current.snapshot();
+      let savedId = 0;
       try { savedId = Number(localStorage.getItem('hn-selected-id')); } catch {}
-          if (savedId && sorted.some(n => n.id === savedId)) targetId = savedId;
-        } catch {}
-        apiGet('/api/notes/' + targetId).then(n => {
-          if (sessionEpoch !== sessionEpochRef.current) return;
-          if (userId) cacheOfflineNote(userId, n);
-          if (!selectedIdRef.current) setSelected(n);
-        }).catch(() => {});
-      }
-    } catch (e: any) {
-      if (sessionEpoch !== sessionEpochRef.current) return;
-      const cached = userId ? getOfflineData<Note[]>(userId, `notes-${params.toString() || 'all'}`) : null;
-      if (cached) {
-        const effectiveSort = filter === 'recent' ? 'updated' : sort;
-        const sorted = sortNotes(cached, effectiveSort);
-        setNotes(sorted);
-        if (!selectedIdRef.current && window.innerWidth >= 1280 && sorted.length > 0) {
-          let cachedId = 0;
-          try { cachedId = Number(localStorage.getItem('hn-selected-id')); } catch {}
-          const cachedNote = getOfflineNote(userId, cachedId || sorted[0].id);
-          if (cachedNote) setSelected(cachedNote);
+      const id = sorted.some(n => n.id === savedId) ? savedId : sorted[0].id;
+      try {
+        const note = cached ? getOfflineNote(userId, id) : await apiGet('/api/notes/' + id);
+        if (!current() || !openGate.current.isCurrent(selection) || openingRef.current || selectedIdRef.current || !note) return;
+        if (!cached && userId) cacheOfflineNote(userId, note);
+        cachedSelectionRef.current = cached ? note.id : null;
+        setSelected(note);
+      } catch {
+        if (current() && openGate.current.isCurrent(selection) && !openingRef.current && !selectedIdRef.current) {
+          setOpenError({ id, query: '', message: 'Không mở được ghi chú. Hãy thử lại.' });
         }
-      } else toastMsg('Không tải được ghi chú: ' + e.message, 'err');
-    }
-    finally { setNotesLoading(false); }
-  }, [tagFilter, notebookFilter, filter, sort, notes.length, toastMsg, userId]);
+      }
+    };
+    try {
+      const data = await apiGet('/api/notes?' + params.toString());
+      if (!current()) return;
+      const sorted = sortNotes(data, filter === 'recent' ? 'updated' : sort);
+      loadedListKey.current = listKey;
+      setNotes(sorted);
+      if (userId) cacheOfflineData(userId, cacheKey, sorted);
+      void tryAutoOpen(sorted, false);
+    } catch (error: any) {
+      if (!current()) return;
+      const cached = userId ? getOfflineData<Note[]>(userId, cacheKey) : null;
+      if (cached) {
+        const sorted = sortNotes(cached, filter === 'recent' ? 'updated' : sort);
+        loadedListKey.current = listKey;
+        setNotes(sorted); setNotesCached(true);
+        void tryAutoOpen(sorted, true);
+      } else setNotesError('Không tải được ghi chú: ' + (error?.message || 'Lỗi kết nối'));
+    } finally { if (current()) setNotesLoading(false); }
+  }, [tagFilter, notebookFilter, filter, sort, userId, listKey]);
 
   useEffect(() => {
     const sessionEpoch = sessionEpochRef.current;
@@ -294,12 +323,20 @@ export default function App() {
     })();
   }, []);
   useEffect(() => { if (user) { loadAll(); loadTree(); loadTemplates(); } }, [user, loadAll, loadTree, loadTemplates]);
-  useEffect(() => { if (user) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [user, loadNotes]);
+  useEffect(() => { if (userId) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [userId, loadNotes]);
   useEffect(() => { if (userId) setSyncPending(getOfflineDrafts(userId).length); }, [userId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
+    metaGate.current.invalidate();
+    setMetaLoading(false); setMetaError('');
     if (selected) {
+      selectedIdRef.current = selected.id;
       setDraft({ title: selected.title, content: selected.content, tags: selected.tags.join(', ') });
-      setDirty(false); setSaveState('idle'); loadMeta(selected.id);
+      dirtyRef.current = false; setDirty(false); setLastSaved(null);
+      const queued = !!userId && getOfflineDrafts(userId).some(item => item.noteId === selected.id);
+      const serverConfirmed = online && cachedSelectionRef.current !== selected.id;
+      setSaveState(queued ? 'local' : serverConfirmed ? 'saved' : 'idle');
+      setVersions([]); setBacklinks([]); setAttachments([]); setShowVersions(false);
+      loadMeta(selected.id);
       // Local draft backup (offline safety net): if a newer unsynced draft
       // exists for this note, offer to restore it — server stays the source
       // of truth, the backup is only offered, never applied silently.
@@ -310,24 +347,30 @@ export default function App() {
           // Even an older copy may contain unique unsynced edits.
           if (b && (b.content !== selected.content || b.title !== selected.title ||
               b.tags !== selected.tags.join(', '))) {
-            setLocalDraft(b);
-          } else { setLocalDraft(null); if (userId) removeLocalDraft(userId, selected.id); }
-        } else setLocalDraft(null);
-      } catch { setLocalDraft(null); }
-    } else setLocalDraft(null);
-  }, [selected?.id]); // eslint-disable-line
+            setRecovery({ noteId: selected.id, backup: b });
+          } else if (serverConfirmed && !queued && userId && removeLocalDraftIfMatching(userId, selected.id, b) !== 'removed') {
+            setRecovery({ noteId: selected.id, backup: b });
+          } else setRecovery(null);
+        } else setRecovery(null);
+      } catch { setRecovery(null); }
+    } else { selectedIdRef.current = null; setRecovery(null); dirtyRef.current = false; setDirty(false); }
+  }, [selected?.id, userId]); // eslint-disable-line
   useEffect(() => {
     selectedIdRef.current = selected?.id ?? null;
     if (selected) noteRevisions.current.set(selected.id, selected.revision || 1);
   }, [selected?.id, selected?.revision]);
 
   async function loadMeta(id: number) {
-    const sessionEpoch = sessionEpochRef.current;
+    if (selectedIdRef.current !== id) return;
+    const request = metaGate.current.begin(), epoch = sessionEpochRef.current;
+    const current = () => metaGate.current.isCurrent(request) && epoch === sessionEpochRef.current && selectedIdRef.current === id;
+    setMetaLoading(true); setMetaError('');
     try {
       const [v, b, a] = await Promise.all([apiGet(`/api/notes/${id}/versions`), apiGet(`/api/notes/${id}/backlinks`), apiGet(`/api/notes/${id}/attachments`)]);
-      if (sessionEpoch !== sessionEpochRef.current) return;
+      if (!current()) return;
       setVersions(v); setBacklinks(b); setAttachments(a);
-    } catch {}
+    } catch { if (current()) setMetaError('Không tải được lịch sử, liên kết hoặc tệp đính kèm.'); }
+    finally { if (current()) setMetaLoading(false); }
   }
   useEffect(() => {
     const h = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
@@ -336,12 +379,18 @@ export default function App() {
 
   const saveNote = useCallback(async (d = draft): Promise<boolean> => {
     if (!selected) return true;
+    if (localDraft) {
+      setSaveState('backup');
+      toastMsg('Hãy so sánh hoặc xử lý bản nháp đang được bảo vệ trước khi lưu.', 'err');
+      return false;
+    }
     const noteId = selected.id;
     const seq = ++saveSeq.current;
     const version = editVersionRef.current;
     const epoch = sessionEpochRef.current;
     const current = () => epoch === sessionEpochRef.current &&
-      seq === saveSeq.current && selectedIdRef.current === noteId && editVersionRef.current === version;
+      seq === saveSeq.current && selectedIdRef.current === noteId && editVersionRef.current === version &&
+      recoveryRef.current?.noteId !== noteId;
     if (current()) setSaveState('saving');
     const run = async (): Promise<boolean> => {
       if (!current()) return false; // A newer edit superseded this queued save.
@@ -388,19 +437,19 @@ export default function App() {
         }
         if (!current()) return true;
         const queued = !!userId && getOfflineDrafts(userId).some(x => x.noteId === noteId);
-        setSelected(updated); setDirty(false); setSaveState(queued ? 'local' : 'saved');
+        cachedSelectionRef.current = null;
+        setSelected(updated); dirtyRef.current = false; setDirty(false); setSaveState(queued ? 'local' : 'saved');
         setLastSaved(new Date().toLocaleTimeString('vi-VN'));
         const latestBackup = userId ? getLocalDraft(userId, noteId) : null;
         const backupChanged = !!latestBackup &&
           (latestBackup.title !== d.title || latestBackup.content !== d.content || latestBackup.tags !== d.tags);
-        if (userId && !queued && !backupChanged) removeLocalDraftIfMatching(userId, noteId, d);
-        if (backupChanged) {
+        const cleanup = userId && !queued && !backupChanged ? removeLocalDraftIfMatching(userId, noteId, d) : 'removed';
+        if (backupChanged || cleanup !== 'removed') {
+          const remaining = userId ? getLocalDraft(userId, noteId) : null;
           setSaveState('backup');
-          setLocalDraft(latestBackup); // Never hide a different recovery copy.
-          toastMsg('Máy chủ đã lưu, nhưng còn bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi xóa.', 'err');
-        } else {
-          setLocalDraft(null);
-        }
+          setRecovery(remaining ? { noteId, backup: remaining } : null);
+          toastMsg('Máy chủ đã lưu nhưng còn bản nháp dự phòng hoặc không thể kiểm tra việc xóa. Hãy kiểm tra lại.', 'err');
+        } else setRecovery(null);
         loadNotes(); loadAll(); loadTree(); loadMeta(noteId);
         return true;
       } catch (e: any) {
@@ -418,7 +467,7 @@ export default function App() {
     const promise = saveQueue.current.then(run, run);
     saveQueue.current = promise.then(() => undefined, () => undefined);
     return await promise;
-  }, [selected, draft, loadNotes, loadAll, loadTree, toastMsg, userId]);
+  }, [selected, draft, localDraft, loadNotes, loadAll, loadTree, toastMsg, userId]);
 
   const syncOfflineDrafts = useCallback(async () => {
     if (!userId || syncRunning.current || syncConflictBlocked.current || !navigator.onLine) return;
@@ -463,13 +512,14 @@ export default function App() {
           if (removed === 'changed') continue; // A newer draft arrived during the request.
           cacheOfflineNote(userId, updated);
           if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion && !dirtyRef.current) {
-            setSelected(updated); setDirty(false); setSaveState('saved');
+            setSelected(updated); setDraft({ title: updated.title, content: updated.content, tags: updated.tags.join(', ') });
+                dirtyRef.current = false; setDirty(false); setSaveState('saved');
             const clearResult = removeLocalDraftIfMatching(userId, item.noteId, item);
-            if (clearResult === 'changed') {
+            if (clearResult !== 'removed') {
               const backup = getLocalDraft(userId, item.noteId);
-              setLocalDraft(backup); setSaveState('backup');
+              setRecovery(backup ? { noteId: item.noteId, backup } : null); setSaveState('backup');
               toastMsg('Vẫn còn bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi xóa.', 'err');
-            }
+            } else setRecovery(null);
           }
         } catch (error: any) {
           if (sessionEpoch !== sessionEpochRef.current) return;
@@ -485,12 +535,14 @@ export default function App() {
             if (removed === 'removed') {
               cacheOfflineNote(userId, current);
               if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion && !dirtyRef.current) {
-                setSelected(current); setDirty(false); setSaveState('saved');
+                setSelected(current); setDraft({ title: current.title, content: current.content, tags: current.tags.join(', ') });
+                dirtyRef.current = false; setDirty(false); setSaveState('saved');
                 const clearResult = removeLocalDraftIfMatching(userId, item.noteId, item);
-                if (clearResult === 'changed') {
-                  setLocalDraft(getLocalDraft(userId, item.noteId)); setSaveState('backup');
+                if (clearResult !== 'removed') {
+                  const backup = getLocalDraft(userId, item.noteId);
+                  setRecovery(backup ? { noteId: item.noteId, backup } : null); setSaveState('backup');
                   toastMsg('Vẫn còn bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi xóa.', 'err');
-                }
+                } else setRecovery(null);
               }
             }
             continue;
@@ -540,9 +592,10 @@ export default function App() {
 
   // Local draft backup: debounce 500ms after each edit; cleared on success.
   useEffect(() => {
-    if (!dirty || !selected) return;
+    if (!dirty || !selected || localDraft) return;
     clearTimeout(draftBackupTimer.current);
     draftBackupTimer.current = setTimeout(() => {
+      if (recoveryRef.current?.noteId === selected.id || selectedIdRef.current !== selected.id) return;
       try {
         if (userId && !cacheLocalDraft(userId, selected.id, { ...draft, savedAt: Date.now() })) {
           setSaveState('error'); setLastSaved(null);
@@ -550,14 +603,14 @@ export default function App() {
       } catch {}
     }, 500);
     return () => clearTimeout(draftBackupTimer.current);
-  }, [draft, dirty, selected?.id]); // eslint-disable-line
+  }, [draft, dirty, selected?.id, localDraft]); // eslint-disable-line
 
   useEffect(() => {
-    if (!dirty || !selected) return;
+    if (!dirty || !selected || localDraft) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => saveNote(), 1200);
     return () => clearTimeout(saveTimer.current);
-  }, [draft, dirty]); // eslint-disable-line
+  }, [draft, dirty, localDraft]); // eslint-disable-line
 
   // Flush the pending auto-save before leaving the current note (v0.8.1).
   // Switching notes cancels the 1200ms auto-save timer (the effect cleanup
@@ -568,6 +621,10 @@ export default function App() {
   // re-open. Call this in every path that changes `selected`.
   const flushPendingSave = useCallback(async (): Promise<boolean> => {
     if (!selected || !dirty) return true;
+    if (localDraft || recoveryRef.current?.noteId === selected.id) {
+      toastMsg('Còn nội dung đang sửa và bản nháp khác. Hãy tạo bản sao hoặc xử lý nháp trước khi rời ghi chú.', 'err');
+      return false;
+    }
     const editVersion = editVersionRef.current;
     const noteId = selected.id;
     const backedUp = !!userId && cacheLocalDraft(userId, noteId, { ...draft, savedAt: Date.now() });
@@ -584,11 +641,12 @@ export default function App() {
     setSaveState('error');
     toastMsg('Bản nháp chưa được lưu an toàn. Vui lòng giữ trang mở và sao chép nội dung.', 'err');
     return false;
-  }, [selected, dirty, draft, saveNote, userId, toastMsg]);
+  }, [selected, dirty, draft, localDraft, saveNote, userId, toastMsg]);
 
   // Global shortcuts: palette, quick capture, save, focus mode and drawer.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isDialogActive()) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); setPaletteOpen(o => !o); }
       else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); setQuickCaptureOpen(true); }
       else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { if (selected) { e.preventDefault(); saveNote(); } }
@@ -658,6 +716,10 @@ export default function App() {
   // conflict modal visible when another account signs in.
   function clearSessionUi() {
     sessionEpochRef.current++;
+    listGate.current.invalidate(); openGate.current.invalidate(); metaGate.current.invalidate();
+    openingRef.current = false; loadedListKey.current = ''; cachedSelectionRef.current = null;
+    setNotesError(''); setNotesCached(false); setNotesLoading(true);
+    setOpeningNote(null); setOpenError(null); setMetaLoading(false); setMetaError('');
     saveSeq.current++;
     editVersionRef.current++;
     selectedIdRef.current = null;
@@ -665,7 +727,7 @@ export default function App() {
     syncConflictBlocked.current = false;
     clearTimeout(saveTimer.current);
     clearTimeout(draftBackupTimer.current);
-    setSyncConflict(null); setConflictDeferred(false); setLocalDraft(null);
+    setSyncConflict(null); setConflictDeferred(false); setRecovery(null);
     setSyncPending(0); setSyncing(false);
     setSelected(null); setDraft({ title: '', content: '', tags: '' });
     setDirty(false); setSaveState('idle'); setLastSaved(null);
@@ -711,7 +773,7 @@ export default function App() {
         setSyncConflict({ draft: latest, current: syncConflict.current });
       }
       if (hasDivergentLocalBackup(item, backup) && selectedIdRef.current === item.noteId) {
-        setLocalDraft(backup);
+        setRecovery(backup ? { noteId: item.noteId, backup } : null);
       }
       toastMsg('Có chỉnh sửa hoặc bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi quyết định xử lý xung đột.', 'err');
       return false;
@@ -742,8 +804,11 @@ export default function App() {
       setDirty(false);
       dirtyRef.current = false;
       setSaveState(cleanup === 'changed' ? 'backup' : 'saved');
-      if (cleanup === 'changed') setLocalDraft(getLocalDraft(userId, item.noteId));
-      else setLocalDraft(null);
+      if (cleanup === 'changed') {
+        const backup = getLocalDraft(userId, item.noteId);
+        setRecovery(backup ? { noteId: item.noteId, backup } : null);
+      }
+      else setRecovery(null);
     }
     if (cleanup === 'failed') {
       toastMsg('Đã xử lý xung đột trên máy chủ nhưng chưa xóa được bản sao cục bộ. Bản sao vẫn được giữ.', 'err');
@@ -834,21 +899,38 @@ export default function App() {
   }
   // AppFlowy workspace: nested pages, templates, icon/cover.
   async function selectNoteById(id: number, searchQuery = '') {
-    const sessionEpoch = sessionEpochRef.current;
-    if (!(await flushPendingSave())) return;
-    if (sessionEpoch !== sessionEpochRef.current) return;
+    const epoch = sessionEpochRef.current, request = openGate.current.begin();
+    const current = () => epoch === sessionEpochRef.current && openGate.current.isCurrent(request);
+    openingRef.current = true; setOpeningNote(id); setOpenError(null);
     try {
+      // Selecting the current note again should navigate/search, not silently
+      // replace its revision underneath a draft.
+      if (id === selectedIdRef.current) {
+        const query = searchQuery.trim();
+        setSearchTarget(query ? { noteId: id, query, nonce: Date.now() } : null);
+        setSidebarOpen(false);
+        return;
+      }
+      if (!(await flushPendingSave()) || !current()) return;
+      const origin = selectedIdRef.current, version = editVersionRef.current;
       const n = online ? await apiGet(`/api/notes/${id}`) : getOfflineNote(userId, id);
-      if (sessionEpoch !== sessionEpochRef.current) return;
-      if (!n) { toastMsg('Ghi chú này chưa được lưu trên thiết bị. Hãy mở một lần khi có mạng.', 'err'); return; }
-      if (userId) cacheOfflineNote(userId, n);
+      if (!current()) return;
+      if (selectedIdRef.current !== origin || editVersionRef.current !== version) {
+        toastMsg('Ghi chú vừa thay đổi. Hãy thử mở lại để không mất nội dung.', 'err'); return;
+      }
+      if (!n) throw new Error('Ghi chú chưa có trên thiết bị. Hãy mở một lần khi có mạng.');
+      if (online && userId) cacheOfflineNote(userId, n);
+      cachedSelectionRef.current = online ? null : n.id;
       setSelected(n);
       const query = searchQuery.trim();
       setSearchTarget(query ? { noteId: id, query, nonce: Date.now() } : null);
       setSidebarOpen(false);
       try { localStorage.setItem('hn-selected-id', String(id)); } catch {}
+    } catch (error: any) {
+      if (current()) setOpenError({ id, query: searchQuery, message: 'Không mở được ghi chú: ' + (error?.message || 'Lỗi kết nối') });
+    } finally {
+      if (current()) { openingRef.current = false; setOpeningNote(null); }
     }
-    catch (err: any) { toastMsg('Không mở được ghi chú: ' + err.message, 'err'); }
   }
   async function createChildNote(parentId: number) {
     const sessionEpoch = sessionEpochRef.current;
@@ -986,7 +1068,7 @@ export default function App() {
   // not migrated or rewritten.
   // Toggle the Nth task-list item (`- [ ]` <-> `- [x]`) from a preview click.
   function toggleTask(index: number) {
-    if (!selected) return;
+    if (!selected || localDraft) return;
     const lines = draft.content.split('\n');
     let seen = -1;
     for (let i = 0; i < lines.length; i++) {
@@ -999,24 +1081,69 @@ export default function App() {
     setDraft({ ...draft, content: lines.join('\n') });
     markDirty(true);
   }
-  function restoreLocalDraft() {
-    if (!localDraft) return;
-    setDraft({ title: localDraft.title, content: localDraft.content, tags: localDraft.tags });
-    markDirty(true); setLocalDraft(null);
-    toastMsg('Đã khôi phục bản nháp chưa đồng bộ');
-  }
-  function discardLocalDraft() {
-    if (!window.confirm('Bỏ bản nháp dự phòng trên thiết bị? Hành động này không thể hoàn tác.')) return;
-    if (selected && userId && !removeLocalDraft(userId, selected.id)) {
-      toastMsg('Không thể xóa bản nháp dự phòng. Bản nháp vẫn được giữ.', 'err');
-      return;
+  function reviewedRecovery(): LocalDraftBackup | null {
+    if (!selected || !localDraft || !userId) return null;
+    const latest = getLocalDraft(userId, selected.id);
+    if (!recoveryMatches(localDraft, latest)) {
+      if (latest) setRecovery({ noteId: selected.id, backup: latest });
+      toastMsg('Bản nháp đã thay đổi hoặc không đọc được. Hãy kiểm tra lại trước khi quyết định.', 'err');
+      return null;
     }
-    setLocalDraft(null);
+    return latest;
+  }
+  function restoreLocalDraft(): boolean {
+    const latest = reviewedRecovery();
+    if (!latest || !localDraft) return false;
+    if (!canReadOfflineDraftQueue(userId) ||
+        getOfflineDrafts(userId).some(item => item.noteId === selected?.id && !sameDraftContent(item, latest))) {
+      toastMsg('Còn bản offline khác nội dung. Hãy tạo bản sao của nháp, rồi xử lý bản sao cục bộ để giữ cả hai bản.', 'err');
+      return false;
+    }
+    if (!canRestoreRecovery(localDraft, latest, draft, dirtyRef.current)) {
+      toastMsg('Editor có nội dung chưa lưu khác bản nháp. Hãy tạo bản sao nháp trước.', 'err');
+      return false;
+    }
+    clearTimeout(saveTimer.current); clearTimeout(draftBackupTimer.current);
+    setDraft({ title: latest.title, content: latest.content, tags: latest.tags });
+    markDirty(true); setRecovery(null);
+    toastMsg('Đã đưa bản nháp vào editor; đang chờ lưu');
+    return true;
+  }
+  function discardLocalDraft(): boolean {
+    if (!selected || !userId || !localDraft) return false;
+    if (!window.confirm('Bỏ bản nháp dự phòng trên thiết bị? Hàng đợi offline (nếu có) vẫn được giữ. Hành động này không thể hoàn tác.')) return false;
+    const latest = reviewedRecovery();
+    if (!latest || removeLocalDraftIfMatching(userId, selected.id, latest) !== 'removed') {
+      toastMsg('Không thể xóa đúng bản nháp đã xem. Bản nháp vẫn được giữ.', 'err');
+      return false;
+    }
+    setRecovery(null);
+    if (!dirtyRef.current) setSaveState('idle');
+    return true;
+  }
+  async function copyLocalDraft(): Promise<boolean> {
+    if (!online || !selected || recoveryCopyBusy.current) return false;
+    const latest = reviewedRecovery();
+    if (!latest) return false;
+    const epoch = sessionEpochRef.current;
+    recoveryCopyBusy.current = true;
+    try {
+      await apiPost('/api/notes', { title: (latest.title || 'Ghi chú') + ' (bản nháp)', content: latest.content,
+        tags: latest.tags.split(',').map(tag => tag.trim()).filter(Boolean), notebook_id: selected.notebook_id });
+      if (epoch !== sessionEpochRef.current) return false;
+      toastMsg('Đã tạo ghi chú bản sao; bản nháp gốc vẫn được giữ');
+      void loadNotes(); void loadAll(); void loadTree();
+      return true;
+    } catch (error: any) {
+      if (epoch === sessionEpochRef.current) toastMsg('Không tạo được bản sao: ' + error.message, 'err');
+      return false;
+    } finally { recoveryCopyBusy.current = false; }
   }
   // AI result insertion: the AI panel never writes to a note by itself —
   // the user chooses append (default) or replace (rewrite/spellcheck).
   function insertAIResult(text: string, mode: 'append' | 'replace') {
     if (!selected) { toastMsg('Hãy mở một ghi chú trước', 'err'); return; }
+    if (localDraft) { toastMsg('Hãy xử lý bản nháp được bảo vệ trước khi chèn nội dung.', 'err'); return; }
     const content = mode === 'replace' ? text : (draft.content ? draft.content.replace(/\s+$/, '') + '\n\n' + text : text);
     setDraft({ ...draft, content });
     markDirty(true);
@@ -1098,6 +1225,12 @@ export default function App() {
             </MenuPopover>
           </>}
       </header>
+      {openingNote !== null && <div role="status" className="shrink-0 px-3 py-2 text-xs text-muted bg-surface border-b border-line">Đang mở ghi chú…</div>}
+      {openError && <div role="alert" className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 bg-dangersoft text-danger text-xs">
+        <span className="flex-1">{openError.message}</span>
+        <button type="button" className="underline min-h-[32px]" onClick={() => void selectNoteById(openError.id, openError.query)}>Thử lại</button>
+        <button type="button" className="min-h-[32px]" onClick={() => setOpenError(null)}>Đóng</button>
+      </div>}
 
       <div className="flex-1 flex overflow-hidden">
         {!focusMode && (
@@ -1133,7 +1266,7 @@ export default function App() {
             <div className={selected ? 'hidden xl:contents' : 'contents'}>
               <NoteList notes={notes} notebooks={notebooks} notebookFilter={notebookFilter}
                 onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); }}
-                loading={notesLoading} selectedId={selected?.id ?? null} width={noteListWidth}
+                loading={notesLoading || (loadedListKey.current !== listKey && !notesError)} error={notesError} cached={notesCached} onRetry={() => void loadNotes()} selectedId={selected?.id ?? null} width={noteListWidth}
                 onSelect={n => { selectNoteById(n.id); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
                 onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
                 onTrash={n => trashNote(n)} onCollapse={() => setNoteListCollapsed(true)} />
@@ -1164,9 +1297,10 @@ export default function App() {
             onTogglePin={() => selected && toggleNoteFlag(selected, 'is_pinned')}
             onTrash={async () => { if (!selected || !(await flushPendingSave())) return; await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); try { localStorage.removeItem('hn-selected-id'); } catch {} setSelected(null); loadNotes(); loadTree(); }}
             onRestore={async () => { if (!selected || !(await flushPendingSave())) return; await apiPost(`/api/notes/${selected.id}/restore`, {}); toastMsg('Đã khôi phục'); loadNotes(); loadTree(); setSelected(null); }}
-            onRequestDelete={() => setConfirm({ type: 'delete-note' })}
+            onRequestDelete={() => { if (selected) setConfirm({ type: 'delete-note', noteId: selected.id }); }}
             view={view} setView={setView} focusMode={focusMode} onToggleFocus={() => setFocusMode(f => !f)} dark={dark}
-            versions={versions} backlinks={backlinks} attachments={attachments} showVersions={showVersions} setShowVersions={setShowVersions}
+            versions={versions} backlinks={backlinks} attachments={attachments} metaLoading={metaLoading} metaError={metaError}
+            onRetryMeta={() => { if (selected) void loadMeta(selected.id); }} showVersions={showVersions} setShowVersions={setShowVersions}
             onRestoreVersion={async vid => {
               if (!selected) return false;
               const noteId = selected.id;
@@ -1200,8 +1334,8 @@ export default function App() {
             }}
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
-            onSelectNote={async n => { if (n) selectNoteById(n.id); else { if (!(await flushPendingSave())) return; setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
-            localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
+            onSelectNote={async n => { if (n) selectNoteById(n.id); else { openGate.current.invalidate(); openingRef.current = false; setOpeningNote(null); setOpenError(null); if (!(await flushPendingSave())) return; setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
+            localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onCopyLocalDraft={copyLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
             searchRequest={searchTarget?.noteId === selected?.id ? searchTarget : null} onClearSearch={() => setSearchTarget(null)}
@@ -1294,7 +1428,21 @@ export default function App() {
           {selected && treeNotes.some(t => t.parent_note_id === selected.id) && <> Các trang con của nó cũng sẽ bị xóa vĩnh viễn cùng lúc.</>}</>}
         confirmLabel="Xóa vĩnh viễn" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { if (!selected || !(await flushPendingSave())) return; await apiDel(`/api/notes/${selected.id}`); setConfirm(null); try { localStorage.removeItem('hn-selected-id'); } catch {} loadNotes(); loadTree(); setSelected(null); toastMsg('Đã xóa vĩnh viễn'); }} />
+        onConfirm={async () => {
+          if (!selected || confirm?.type !== 'delete-note' || selected.id !== confirm.noteId) { setConfirm(null); return; }
+          const id = confirm.noteId, epoch = sessionEpochRef.current;
+          if (!(await flushPendingSave()) || epoch !== sessionEpochRef.current || selectedIdRef.current !== id) return;
+          if (!canReadOfflineDraftQueue(userId) || getLocalDraft(userId, id) || getOfflineDrafts(userId).some(item => item.noteId === id)) {
+            setConfirm(null); toastMsg('Ghi chú còn bản nháp. Hãy xử lý trước khi xóa vĩnh viễn.', 'err'); return;
+          }
+          try {
+            await apiDel(`/api/notes/${id}`);
+            if (epoch !== sessionEpochRef.current) return;
+            setConfirm(null);
+            if (selectedIdRef.current === id) { try { localStorage.removeItem('hn-selected-id'); } catch {} setSelected(null); }
+            void loadNotes(); void loadTree(); toastMsg('Đã xóa vĩnh viễn');
+          } catch (err: any) { if (epoch === sessionEpochRef.current) toastMsg('Không xóa được ghi chú: ' + err.message, 'err'); }
+        }} />
       <ConfirmDialog open={confirm?.type === 'delete-notebook'} title="Xóa notebook?"
         body={<>Notebook “{confirm && confirm.type === 'delete-notebook' ? confirm.nb.title : ''}” sẽ bị xóa. Các ghi chú trong đó chuyển về “Không notebook”, notebook con chuyển về gốc. Hành động này không thể hoàn tác.</>}
         confirmLabel="Xóa notebook" danger

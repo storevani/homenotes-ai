@@ -29,10 +29,11 @@ function themeFor(dark: boolean) {
   });
 }
 
-const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void; visible?: boolean }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort, visible = true }, ref) {
+const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void; visible?: boolean; readOnly?: boolean }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort, visible = true, readOnly = false }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeComp = useRef(new Compartment());
+  const readOnlyComp = useRef(new Compartment());
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
   // Last doc string the editor itself produced (or was synced to). The
   // external-value effect must only react to changes that did NOT come
@@ -51,6 +52,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
           closeBrackets(),
           EditorView.lineWrapping,
           themeComp.current.of(themeFor(dark)),
+          readOnlyComp.current.of([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]),
           EditorView.updateListener.of(u => {
             if (u.docChanged) {
               const doc = u.state.doc.toString();
@@ -58,7 +60,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
               if (!u.transactions.some(t => t.annotation(externalValue))) onChangeRef.current(doc);
             }
           }),
-          keymap.of([{ key: 'Tab', run: (v) => { v.dispatch(v.state.replaceSelection('  ')); return true; } }]),
+          keymap.of([{ key: 'Tab', run: (v) => { if (v.state.readOnly) return false; v.dispatch(v.state.replaceSelection('  ')); return true; } }]),
         ],
       }),
       parent: hostRef.current,
@@ -96,6 +98,9 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
   useEffect(() => {
     viewRef.current?.dispatch({ effects: themeComp.current.reconfigure(themeFor(dark)) });
   }, [dark]);
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: readOnlyComp.current.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]) });
+  }, [readOnly]);
 
   // Virtual keyboard (mobile): when the visual viewport shrinks, scroll
   // the cursor back into view. The viewport meta already has
@@ -144,13 +149,13 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
     hasFocus: () => !!viewRef.current?.hasFocus,
     focus: () => { const v = viewRef.current; if (!v) return; v.focus(); scrollCursorIntoView(v); },
     insertAtCursor: (text: string) => {
-      const v = viewRef.current; if (!v) return;
+      const v = viewRef.current; if (!v || v.state.readOnly) return;
       const { from, to } = v.state.selection.main;
       v.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } });
       v.focus(); scrollCursorIntoView(v);
     },
     wrapSelection: (before: string, after = before, placeholder = '') => {
-      const v = viewRef.current; if (!v) return;
+      const v = viewRef.current; if (!v || v.state.readOnly) return;
       const { from, to } = v.state.selection.main;
       if (from === to) {
         const ins = before + placeholder + after;
@@ -162,7 +167,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
       v.focus(); scrollCursorIntoView(v);
     },
     prefixLines: (fn: (line: string, i: number) => string) => {
-      const v = viewRef.current; if (!v) return;
+      const v = viewRef.current; if (!v || v.state.readOnly) return;
       const doc = v.state.doc;
       const { from, to } = v.state.selection.main;
       const startLine = doc.lineAt(from).number;
@@ -176,7 +181,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
       v.focus(); scrollCursorIntoView(v);
     },
     wrapBlock: (before: string, after: string) => {
-      const v = viewRef.current; if (!v) return;
+      const v = viewRef.current; if (!v || v.state.readOnly) return;
       const { from, to } = v.state.selection.main;
       const sel = v.state.doc.sliceString(from, to);
       const ins = sel ? `${before}\n${sel}\n${after}` : `${before}\n\n${after}`;

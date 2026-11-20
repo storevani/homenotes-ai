@@ -18,11 +18,12 @@ import { connectScrollSync, type ScrollPort } from '../lib/scrollSync';
 
 const MarkdownPreview = lazy(() => import('./MarkdownPreview'));
 const VersionDiffModal = lazy(() => import('./VersionDiffModal'));
+const DraftRecoveryModal = lazy(() => import('./DraftRecoveryModal'));
 
 export default function EditorPane({ note, draft, setDraft, setDirty, dirty, saveState, lastSaved, onSave, notebooks,
   onChangeNotebook, onToggleFav, onTogglePin, onTrash, onRestore, onRequestDelete, view, setView,
-  focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
-  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI,
+  focusMode, onToggleFocus, dark, versions, backlinks, attachments, metaLoading, metaError, onRetryMeta, showVersions, setShowVersions,
+  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onCopyLocalDraft, onToggleTask, onOpenAI,
   ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate,
   searchRequest, onClearSearch, syncPending }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
@@ -30,11 +31,12 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
   onTrash: () => void; onRestore: () => void; onRequestDelete: () => void; view: ViewMode; setView: (v: ViewMode) => void;
   focusMode: boolean; onToggleFocus: () => void; dark: boolean; versions: NoteVersion[]; backlinks: any[]; attachments: any[];
+  metaLoading: boolean; metaError: string; onRetryMeta: () => void;
   showVersions: boolean; setShowVersions: (b: boolean) => void; onRestoreVersion: (vid: number) => Promise<boolean>;
   onUploadAttachment: (f: File) => Promise<any>; onDeleteAttachment: (id: number) => void; onSelectNote: (n: any) => void;
   onCreateNote: () => void; online: boolean;
   localDraft: { title: string; content: string; tags: string; savedAt: number } | null;
-  onRestoreLocalDraft: () => void; onDiscardLocalDraft: () => void; onToggleTask: (index: number) => void; onOpenAI: () => void;
+  onRestoreLocalDraft: () => boolean; onDiscardLocalDraft: () => boolean; onCopyLocalDraft: () => Promise<boolean>; onToggleTask: (index: number) => void; onOpenAI: () => void;
   ancestors: Ancestor[]; onChangeIcon: (icon: string | null) => void;
   onSetCover: (f: File) => void; onClearCover: () => void; onSaveAsTemplate: () => void;
   searchRequest: { query: string; nonce: number } | null; onClearSearch: () => void;
@@ -45,6 +47,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const [previewPort, setPreviewPort] = useState<ScrollPort | null>(null);
   const [scrollSync, setScrollSync] = useState(() => { try { return localStorage.getItem('hn-scroll-sync') !== 'off'; } catch { return true; } });
   const [metadataOpen, setMetadataOpen] = useState(false);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -58,7 +61,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
     window.addEventListener('resize', h); return () => window.removeEventListener('resize', h);
   }, []);
   useEffect(() => {
-    setDiffVersion(null); setMenuOpen(false); setIconPickerOpen(false);
+    setDiffVersion(null); setMenuOpen(false); setIconPickerOpen(false); setRecoveryOpen(false);
   }, [note?.id]);
   useEffect(() => {
     if (!note || view !== 'split' || !isDesktop || !scrollSync || !editorPort || !previewPort) return;
@@ -67,12 +70,12 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   // Ctrl+B / Ctrl+I inside the editor pane.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (!note || !editorRef.current?.hasFocus() || e.defaultPrevented) return;
+      if (!note || localDraft || !editorRef.current?.hasFocus() || e.defaultPrevented) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'b' || e.key === 'B')) { e.preventDefault(); applyToolbarAction(editorRef.current, 'bold'); }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'i' || e.key === 'I')) { e.preventDefault(); applyToolbarAction(editorRef.current, 'italic'); }
     };
     window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
-  }, [note]);
+  }, [note, localDraft]);
 
   if (!note) {
     return (
@@ -91,7 +94,9 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   // A legacy desktop 'split' preference falls back to edit on mobile.
   const showEditor = view !== 'preview';
   const showPreview = view === 'preview' || (view === 'split' && isDesktop);
-  const savePill = saveState === 'error'
+  const savePill = localDraft ?
+    <button type="button" onClick={() => setRecoveryOpen(true)} className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><AlertTriangle size={13} /> Có bản nháp cần xử lý</button>
+    : saveState === 'error'
     ? <button type="button" onClick={onSave} className="inline-flex items-center gap-1.5 text-xs text-danger font-medium"><AlertTriangle size={13} /> Chưa lưu an toàn — Thử lại</button>
     : saveState === 'backup'
       ? <button type="button" onClick={onSave} className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Chỉ có bản sao dự phòng · Thử đồng bộ lại</button>
@@ -104,10 +109,11 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
           : saveState === 'saved'
             ? <span className="inline-flex items-center gap-1.5 text-xs text-success"><Check size={13} /> Đã lưu lên máy chủ{lastSaved ? ' · ' + lastSaved : ''}</span>
             : !online
-              ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến · chưa lưu</span>
-              : <span className="text-xs text-muted">Chưa lưu…</span>;
+              ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến · bản đã mở</span>
+              : <span className="text-xs text-muted">Không có thay đổi</span>;
 
   const handleFiles = async (files: FileList | File[]) => {
+    if (localDraft) return;
     for (const f of Array.from(files)) {
       const att = await onUploadAttachment(f);
       if (!att) continue;
@@ -162,7 +168,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
               <IconPicker value={note.icon} onChange={icon => { onChangeIcon(icon); }} onClose={() => setIconPickerOpen(false)} />
             </MenuPopover>
           </div>
-          <input value={draft.title} onChange={e => { setDraft({ ...draft, title: e.target.value }); setDirty(true); }}
+          <input value={draft.title} readOnly={!!localDraft} onChange={e => { setDraft({ ...draft, title: e.target.value }); setDirty(true); }}
             className="flex-1 min-w-0 bg-transparent outline-none font-bold tracking-tight text-xl sm:text-2xl placeholder:text-faint" placeholder="Tiêu đề ghi chú…" aria-label="Tiêu đề ghi chú" />
           <IconButton className="max-sm:hidden" title={note.is_favorite ? 'Bỏ yêu thích' : 'Yêu thích'} onClick={onToggleFav} active={note.is_favorite}><Star size={17} className={note.is_favorite ? 'fill-amber-500 text-amber-500' : ''} /></IconButton>
           <IconButton className="max-sm:hidden" title={note.is_pinned ? 'Bỏ ghim' : 'Ghim'} onClick={onTogglePin} active={note.is_pinned}><Pin size={17} className={note.is_pinned ? 'text-accent' : ''} /></IconButton>
@@ -198,7 +204,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
             className="min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm focus:border-accent focus:outline-none max-w-[180px]">
             <option value="">Không notebook</option>{notebooks.map(nb => <option key={nb.id} value={nb.id}>{nb.title}</option>)}
           </select>
-          <input value={draft.tags} onChange={e => { setDraft({ ...draft, tags: e.target.value }); setDirty(true); }} placeholder="Tags, cách nhau bằng dấu phẩy"
+          <input value={draft.tags} readOnly={!!localDraft} onChange={e => { setDraft({ ...draft, tags: e.target.value }); setDirty(true); }} placeholder="Tags, cách nhau bằng dấu phẩy"
             className="flex-1 min-w-[140px] min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm placeholder:text-faint focus:border-accent focus:outline-none" aria-label="Tags" />
           </div>
           <SegmentedControl value={!isDesktop && view === 'split' ? 'edit' : view}
@@ -216,16 +222,15 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       </div>
 
       {/* One Markdown toolbar for the active CodeMirror editor. */}
-      {showEditor && <MarkdownToolbar editorRef={editorRef} onPickImage={() => fileRef.current?.click()} />}
+      {showEditor && !localDraft && <MarkdownToolbar editorRef={editorRef} onPickImage={() => fileRef.current?.click()} />}
       <input ref={fileRef} type="file" className="hidden" accept="image/*,.pdf,.txt,.md" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} />
 
       {/* Local draft restore (offline/interrupted-edit safety net) */}
       {localDraft && (
         <div className="shrink-0 flex items-center gap-2 flex-wrap px-3 sm:px-5 py-2 bg-warningsoft text-sm border-b border-line">
           <AlertTriangle size={15} className="text-warning shrink-0" />
-          <span className="flex-1 min-w-[180px]">Có bản nháp chưa đồng bộ lên server (lưu lúc {new Date(localDraft.savedAt).toLocaleTimeString('vi-VN')}). Server vẫn giữ bản mới nhất của nó.</span>
-          <button type="button" onClick={onRestoreLocalDraft} className="min-h-[32px] px-3 rounded-lg bg-accent text-white text-xs font-medium">Khôi phục nháp</button>
-          <button type="button" onClick={onDiscardLocalDraft} className="min-h-[32px] px-3 rounded-lg bg-surface border border-line text-xs font-medium">Bỏ qua</button>
+          <span className="flex-1 min-w-[150px]">Có bản nháp lưu lúc {new Date(localDraft.savedAt).toLocaleTimeString('vi-VN')}. Tạm khóa chỉnh sửa ghi chú này để không ghi đè nháp.</span>
+          <button type="button" onClick={() => setRecoveryOpen(true)} className="min-h-[36px] px-3 rounded-lg bg-accent text-white text-xs font-medium">So sánh và xử lý</button>
         </div>
       )}
 
@@ -245,14 +250,14 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
         <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode && view !== 'split' ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
           <div className={`${!showEditor ? 'hidden' : view === 'split' && isDesktop ? 'flex w-1/2 border-r border-line' : 'flex flex-1'} h-full min-w-0 flex-col overflow-hidden`}>
-            <Editor ref={editorRef} visible={showEditor} onScrollPort={setEditorPort} value={draft.content} dark={dark} searchRequest={searchRequest}
+            <Editor ref={editorRef} readOnly={!!localDraft} visible={showEditor} onScrollPort={setEditorPort} value={draft.content} dark={dark} searchRequest={searchRequest}
               onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
           </div>
           {showPreview && (
             <div className={`${view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
               <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted">Đang dựng bản xem trước…</div>}>
                 <MarkdownPreview markdown={draft.content} onScrollPort={setPreviewPort} dark={dark} attachments={attachments} searchRequest={searchRequest}
-                  onToggleTask={onToggleTask} />
+                  onToggleTask={localDraft ? undefined : onToggleTask} />
               </Suspense>
               {backlinks.length > 0 && (
                 <div className="border-t border-line bg-surface px-5 py-3 shrink-0">
@@ -265,6 +270,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
         </div>
       </div>
 
+      {(metaLoading || metaError) && <div role={metaError ? 'alert' : 'status'} className="shrink-0 px-3 py-1.5 border-t border-line text-xs text-muted">
+        {metaError || 'Đang tải lịch sử, liên kết và tệp đính kèm…'}
+        {metaError && <button type="button" className="ml-2 underline min-h-[28px]" onClick={onRetryMeta}>Thử lại</button>}
+      </div>}
       {/* Footer */}
       <div className="border-t border-line bg-surface px-3 sm:px-5 py-2 hn-safe-bottom flex items-center gap-3 flex-wrap text-xs text-muted shrink-0">
         <span>{counts.words} từ · {counts.chars} ký tự</span>
@@ -283,7 +292,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       {showVersions && (
         <div className="max-h-48 overflow-auto border-t border-line bg-sidebar p-3 text-sm shrink-0">
           <p className="font-semibold mb-1">Version history — snapshot lưu khi nội dung/tiêu đề thay đổi:</p>
-          {versions.length === 0 && <p className="text-muted">Chưa có phiên bản cũ.</p>}
+          {!metaLoading && !metaError && versions.length === 0 && <p className="text-muted">Chưa có phiên bản cũ.</p>}
           {versions.map((v) => (
             <div key={v.id} className="flex justify-between gap-2 py-1.5 border-b border-line">
               <span className="truncate">{v.title} — {fmtDateTime(v.created_at)}</span>
@@ -292,6 +301,11 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
           ))}
         </div>
       )}
+      {recoveryOpen && localDraft && <Suspense fallback={null}><DraftRecoveryModal
+        key={note.id + ':' + localDraft.savedAt} backup={localDraft}
+        original={{ title: note.title, content: note.content, tags: note.tags.join(', '), savedAt: fmtDateTime(note.updated_at) }}
+        originalLabel="Bản ghi chú đã mở (lần tải gần nhất)"
+        online={online} onClose={() => setRecoveryOpen(false)} onRestore={onRestoreLocalDraft} onDiscard={onDiscardLocalDraft} onCopy={onCopyLocalDraft} /></Suspense>}
       <Suspense fallback={null}><VersionDiffModal version={diffVersion} currentTitle={draft.title} currentContent={draft.content} onClose={() => setDiffVersion(null)} onRestore={async id => {
         const success = await onRestoreVersion(id);
         if (success) setDiffVersion(null);

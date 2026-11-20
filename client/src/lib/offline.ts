@@ -163,7 +163,7 @@ export function sameDraftContent(
 }
 
 export function removeLocalDraftIfMatching(
-  userId: number, noteId: number, expected: Pick<LocalDraftBackup, 'title' | 'content' | 'tags'>,
+  userId: number, noteId: number, expected: Pick<LocalDraftBackup, 'title' | 'content' | 'tags'> & Partial<Pick<LocalDraftBackup, 'savedAt'>>,
 ): QueueRemoval {
   try {
     const key = localDraftKey(userId, noteId);
@@ -172,7 +172,8 @@ export function removeLocalDraftIfMatching(
     const current: unknown = JSON.parse(raw);
     if (!current || typeof current !== 'object' || !('content' in current) ||
         !('title' in current) || !('tags' in current)) return 'failed';
-    if (!sameDraftContent(current as LocalDraftBackup, expected)) return 'changed';
+    if (!sameDraftContent(current as LocalDraftBackup, expected) ||
+        (expected.savedAt !== undefined && (current as LocalDraftBackup).savedAt !== expected.savedAt)) return 'changed';
     localStorage.removeItem(key);
     return localStorage.getItem(key) === null ? 'removed' : 'failed';
   } catch { return 'failed'; }

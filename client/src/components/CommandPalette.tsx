@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, Plus, FileText, Folder, Sun, Moon, Monitor, Shield, Trash2, Star, Pin, Clock, X, PenLine, ListChecks } from 'lucide-react';
 import { apiGet } from '../lib/api';
+import { useDialogFocus } from '../lib/dialogFocus';
 import type { Note, Notebook } from '../lib/types';
 import { plainPreview } from '../lib/types';
 
@@ -19,6 +20,10 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
   const [idx, setIdx] = useState(0);
   const [retry, setRetry] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(open, dialogRef, onClose);
+  useEffect(() => { resultsRef.current?.querySelector<HTMLElement>('[data-active-result="true"]')?.scrollIntoView?.({ block: 'nearest' }); }, [idx, results, q]);
 
   useEffect(() => { if (open) { setQ(''); setResults([]); setSearching(false); setSearchError(false); setIdx(0); inputRef.current?.focus(); } }, [open ]);
   useEffect(() => {
@@ -83,7 +88,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/45 anim-fade-in" onClick={onClose} role="dialog" aria-modal="true" aria-label="Command Palette">
+    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/45 anim-fade-in" onClick={onClose} role="dialog" aria-modal="true" aria-label="Command Palette" ref={dialogRef} tabIndex={-1}>
       <div className="w-full max-w-xl bg-surface rounded-2xl shadow-[var(--hn-shadow)] overflow-hidden anim-scale-in" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 border-b border-line">
           <Search size={18} className="text-muted shrink-0" />
@@ -93,11 +98,11 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
               if (e.key === 'ArrowDown') { e.preventDefault(); setIdx(i => Math.max(0, Math.min(i + 1, all.length - 1))); }
               if (e.key === 'ArrowUp') { e.preventDefault(); setIdx(i => Math.max(i - 1, 0)); }
               if (e.key === 'Enter' && all[safeIdx]) { e.preventDefault(); all[safeIdx].run(); }
-              if (e.key === 'Escape') onClose();
+              if (e.key === 'Escape') e.preventDefault();
             }} />
           <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><X size={16} /></button>
         </div>
-        <div className="max-h-[55vh] overflow-y-auto p-2" aria-live="polite">
+        <div ref={resultsRef} className="max-h-[55dvh] overflow-y-auto p-2" aria-live="polite">
           {searchError && <div className="text-sm text-danger px-3 py-2 text-center" role="alert">Không tìm kiếm được. <button type="button" className="underline" onClick={() => setRetry(n => n + 1)}>Thử lại</button></div>}
           {searching && <p className="text-xs text-muted px-3 py-2" role="status">Đang tìm kiếm…</p>}
           {!searchError && !searching && all.length === 0 ? (
@@ -105,7 +110,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
           ) : all.map((it, i) => (
             <div key={it.id}>
             {(i === 0 || all[i - 1].kind !== it.kind) && <p className="text-xs text-muted px-3 pt-3 pb-1 font-medium">{it.kind === 'note' ? 'Ghi chú' : it.kind === 'notebook' ? 'Notebook' : 'Lệnh'}</p>}
-            <button type="button" onMouseEnter={() => setIdx(i)} onClick={() => it.run()}
+            <button type="button" data-active-result={i === safeIdx} onMouseEnter={() => setIdx(i)} onClick={() => it.run()}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-left text-sm ${i === safeIdx ? 'bg-selected text-accentink' : 'hover:bg-hover'}`}>
               {iconFor(it)}
               <span className="flex-1 min-w-0">

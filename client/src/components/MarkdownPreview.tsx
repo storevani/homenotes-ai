@@ -62,8 +62,11 @@ export default function MarkdownPreview({ markdown, dark, attachments = [], onTo
     // disabled). Clicking toggles the Nth `- [ ]` / `- [x]` line in source.
     const boxes = Array.from(el.querySelectorAll<HTMLInputElement>('li > input[type="checkbox"], .task-list-item > input[type="checkbox"]'));
     boxes.forEach((cb, i) => {
-      cb.removeAttribute('disabled');
-      cb.addEventListener('change', () => onToggleTaskRef.current?.(i));
+      cb.disabled = !onToggleTaskRef.current;
+      cb.addEventListener('change', () => {
+        if (onToggleTaskRef.current) onToggleTaskRef.current(i);
+        else cb.checked = !cb.checked;
+      });
     });
     // Non-image attachments: replace the plain link with an attachment card
     // (icon, name, size, download). Image embeds are left as <img>.
@@ -138,6 +141,9 @@ export default function MarkdownPreview({ markdown, dark, attachments = [], onTo
     }, 50);
     return () => clearTimeout(t);
   }, [html, dark]);
+  useEffect(() => {
+    ref.current?.querySelectorAll<HTMLInputElement>('li > input[type="checkbox"], .task-list-item > input[type="checkbox"]').forEach(cb => { cb.disabled = !onToggleTask; });
+  }, [html, onToggleTask]);
 
   useEffect(() => {
     const root = ref.current;
