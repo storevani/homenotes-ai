@@ -108,7 +108,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
           : saveState === 'saved'
             ? <span className="inline-flex items-center gap-1.5 text-xs text-success"><Check size={13} /> Đã lưu lên máy chủ{lastSaved ? ' · ' + lastSaved : ''}</span>
             : !online
-              ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến · bản lưu thiết bị</span>
+              ? <span className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><WifiOff size={13} /> Ngoại tuyến · bản đã mở</span>
               : <span className="text-xs text-muted">Không có thay đổi</span>;
 
   const handleFiles = async (files: FileList | File[]) => {
@@ -299,7 +299,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       {recoveryOpen && localDraft && <Suspense fallback={null}><DraftRecoveryModal
         key={note.id + ':' + localDraft.savedAt} backup={localDraft}
         original={{ title: note.title, content: note.content, tags: note.tags.join(', '), savedAt: fmtDateTime(note.updated_at) }}
-        originalLabel={online && !syncPending ? 'Bản máy chủ lần tải gần nhất' : 'Bản ghi chú lưu trên thiết bị'}
+        originalLabel="Bản ghi chú đã mở (lần tải gần nhất)"
         online={online} onClose={() => setRecoveryOpen(false)} onRestore={onRestoreLocalDraft} onDiscard={onDiscardLocalDraft} onCopy={onCopyLocalDraft} /></Suspense>}
       <Suspense fallback={null}><VersionDiffModal version={diffVersion} currentTitle={draft.title} currentContent={draft.content} onClose={() => setDiffVersion(null)} onRestore={async id => {
         const success = await onRestoreVersion(id);

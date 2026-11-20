@@ -1,5 +1,5 @@
 import { submitQuickCaptureSafely } from './lib/uxSafety';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor, TaskItem, NoteVersion } from './lib/types';
 import { sortNotes } from './lib/types';
@@ -118,7 +118,11 @@ export default function App() {
   const [renameNb, setRenameNb] = useState<{ nb: Notebook; title: string } | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
-  const [recovery, setRecovery] = useState<{ noteId: number; backup: LocalDraftBackup } | null>(null);
+  const [recovery, setRecoveryState] = useState<{ noteId: number; backup: LocalDraftBackup } | null>(null);
+  const recoveryRef = useRef<typeof recovery>(null);
+  const setRecovery = useCallback((value: typeof recovery) => {
+    recoveryRef.current = value; setRecoveryState(value);
+  }, []);
   const localDraft = selected && recovery?.noteId === selected.id ? recovery.backup : null;
   const recoveryCopyBusy = useRef(false);
   const [syncConflict, setSyncConflict] = useState<SyncConflict | null>(null);
@@ -299,10 +303,15 @@ export default function App() {
   useEffect(() => { if (user) { loadAll(); loadTree(); loadTemplates(); } }, [user, loadAll, loadTree, loadTemplates]);
   useEffect(() => { if (user) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [user, loadNotes]);
   useEffect(() => { if (userId) setSyncPending(getOfflineDrafts(userId).length); }, [userId]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (selected) {
+      selectedIdRef.current = selected.id;
       setDraft({ title: selected.title, content: selected.content, tags: selected.tags.join(', ') });
-      setDirty(false); setSaveState('idle'); loadMeta(selected.id);
+      dirtyRef.current = false; setDirty(false); setLastSaved(null);
+      const queued = !!userId && getOfflineDrafts(userId).some(item => item.noteId === selected.id);
+      setSaveState(queued ? 'local' : online ? 'saved' : 'idle');
+      setVersions([]); setBacklinks([]); setAttachments([]); setShowVersions(false);
+      loadMeta(selected.id);
       // Local draft backup (offline safety net): if a newer unsynced draft
       // exists for this note, offer to restore it — server stays the source
       // of truth, the backup is only offered, never applied silently.
@@ -314,11 +323,13 @@ export default function App() {
           if (b && (b.content !== selected.content || b.title !== selected.title ||
               b.tags !== selected.tags.join(', '))) {
             setRecovery({ noteId: selected.id, backup: b });
-          } else { setRecovery(null); // Opening a note never deletes a recovery copy. }
+          } else if (online && !queued && userId && removeLocalDraftIfMatching(userId, selected.id, b) !== 'removed') {
+            setRecovery({ noteId: selected.id, backup: b });
+          } else setRecovery(null);
         } else setRecovery(null);
       } catch { setRecovery(null); }
-    } else setRecovery(null);
-  }, [selected?.id]); // eslint-disable-line
+    } else { selectedIdRef.current = null; setRecovery(null); dirtyRef.current = false; setDirty(false); }
+  }, [selected?.id, userId]); // eslint-disable-line
   useEffect(() => {
     selectedIdRef.current = selected?.id ?? null;
     if (selected) noteRevisions.current.set(selected.id, selected.revision || 1);
@@ -349,7 +360,8 @@ export default function App() {
     const version = editVersionRef.current;
     const epoch = sessionEpochRef.current;
     const current = () => epoch === sessionEpochRef.current &&
-      seq === saveSeq.current && selectedIdRef.current === noteId && editVersionRef.current === version;
+      seq === saveSeq.current && selectedIdRef.current === noteId && editVersionRef.current === version &&
+      recoveryRef.current?.noteId !== noteId;
     if (current()) setSaveState('saving');
     const run = async (): Promise<boolean> => {
       if (!current()) return false; // A newer edit superseded this queued save.
@@ -471,13 +483,14 @@ export default function App() {
           if (removed === 'changed') continue; // A newer draft arrived during the request.
           cacheOfflineNote(userId, updated);
           if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion && !dirtyRef.current) {
-            setSelected(updated); setDirty(false); setSaveState('saved');
+            setSelected(updated); setDraft({ title: updated.title, content: updated.content, tags: updated.tags.join(', ') });
+                dirtyRef.current = false; setDirty(false); setSaveState('saved');
             const clearResult = removeLocalDraftIfMatching(userId, item.noteId, item);
-            if (clearResult === 'changed') {
+            if (clearResult !== 'removed') {
               const backup = getLocalDraft(userId, item.noteId);
               setRecovery(backup ? { noteId: item.noteId, backup } : null); setSaveState('backup');
               toastMsg('Vẫn còn bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi xóa.', 'err');
-            }
+            } else setRecovery(null);
           }
         } catch (error: any) {
           if (sessionEpoch !== sessionEpochRef.current) return;
@@ -493,13 +506,14 @@ export default function App() {
             if (removed === 'removed') {
               cacheOfflineNote(userId, current);
               if (selectedIdRef.current === item.noteId && editVersionRef.current === editVersion && !dirtyRef.current) {
-                setSelected(current); setDirty(false); setSaveState('saved');
+                setSelected(current); setDraft({ title: current.title, content: current.content, tags: current.tags.join(', ') });
+                dirtyRef.current = false; setDirty(false); setSaveState('saved');
                 const clearResult = removeLocalDraftIfMatching(userId, item.noteId, item);
-                if (clearResult === 'changed') {
+                if (clearResult !== 'removed') {
                   const backup = getLocalDraft(userId, item.noteId);
                   setRecovery(backup ? { noteId: item.noteId, backup } : null); setSaveState('backup');
                   toastMsg('Vẫn còn bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi xóa.', 'err');
-                }
+                } else setRecovery(null);
               }
             }
             continue;
@@ -552,6 +566,7 @@ export default function App() {
     if (!dirty || !selected || localDraft) return;
     clearTimeout(draftBackupTimer.current);
     draftBackupTimer.current = setTimeout(() => {
+      if (recoveryRef.current?.noteId === selected.id || selectedIdRef.current !== selected.id) return;
       try {
         if (userId && !cacheLocalDraft(userId, selected.id, { ...draft, savedAt: Date.now() })) {
           setSaveState('error'); setLastSaved(null);
@@ -577,7 +592,7 @@ export default function App() {
   // re-open. Call this in every path that changes `selected`.
   const flushPendingSave = useCallback(async (): Promise<boolean> => {
     if (!selected || !dirty) return true;
-    if (localDraft) {
+    if (localDraft || recoveryRef.current?.noteId === selected.id) {
       toastMsg('Còn nội dung đang sửa và bản nháp khác. Hãy tạo bản sao hoặc xử lý nháp trước khi rời ghi chú.', 'err');
       return false;
     }
@@ -1028,6 +1043,11 @@ export default function App() {
   function restoreLocalDraft(): boolean {
     const latest = reviewedRecovery();
     if (!latest || !localDraft) return false;
+    if (!canReadOfflineDraftQueue(userId) ||
+        getOfflineDrafts(userId).some(item => item.noteId === selected?.id && !sameDraftContent(item, latest))) {
+      toastMsg('Còn bản offline khác nội dung. Hãy tạo bản sao của nháp, rồi xử lý bản sao cục bộ để giữ cả hai bản.', 'err');
+      return false;
+    }
     if (!canRestoreRecovery(localDraft, latest, draft, dirtyRef.current)) {
       toastMsg('Editor có nội dung chưa lưu khác bản nháp. Hãy tạo bản sao nháp trước.', 'err');
       return false;
