@@ -1,3 +1,4 @@
+import { submitQuickCaptureSafely } from './lib/uxSafety';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor, TaskItem, NoteVersion } from './lib/types';
@@ -115,6 +116,7 @@ export default function App() {
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
   const [localDraft, setLocalDraft] = useState<{ title: string; content: string; tags: string; savedAt: number } | null>(null);
   const [syncConflict, setSyncConflict] = useState<SyncConflict | null>(null);
+  const [conflictDeferred, setConflictDeferred] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => { try { return Number(localStorage.getItem('hn-sidebar-w') || 252); } catch { return 252; } });
   const [noteListWidth, setNoteListWidth] = useState(() => { try { return Number(localStorage.getItem('hn-notelist-w') || 320); } catch { return 320; } });
   const [noteListCollapsed, setNoteListCollapsed] = useState(false);
@@ -667,7 +669,7 @@ export default function App() {
     syncConflictBlocked.current = false;
     clearTimeout(saveTimer.current);
     clearTimeout(draftBackupTimer.current);
-    setSyncConflict(null); setLocalDraft(null);
+    setSyncConflict(null); setConflictDeferred(false); setLocalDraft(null);
     setSyncPending(0); setSyncing(false);
     setSelected(null); setDraft({ title: '', content: '', tags: '' });
     setDirty(false); setSaveState('idle'); setLastSaved(null);
@@ -753,6 +755,7 @@ export default function App() {
     }
     setSyncPending(getOfflineDrafts(userId).length);
     setSyncConflict(null);
+    setConflictDeferred(false);
     syncConflictBlocked.current = false;
     window.setTimeout(() => void syncOfflineDrafts(), 0);
     return true;
@@ -823,15 +826,16 @@ export default function App() {
       setSelected(n); toastMsg('Đã tạo ghi chú');
     } catch (err: any) { toastMsg('Không tạo được ghi chú: ' + err.message, 'err'); }
   }
-  async function createQuickCapture(value: { title: string; content: string; notebook_id: number | null }) {
+  async function createQuickCapture(value: { title: string; content: string; notebook_id: number | null }): Promise<boolean> {
     const sessionEpoch = sessionEpochRef.current;
-    if (!(await flushPendingSave())) return;
-    if (sessionEpoch !== sessionEpochRef.current) return;
-    const n = await apiPost('/api/notes', value);
-    if (sessionEpoch !== sessionEpochRef.current) return;
-    await Promise.all([loadNotes(), loadTree()]);
-    if (sessionEpoch !== sessionEpochRef.current) return;
-    setSelected(n); setSearchTarget(null); toastMsg('Đã lưu ghi chú nhanh');
+    return submitQuickCaptureSafely(flushPendingSave, async () => {
+      if (sessionEpoch !== sessionEpochRef.current) throw new Error('Phiên đăng nhập đã thay đổi');
+      const n = await apiPost('/api/notes', value);
+      if (sessionEpoch !== sessionEpochRef.current) throw new Error('Phiên đăng nhập đã thay đổi');
+      await Promise.all([loadNotes(), loadTree()]);
+      if (sessionEpoch !== sessionEpochRef.current) throw new Error('Phiên đăng nhập đã thay đổi');
+      setSelected(n); setSearchTarget(null); toastMsg('Đã lưu ghi chú nhanh');
+    });
   }
   // AppFlowy workspace: nested pages, templates, icon/cover.
   async function selectNoteById(id: number, searchQuery = '') {
@@ -1038,6 +1042,7 @@ export default function App() {
     toastMsg('Đã khôi phục bản nháp chưa đồng bộ');
   }
   function discardLocalDraft() {
+    if (!window.confirm('Bỏ bản nháp dự phòng trên thiết bị? Hành động này không thể hoàn tác.')) return;
     if (selected && userId && !removeLocalDraft(userId, selected.id)) {
       toastMsg('Không thể xóa bản nháp dự phòng. Bản nháp vẫn được giữ.', 'err');
       return;
@@ -1103,6 +1108,11 @@ export default function App() {
         <button type="button" className="lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover" onClick={() => setSidebarOpen(true)} aria-label="Mở menu"><Menu size={20} /></button>
         <button type="button" className="hidden lg:inline-flex min-w-[40px] min-h-[40px] items-center justify-center rounded-[10px] text-muted hover:bg-hover" onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label="Thu gọn sidebar"><PanelLeft size={18} /></button>
         <div className="flex-1" />
+        {syncConflict && conflictDeferred && (
+          <button type="button" onClick={() => setConflictDeferred(false)}
+            className="min-h-[40px] px-2.5 rounded-[10px] bg-warningsoft text-warning text-xs font-medium"
+            aria-label="Mở lại xung đột đồng bộ">Xung đột · Xem lại</button>
+        )}
         <button type="button" onClick={() => setPaletteOpen(true)} title="Tìm kiếm / Command Palette (Ctrl+K)" aria-label="Tìm kiếm"
           className="min-h-[40px] hidden sm:flex items-center gap-2 px-3 rounded-[10px] bg-hover text-sm text-muted hover:text-ink">
           <Search size={15} /><span className="hidden md:inline">Tìm kiếm…</span><kbd className="hidden md:inline text-[11px] px-1.5 py-0.5 rounded bg-surface border border-line">Ctrl K</kbd>
@@ -1186,7 +1196,37 @@ export default function App() {
             onRequestDelete={() => setConfirm({ type: 'delete-note' })}
             view={view} setView={setView} focusMode={focusMode} onToggleFocus={() => setFocusMode(f => !f)} dark={dark}
             versions={versions} backlinks={backlinks} attachments={attachments} showVersions={showVersions} setShowVersions={setShowVersions}
-            onRestoreVersion={async vid => { if (!selected) return; const u = await apiPost(`/api/notes/${selected.id}/versions/${vid}/restore`, {}); setSelected(u); setDraft({ title: u.title, content: u.content, tags: u.tags.join(', ') }); loadMeta(selected.id); setBlockKey(k => k + 1); toastMsg('Đã khôi phục phiên bản'); }}
+            onRestoreVersion={async vid => {
+              if (!selected) return false;
+              const noteId = selected.id;
+              const editVersion = editVersionRef.current;
+              const sessionEpoch = sessionEpochRef.current;
+              if (!window.confirm('Khôi phục phiên bản cũ sẽ thay nội dung hiện tại trên máy chủ. Phiên bản hiện tại sẽ được giữ trong lịch sử. Tiếp tục?')) return false;
+              if (!(await flushPendingSave())) return false;
+              if (sessionEpoch !== sessionEpochRef.current || selectedIdRef.current !== noteId || editVersionRef.current !== editVersion) return false;
+              if (!canReadOfflineDraftQueue(userId) ||
+                  getOfflineDrafts(userId).some(d => d.noteId === noteId) ||
+                  getLocalDraft(userId, noteId)) {
+                toastMsg('Ghi chú còn bản nháp offline hoặc bản sao dự phòng. Hãy đồng bộ hay xử lý nháp trước khi khôi phục lịch sử.', 'err');
+                return false;
+              }
+              try {
+                const u = await apiPost(`/api/notes/${noteId}/versions/${vid}/restore`, {});
+                if (sessionEpoch !== sessionEpochRef.current || selectedIdRef.current !== noteId ||
+                    editVersionRef.current !== editVersion) {
+                  toastMsg('Phiên bản đã được khôi phục trên máy chủ, nhưng editor đã thay đổi. Hãy kiểm tra trước khi tiếp tục.', 'err');
+                  return false;
+                }
+                setSelected(u);
+                setDraft({ title: u.title, content: u.content, tags: u.tags.join(', ') });
+                setDirty(false); dirtyRef.current = false; setSaveState('saved');
+                noteRevisions.current.set(noteId, u.revision || 1);
+                loadMeta(noteId); setBlockKey(k => k + 1);
+                toastMsg('Đã khôi phục phiên bản'); return true;
+              } catch (error: any) {
+                toastMsg('Khôi phục phiên bản thất bại: ' + error.message, 'err'); return false;
+              }
+            }}
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
             onSelectNote={async n => { if (n) selectNoteById(n.id); else { if (!(await flushPendingSave())) return; setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
@@ -1263,7 +1303,7 @@ export default function App() {
         confirmLabel="Vẫn import" danger={false}
         onCancel={() => setImportWarning(null)}
         onConfirm={async () => { if (!importWarning) return; const f = importWarning.file; setImportWarning(null); await doImportMd(f); }} />
-      <Modal open={!!syncConflict} onClose={() => {}} title="Xung đột đồng bộ" wide closable={false}>
+      <Modal open={!!syncConflict && !conflictDeferred} onClose={() => setConflictDeferred(true)} title="Xung đột đồng bộ" wide>
         {syncConflict && <>
           <p className="text-sm text-muted leading-relaxed">Ghi chú này đã đổi trên máy chủ trong lúc thiết bị offline. Chọn rõ phiên bản cần giữ; không dữ liệu nào bị ghi đè tự động.</p>
           <div className="grid sm:grid-cols-2 gap-3 mt-4">
@@ -1279,6 +1319,7 @@ export default function App() {
             </section>
           </div>
           <div className="flex flex-col sm:flex-row sm:justify-end gap-2 mt-5">
+            <button type="button" className="min-h-[40px] px-4 rounded-[10px] border border-line text-sm font-medium hover:bg-hover" onClick={() => setConflictDeferred(true)}>Để sau · giữ cả hai bản</button>
             <button type="button" className="min-h-[40px] px-4 rounded-[10px] border border-line text-sm font-medium hover:bg-hover" onClick={keepServerConflict}>Giữ bản máy chủ</button>
             <button type="button" className="min-h-[40px] px-4 rounded-[10px] border border-line text-sm font-medium hover:bg-hover" onClick={duplicateOfflineConflict}>Tạo bản sao offline</button>
             <button type="button" className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium hover:brightness-110" onClick={overwriteConflictWithOffline}>Dùng bản offline</button>

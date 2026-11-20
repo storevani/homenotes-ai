@@ -20,7 +20,8 @@
     "test:pwa-offline": "node --experimental-strip-types scripts/test-pwa-offline.mts",
     "test:v090": "tsx scripts/test-v090.mts",
     "test:phase-c": "bash scripts/run-phase-c-tests.sh",
-    "test:draft-durability": "node --experimental-strip-types scripts/test-draft-durability.mts"
+    "test:draft-durability": "node --experimental-strip-types scripts/test-draft-durability.mts",
+    "test:ux1": "node --experimental-strip-types scripts/test-ux1.mts"
   },
   "dependencies": {
     "archiver": "^8.0.0",

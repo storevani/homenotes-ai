@@ -32,7 +32,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
   onTrash: () => void; onRestore: () => void; onRequestDelete: () => void; view: ViewMode; setView: (v: ViewMode) => void;
   focusMode: boolean; onToggleFocus: () => void; dark: boolean; versions: NoteVersion[]; backlinks: any[]; attachments: any[];
-  showVersions: boolean; setShowVersions: (b: boolean) => void; onRestoreVersion: (vid: number) => void;
+  showVersions: boolean; setShowVersions: (b: boolean) => void; onRestoreVersion: (vid: number) => Promise<boolean>;
   onUploadAttachment: (f: File) => Promise<any>; onDeleteAttachment: (id: number) => void; onSelectNote: (n: any) => void;
   onCreateNote: () => void; online: boolean;
   localDraft: { title: string; content: string; tags: string; savedAt: number } | null;
@@ -288,12 +288,16 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
           {versions.map((v) => (
             <div key={v.id} className="flex justify-between gap-2 py-1.5 border-b border-line">
               <span className="truncate">{v.title} — {fmtDateTime(v.created_at)}</span>
-              <span className="flex gap-3 shrink-0"><button type="button" className="text-accentink font-medium" onClick={() => setDiffVersion(v)}>So sánh</button><button type="button" className="text-accentink font-medium" onClick={() => onRestoreVersion(v.id)}>Khôi phục</button></span>
+              <span className="flex gap-3 shrink-0"><button type="button" className="text-accentink font-medium" onClick={() => setDiffVersion(v)}>So sánh</button><button type="button" className="text-accentink font-medium" onClick={() => { void onRestoreVersion(v.id); }}>Khôi phục</button></span>
             </div>
           ))}
         </div>
       )}
-      <Suspense fallback={null}><VersionDiffModal version={diffVersion} currentTitle={draft.title} currentContent={draft.content} onClose={() => setDiffVersion(null)} onRestore={id => { setDiffVersion(null); onRestoreVersion(id); }} /></Suspense>
+      <Suspense fallback={null}><VersionDiffModal version={diffVersion} currentTitle={draft.title} currentContent={draft.content} onClose={() => setDiffVersion(null)} onRestore={async id => {
+        const success = await onRestoreVersion(id);
+        if (success) setDiffVersion(null);
+        return success;
+      }} /></Suspense>
     </main>
   );
 }
