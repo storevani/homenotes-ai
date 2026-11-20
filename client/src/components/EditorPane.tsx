@@ -190,6 +190,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
             options={isDesktop
               ? [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }, { value: 'split' as const, label: 'Chia đôi' }]
               : [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }]} />
+        </div>
       </div>
 
       {/* One Markdown toolbar for the active CodeMirror editor. */}
