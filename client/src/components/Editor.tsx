@@ -5,9 +5,11 @@ import { markdown } from '@codemirror/lang-markdown';
 import { closeBrackets } from '@codemirror/autocomplete';
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
 import { findSearchMatch } from '../lib/search';
+import { scrollEdge, writeEdge, type ScrollPort } from '../lib/scrollSync';
 
 export type EditorHandle = {
   focus: () => void;
+  hasFocus: () => boolean;
   insertAtCursor: (text: string) => void;
   wrapSelection: (before: string, after?: string, placeholder?: string) => void;
   prefixLines: (fn: (line: string, i: number) => string) => void;
@@ -25,7 +27,7 @@ function themeFor(dark: boolean) {
   });
 }
 
-const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null }>(function Editor({ value, onChange, dark, searchRequest }, ref) {
+const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeComp = useRef(new Compartment());
@@ -57,7 +59,30 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
     // Start at the end of the document: after an edit/preview tab switch
     // the editor remounts, and attachment inserts must not land at the top.
     view.dispatch({ selection: { anchor: view.state.doc.length } });
-    return () => view.destroy();
+    const element = view.scrollDOM;
+    onScrollPort?.({
+      element,
+      read: () => {
+        const y = element.getBoundingClientRect().top - view.documentTop;
+        const block = view.lineBlockAtHeight(Math.max(0, y));
+        const line = view.state.doc.lineAt(block.from).number;
+        const fraction = block.height > 0 ? Math.max(0, Math.min(0.999, (y - block.top) / block.height)) : 0;
+        return { line: line + fraction, edge: scrollEdge(element) };
+      },
+      write: location => {
+        if (writeEdge(element, location)) return;
+        const line = Math.max(1, Math.min(view.state.doc.lines, Math.floor(location.line)));
+        const block = view.lineBlockAt(view.state.doc.line(line).from);
+        const y = block.top + Math.max(0, Math.min(1, location.line - line)) * block.height;
+        element.scrollTop += view.documentTop + y - element.getBoundingClientRect().top;
+      },
+      observe: refresh => {
+        const observer = new ResizeObserver(refresh);
+        observer.observe(element); observer.observe(view.contentDOM);
+        return () => observer.disconnect();
+      },
+    });
+    return () => { onScrollPort?.(null); viewRef.current = null; view.destroy(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -109,6 +134,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
       try { v.dispatch({ effects: EditorView.scrollIntoView(v.state.selection.main.head, { y: 'center' }) }); } catch {}
     };
     return {
+    hasFocus: () => !!viewRef.current?.hasFocus,
     focus: () => { const v = viewRef.current; if (!v) return; v.focus(); scrollCursorIntoView(v); },
     insertAtCursor: (text: string) => {
       const v = viewRef.current; if (!v) return;
