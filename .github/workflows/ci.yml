@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, chore/phase1-ci-isolated-tests]
+    branches: [main, chore/phase1-ci-isolated-tests, fix/ux1-safe-writing-flows]
   push:
     branches: [main]
 
