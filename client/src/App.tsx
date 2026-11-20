@@ -126,13 +126,6 @@ export default function App() {
   const [templates, setTemplates] = useState<Template[]>([]);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [moveTarget, setMoveTarget] = useState<TreeNote | null>(null);
-  // Block Editor: global default mode (localStorage) + per-note override in
-  // properties_json.editor_mode; blockKey forces a BlockEditor remount when
-  // its content is changed from outside (version restore, preview task
-  // toggle while in block mode).
-  const [editorMode, setEditorMode] = useState<'source' | 'block'>(() => { try { return (localStorage.getItem('hn-editor-mode') as 'source' | 'block') || 'block'; } catch { return 'block'; } });
-  const [blockKey, setBlockKey] = useState(0);
-  const [importWarning, setImportWarning] = useState<{ file: File; diff: string } | null>(null);
   const [folderImportBusy, setFolderImportBusy] = useState(false);
   const [syncPending, setSyncPending] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -679,7 +672,7 @@ export default function App() {
     setSecErr(''); setSecMsg(''); setConfirm(null); setMoveTarget(null);
     setAiOpen(false); setBackupOpen(false); setSecurityOpen(false);
     setPaletteOpen(false); setTemplatesOpen(false); setTaskCenterOpen(false);
-    setQuickCaptureOpen(false); setRenameNb(null); setImportWarning(null);
+    setQuickCaptureOpen(false); setRenameNb(null);
     noteRevisions.current.clear();
     setUser(null);
   }
@@ -743,7 +736,6 @@ export default function App() {
       // The selected ID did not change, so the normal selection effect does
       // not update the editor. Explicitly replace stale conflict content.
       setDraft({ title: note.title, content: note.content, tags: note.tags.join(', ') });
-      setBlockKey(k => k + 1);
       setDirty(false);
       dirtyRef.current = false;
       setSaveState(cleanup === 'changed' ? 'backup' : 'saved');
@@ -930,25 +922,8 @@ export default function App() {
   }
   async function importMd(file: File) {
     if (!online) { toastMsg('Import Markdown cần kết nối mạng.', 'err'); return; }
-    // Hardening: run the file through the block editor's round-trip check
-    // BEFORE importing. If content would be lost/changed, show the diff
-    // and let the user confirm instead of silently importing a mangled note.
-    try {
-      const text = await file.text();
-      const { markdownToDoc, docToMarkdown, compareRoundTrip } = await import('./lib/blockEditor');
-      const { doc, frontmatter } = markdownToDoc(text);
-      const out = docToMarkdown(doc, frontmatter);
-      const check = compareRoundTrip(text, out);
-      if (!check.pass) {
-        const lines = [
-          check.wordsMissing.length ? `Thiếu nội dung: ${check.wordsMissing.slice(0, 10).join(', ')}${check.wordsMissing.length > 10 ? ` (+${check.wordsMissing.length - 10} nữa)` : ''}` : '',
-          check.wordsExtra.length ? `Thêm nội dung: ${check.wordsExtra.slice(0, 10).join(', ')}` : '',
-          !check.structOk ? `Cấu trúc thay đổi: ${check.structDiff.slice(0, 200)}` : '',
-        ].filter(Boolean);
-        setImportWarning({ file, diff: lines.join('\n') });
-        return;
-      }
-    } catch { /* check unavailable — proceed with the plain import */ }
+    // Markdown-first: upload the original .md bytes untouched. Do not parse
+    // and reserialize through Tiptap just to import existing notes.
     await doImportMd(file);
   }
   async function doImportMd(file: File) {
@@ -1003,23 +978,10 @@ export default function App() {
       if (selected?.id === n.id) setSelected(u); loadNotes();
     } catch (err: any) { toastMsg('Không cập nhật được: ' + err.message, 'err'); }
   }
-  // Effective editor mode for the selected note: per-note override in
-  // properties_json, falling back to the global default.
-  const noteEditorMode: 'source' | 'block' = (selected?.properties_json as any)?.editor_mode === 'block' ? 'block'
-    : (selected?.properties_json as any)?.editor_mode === 'source' ? 'source' : editorMode;
-  async function setNoteEditorMode(mode: 'source' | 'block') {
-    try { localStorage.setItem('hn-editor-mode', mode); } catch {}
-    setEditorMode(mode);
-    if (!selected) return;
-    try {
-      const props = { ...(selected.properties_json || {}), editor_mode: mode };
-      const u = await apiPut(`/api/notes/${selected.id}`, { properties_json: props });
-      setSelected(u); loadTree();
-    } catch (err: any) { toastMsg('Không lưu được chế độ soạn thảo: ' + err.message, 'err'); }
-  }
+  // Markdown is the only active editor. Legacy per-note editor_mode metadata
+  // and the old hn-editor-mode browser preference are intentionally ignored,
+  // not migrated or rewritten.
   // Toggle the Nth task-list item (`- [ ]` <-> `- [x]`) from a preview click.
-  // In block mode the editor holds its own state, so bump blockKey to make
-  // it reload the toggled content.
   function toggleTask(index: number) {
     if (!selected) return;
     const lines = draft.content.split('\n');
@@ -1033,7 +995,6 @@ export default function App() {
     if (seen < index) return;
     setDraft({ ...draft, content: lines.join('\n') });
     markDirty(true);
-    if (noteEditorMode === 'block') setBlockKey(k => k + 1);
   }
   function restoreLocalDraft() {
     if (!localDraft) return;
@@ -1056,7 +1017,6 @@ export default function App() {
     const content = mode === 'replace' ? text : (draft.content ? draft.content.replace(/\s+$/, '') + '\n\n' + text : text);
     setDraft({ ...draft, content });
     markDirty(true);
-    if (noteEditorMode === 'block') setBlockKey(key => key + 1);
   }
   async function trashNote(n: Note) {
     if (selected?.id === n.id && !(await flushPendingSave())) return;
@@ -1221,7 +1181,7 @@ export default function App() {
                 setDraft({ title: u.title, content: u.content, tags: u.tags.join(', ') });
                 setDirty(false); dirtyRef.current = false; setSaveState('saved');
                 noteRevisions.current.set(noteId, u.revision || 1);
-                loadMeta(noteId); setBlockKey(k => k + 1);
+                loadMeta(noteId);
                 toastMsg('Đã khôi phục phiên bản'); return true;
               } catch (error: any) {
                 toastMsg('Khôi phục phiên bản thất bại: ' + error.message, 'err'); return false;
@@ -1233,7 +1193,6 @@ export default function App() {
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
-            editorMode={noteEditorMode} onSetEditorMode={setNoteEditorMode} blockKey={blockKey}
             searchRequest={searchTarget?.noteId === selected?.id ? searchTarget : null} onClearSearch={() => setSearchTarget(null)}
             syncPending={!!selected && getOfflineDrafts(userId).some(item => item.noteId === selected.id)} />
         </div>
@@ -1296,13 +1255,6 @@ export default function App() {
         </div>
       </Modal>
 
-      <ConfirmDialog open={!!importWarning} title="File import có nội dung sẽ bị thay đổi"
-        body={<>File “{importWarning?.file.name}” có nội dung mà Block Editor không giữ nguyên được khi chuyển đổi:
-          <pre className="whitespace-pre-wrap text-xs rounded-[10px] border border-line bg-bg p-2.5 mt-2 max-h-[30dvh] overflow-y-auto">{importWarning?.diff}</pre>
-          Vẫn import? Nội dung gốc sẽ được lưu nguyên trong ghi chú mới (chỉ cảnh báo về việc hiển thị/chuyển đổi), nhưng nên kiểm tra lại sau khi import.</>}
-        confirmLabel="Vẫn import" danger={false}
-        onCancel={() => setImportWarning(null)}
-        onConfirm={async () => { if (!importWarning) return; const f = importWarning.file; setImportWarning(null); await doImportMd(f); }} />
       <Modal open={!!syncConflict && !conflictDeferred} onClose={() => setConflictDeferred(true)} title="Xung đột đồng bộ" wide>
         {syncConflict && <>
           <p className="text-sm text-muted leading-relaxed">Ghi chú này đã đổi trên máy chủ trong lúc thiết bị offline. Chọn rõ phiên bản cần giữ; không dữ liệu nào bị ghi đè tự động.</p>

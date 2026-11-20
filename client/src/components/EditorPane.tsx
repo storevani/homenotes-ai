@@ -15,9 +15,6 @@ import { PageIcon } from './PageIcon';
 
 import { isImageMime } from '../lib/types';
 
-// Block Editor is lazy-loaded: Tiptap stays out of the initial bundle and
-// only loads when a note is opened in block mode.
-const BlockEditor = lazy(() => import('./BlockEditor'));
 const MarkdownPreview = lazy(() => import('./MarkdownPreview'));
 const VersionDiffModal = lazy(() => import('./VersionDiffModal'));
 
@@ -26,7 +23,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, showVersions, setShowVersions,
   onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onToggleTask, onOpenAI,
   ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate,
-  editorMode, onSetEditorMode, blockKey, searchRequest, onClearSearch, syncPending }: {
+  searchRequest, onClearSearch, syncPending }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
   setDirty: (b: boolean) => void; dirty: boolean; saveState: SaveState; lastSaved: string | null; onSave: () => void; notebooks: Notebook[];
   onChangeNotebook: (id: number | null) => void; onToggleFav: () => void; onTogglePin: () => void;
@@ -39,8 +36,6 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   onRestoreLocalDraft: () => void; onDiscardLocalDraft: () => void; onToggleTask: (index: number) => void; onOpenAI: () => void;
   ancestors: Ancestor[]; onChangeIcon: (icon: string | null) => void;
   onSetCover: (f: File) => void; onClearCover: () => void; onSaveAsTemplate: () => void;
-  editorMode: 'source' | 'block'; onSetEditorMode: (m: 'source' | 'block') => void;
-  blockKey: number;
   searchRequest: { query: string; nonce: number } | null; onClearSearch: () => void;
   syncPending: boolean;
 }) {
@@ -51,7 +46,6 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const menuAnchorRef = useRef<HTMLDivElement>(null);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const iconAnchorRef = useRef<HTMLDivElement>(null);
-  const [mobilePane, setMobilePane] = useState<'edit' | 'preview'>('edit');
   const [diffVersion, setDiffVersion] = useState<NoteVersion | null>(null);
   const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
   useEffect(() => {
@@ -82,8 +76,9 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const counts = countWords(draft.content);
   const cover = note.cover_attachment_id ? attachments.find((a: any) => a.id === note.cover_attachment_id && isImageMime(a.mime)) : null;
   const parents = ancestors.filter(a => a.id !== note.id);
-  const showEditor = editorMode === 'block' ? true : (view === 'edit' || (view === 'split' && (isDesktop || mobilePane === 'edit')));
-  const showPreview = editorMode === 'block' ? false : (view === 'preview' || (view === 'split' && (isDesktop || mobilePane === 'preview')));
+  // A legacy desktop 'split' preference falls back to edit on mobile.
+  const showEditor = view !== 'preview';
+  const showPreview = view === 'preview' || (view === 'split' && isDesktop);
   const savePill = saveState === 'error'
     ? <button type="button" onClick={onSave} className="inline-flex items-center gap-1.5 text-xs text-danger font-medium"><AlertTriangle size={13} /> Chưa lưu an toàn — Thử lại</button>
     : saveState === 'backup'
@@ -190,23 +185,16 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
           </select>
           <input value={draft.tags} onChange={e => { setDraft({ ...draft, tags: e.target.value }); setDirty(true); }} placeholder="Tags, cách nhau bằng dấu phẩy"
             className="flex-1 min-w-[140px] min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm placeholder:text-faint focus:border-accent focus:outline-none" aria-label="Tags" />
-          {editorMode === 'source' && (isDesktop || view !== 'split') && (
-            <SegmentedControl value={view} onChange={setView} ariaLabel="Chế độ xem"
-              options={[{ value: 'edit', label: 'Soạn thảo' }, { value: 'preview', label: 'Xem trước' }, { value: 'split', label: 'Chia đôi' }]} />
-          )}
-          <SegmentedControl value={editorMode} onChange={onSetEditorMode} ariaLabel="Chế độ soạn thảo"
-            options={[{ value: 'block', label: 'Soạn khối' }, { value: 'source', label: 'Mã nguồn' }]} />
+          <SegmentedControl value={!isDesktop && view === 'split' ? 'edit' : view}
+            onChange={setView} ariaLabel="Chế độ xem"
+            options={isDesktop
+              ? [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }, { value: 'split' as const, label: 'Chia đôi' }]
+              : [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }]} />
         </div>
-        {editorMode === 'source' && !isDesktop && view === 'split' && (
-          <div className="mt-2">
-            <SegmentedControl value={mobilePane} onChange={setMobilePane} ariaLabel="Chế độ xem trên điện thoại"
-              options={[{ value: 'edit', label: 'Soạn thảo' }, { value: 'preview', label: 'Xem trước' }]} />
-          </div>
-        )}
       </div>
 
-      {/* Toolbar (source-mode editor only; block mode has its own toolbar) */}
-      {showEditor && editorMode === 'source' && <MarkdownToolbar editorRef={editorRef} onPickImage={() => fileRef.current?.click()} />}
+      {/* One Markdown toolbar for the active CodeMirror editor. */}
+      {showEditor && <MarkdownToolbar editorRef={editorRef} onPickImage={() => fileRef.current?.click()} />}
       <input ref={fileRef} type="file" className="hidden" accept="image/*,.pdf,.txt,.md" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} />
 
       {/* Local draft restore (offline/interrupted-edit safety net) */}
@@ -235,25 +223,16 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
         <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
           {showEditor && (
-            <div className={`${editorMode !== 'block' && view === 'split' && isDesktop ? 'w-1/2 border-r border-line' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
-              {editorMode === 'block' ? (
-                <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted py-10">Đang mở Block Editor…</div>}>
-                  <BlockEditor key={`${note.id}:${blockKey}`} markdown={draft.content} noteId={note.id}
-                    onChange={md => { setDraft({ ...draft, content: md }); setDirty(true); }}
-                    onUploadImage={onUploadAttachment} searchRequest={searchRequest} />
-                </Suspense>
-              ) : (
-                <Editor ref={editorRef} value={draft.content} dark={dark} searchRequest={searchRequest}
-                  onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
-              )}
+            <div className={`${view === 'split' && isDesktop ? 'w-1/2 border-r border-line' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
+              <Editor ref={editorRef} value={draft.content} dark={dark} searchRequest={searchRequest}
+                onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
             </div>
           )}
           {showPreview && (
-            <div className={`${editorMode !== 'block' && view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
-              {/* In block mode, task checkboxes toggle inside the editor itself. */}
+            <div className={`${view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
               <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted">Đang dựng bản xem trước…</div>}>
                 <MarkdownPreview markdown={draft.content} dark={dark} attachments={attachments} searchRequest={searchRequest}
-                  onToggleTask={editorMode === 'block' ? () => {} : onToggleTask} />
+                  onToggleTask={onToggleTask} />
               </Suspense>
               {backlinks.length > 0 && (
                 <div className="border-t border-line bg-surface px-5 py-3 shrink-0">
