@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, type RefObject } from 'react';
 
 const stack: HTMLElement[] = [];
 const topDialog = () => [...stack].reverse().find(el => el.isConnected);
+export function isDialogActive(): boolean { return !!topDialog(); }
 const selector = 'button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"], [tabindex]';
 export function focusable(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(selector)).filter(el =>
