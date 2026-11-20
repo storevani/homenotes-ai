@@ -27,6 +27,13 @@ assert.ok(root.querySelector('.hn-alert'));
 assert.ok(root.querySelector('.katex'));
 assert.equal(root.querySelector('h1:last-of-type')?.textContent, 'End');
 assert.ok(!renderMarkdown('<script>alert(1)</script>').includes('<script'));
+root.innerHTML = renderMarkdown('# Same\r\n\r\n[text][ref]\r\n\r\n[ref]: https://example.com\r\n\r\n# Same');
+assert.equal(root.querySelector('a')?.getAttribute('href'), 'https://example.com');
+assert.deepEqual(Array.from(root.querySelectorAll('h1'), x => x.textContent), ['Same','Same']);
+assert.ok(root.querySelector('[data-hn-source-line="7"]'));
+const long = Array.from({length: 300}, (_, i) => '# Section ' + i + '\n\ntext ' + i + '\n\n').join('');
+root.innerHTML = renderMarkdown(long);
+assert.ok(root.querySelector('[data-hn-source-line="1197"]'));
 
 // Feedback suppression, direction reversal, coalescing and cleanup using
 // mock geometry, without relying on JSDOM for real layout.
@@ -52,7 +59,8 @@ a.el.scrollTop = 100;
 a.el.dispatchEvent(new dom.window.Event('wheel')); a.el.dispatchEvent(new dom.window.Event('scroll')); a.el.dispatchEvent(new dom.window.Event('scroll'));
 assert.equal(frames.size, 1); flush(); assert.equal(b.el.scrollTop, 300);
 const prior = a.writes();
-b.el.dispatchEvent(new dom.window.Event('scroll')); assert.equal(frames.size, 0); assert.equal(a.writes(), prior);
+b.el.dispatchEvent(new dom.window.Event('scroll')); b.el.dispatchEvent(new dom.window.Event('scroll'));
+assert.equal(frames.size, 0); assert.equal(a.writes(), prior);
 b.el.dispatchEvent(new dom.window.Event('wheel')); b.el.scrollTop = 600; b.el.dispatchEvent(new dom.window.Event('scroll')); flush();
 assert.equal(a.el.scrollTop, 200);
 a.redraw(); flush(); assert.equal(a.el.scrollTop, 200);

@@ -1076,6 +1076,7 @@ export default function App() {
             className="min-h-[40px] px-2.5 rounded-[10px] bg-warningsoft text-warning text-xs font-medium"
             aria-label="Mở lại xung đột đồng bộ">Xung đột · Xem lại</button>
         )}
+        {!focusMode && <>
         <button type="button" onClick={() => setPaletteOpen(true)} title="Tìm kiếm / Command Palette (Ctrl+K)" aria-label="Tìm kiếm"
           className="min-h-[40px] hidden sm:flex items-center gap-2 px-3 rounded-[10px] bg-hover text-sm text-muted hover:text-ink">
           <Search size={15} /><span className="hidden md:inline">Tìm kiếm…</span><kbd className="hidden md:inline text-[11px] px-1.5 py-0.5 rounded bg-surface border border-line">Ctrl K</kbd>
@@ -1083,6 +1084,7 @@ export default function App() {
         <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Tìm kiếm" className="sm:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover"><Search size={19} /></button>
         <button type="button" onClick={createNote} aria-label="Tạo ghi chú mới" title="Ghi chú mới"
           className="min-w-[44px] min-h-[40px] sm:min-w-0 sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-[10px] bg-accent hover:brightness-110 text-white text-sm font-medium"><Plus size={17} /><span className="hidden sm:inline">Mới</span></button>
+        </>}
         {focusMode ? <button type="button" className="min-h-[40px] px-2.5 text-sm rounded-lg bg-hover shrink-0" onClick={() => setFocusMode(false)}>Thoát Focus</button> :
           <>
             <button ref={appMenuAnchor} type="button" onClick={() => setAppMenuOpen(v => !v)} aria-label="Menu ứng dụng" aria-haspopup="menu" aria-expanded={appMenuOpen}

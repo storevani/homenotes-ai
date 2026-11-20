@@ -70,6 +70,8 @@ export function connectScrollSync(editor: ScrollPort, preview: ScrollPort, frame
   request: cb => requestAnimationFrame(cb), cancel: id => cancelAnimationFrame(id),
 }): () => void {
   const ports = [editor, preview] as const;
+  const priorAnchoring = ports.map(p => p.element.style.overflowAnchor);
+  ports.forEach(p => { p.element.style.overflowAnchor = 'none'; });
   let driver: 0 | 1 = 0;
   let pending: number | null = null;
   let disposed = false;
@@ -85,7 +87,7 @@ export function connectScrollSync(editor: ScrollPort, preview: ScrollPort, frame
       const before = to.element.scrollTop;
       to.write(from.read());
       const after = to.element.scrollTop;
-      if (Math.abs(after - before) > 0.5) expected[other] = after;
+      if (Math.abs(after - before) > 0.5 || expected[other] !== null) expected[other] = after;
     });
   };
   const teardown = ports.map((port, index) => {
@@ -93,7 +95,10 @@ export function connectScrollSync(editor: ScrollPort, preview: ScrollPort, frame
     const intent = () => { expected[side] = null; driver = side; };
     const onScroll = () => {
       const target = expected[side];
-      if (target !== null && Math.abs(port.element.scrollTop - target) <= 1) { expected[side] = null; return; }
+      if (target !== null) {
+        const clamped = Math.min(target, Math.max(0, port.element.scrollHeight - port.element.clientHeight));
+        if (Math.abs(port.element.scrollTop - clamped) <= 1) { expected[side] = clamped; return; }
+      }
       expected[side] = null; driver = side; schedule();
     };
     const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
@@ -107,5 +112,10 @@ export function connectScrollSync(editor: ScrollPort, preview: ScrollPort, frame
     };
   });
   schedule();
-  return () => { disposed = true; if (pending !== null) frame.cancel(pending); teardown.forEach(stop => stop()); };
+  return () => {
+    disposed = true;
+    if (pending !== null) frame.cancel(pending);
+    teardown.forEach(stop => stop());
+    ports.forEach((p, i) => { p.element.style.overflowAnchor = priorAnchoring[i]; });
+  };
 }

@@ -49,7 +49,7 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
         {loading ? <SkeletonList /> : notes.length === 0 ? (
           <EmptyState icon={<SearchX size={20} />} title="Không có ghi chú nào"
             body="Thử đổi bộ lọc, từ khóa tìm kiếm, hoặc tạo ghi chú mới để bắt đầu."
-            action={<button type="button" onClick={onCreateNote} className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium">Ghi chú mới</button>} />
+            action={<div className="flex flex-wrap justify-center gap-2"><button type="button" onClick={onCreateNote} className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium">Ghi chú mới</button><button type="button" onClick={() => onSelectNotebook(null)} className="min-h-[40px] px-3 rounded-lg bg-hover text-sm">Xem tất cả</button></div>} />
         ) : notes.map(n => {
           const selected = n.id === selectedId;
           return (

@@ -58,6 +58,9 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
     window.addEventListener('resize', h); return () => window.removeEventListener('resize', h);
   }, []);
   useEffect(() => {
+    setDiffVersion(null); setMenuOpen(false); setIconPickerOpen(false);
+  }, [note?.id]);
+  useEffect(() => {
     if (!note || view !== 'split' || !isDesktop || !scrollSync || !editorPort || !previewPort) return;
     return connectScrollSync(editorPort, previewPort);
   }, [note?.id, view, isDesktop, scrollSync, editorPort, previewPort]);
@@ -241,12 +244,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       {/* Body */}
       <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
         <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode && view !== 'split' ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
-          {showEditor && (
-            <div className={`${view === 'split' && isDesktop ? 'w-1/2 border-r border-line' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
-              <Editor ref={editorRef} onScrollPort={setEditorPort} value={draft.content} dark={dark} searchRequest={searchRequest}
-                onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
-            </div>
-          )}
+          <div className={`${!showEditor ? 'hidden' : view === 'split' && isDesktop ? 'flex w-1/2 border-r border-line' : 'flex flex-1'} h-full min-w-0 flex-col overflow-hidden`}>
+            <Editor ref={editorRef} visible={showEditor} onScrollPort={setEditorPort} value={draft.content} dark={dark} searchRequest={searchRequest}
+              onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
+          </div>
           {showPreview && (
             <div className={`${view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
               <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted">Đang dựng bản xem trước…</div>}>

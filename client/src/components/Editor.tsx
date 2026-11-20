@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { EditorState, Compartment } from '@codemirror/state';
+import { Annotation, EditorState, Compartment } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
 import { closeBrackets } from '@codemirror/autocomplete';
@@ -16,6 +16,8 @@ export type EditorHandle = {
   wrapBlock: (before: string, after: string) => void;
 };
 
+const externalValue = Annotation.define<boolean>();
+
 function themeFor(dark: boolean) {
   return EditorView.theme({
     '&': { height: '100%', background: 'transparent', color: dark ? '#F4F4F5' : '#18181B' },
@@ -27,7 +29,7 @@ function themeFor(dark: boolean) {
   });
 }
 
-const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort }, ref) {
+const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void; visible?: boolean }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort, visible = true }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeComp = useRef(new Compartment());
@@ -49,15 +51,20 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
           closeBrackets(),
           EditorView.lineWrapping,
           themeComp.current.of(themeFor(dark)),
-          EditorView.updateListener.of(u => { if (u.docChanged) { const doc = u.state.doc.toString(); lastEmittedRef.current = doc; onChangeRef.current(doc); } }),
+          EditorView.updateListener.of(u => {
+            if (u.docChanged) {
+              const doc = u.state.doc.toString();
+              lastEmittedRef.current = doc;
+              if (!u.transactions.some(t => t.annotation(externalValue))) onChangeRef.current(doc);
+            }
+          }),
           keymap.of([{ key: 'Tab', run: (v) => { v.dispatch(v.state.replaceSelection('  ')); return true; } }]),
         ],
       }),
       parent: hostRef.current,
     });
     viewRef.current = view;
-    // Start at the end of the document: after an edit/preview tab switch
-    // the editor remounts, and attachment inserts must not land at the top.
+    // Initial insertion lands at the end. The editor stays mounted across view-mode switches.
     view.dispatch({ selection: { anchor: view.state.doc.length } });
     const element = view.scrollDOM;
     onScrollPort?.({
@@ -112,14 +119,14 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
     const v = viewRef.current;
     if (v && value !== lastEmittedRef.current) {
       const anchor = Math.min(v.state.selection.main.head, value.length);
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, selection: { anchor } });
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, selection: { anchor }, annotations: externalValue.of(true) });
       lastEmittedRef.current = value;
     }
   }, [value]);
 
   useEffect(() => {
     const v = viewRef.current;
-    if (!v || !searchRequest?.query) return;
+    if (!v || !visible || !searchRequest?.query) return;
     const match = findSearchMatch(v.state.doc.toString(), searchRequest.query);
     if (!match) return;
     v.dispatch({
@@ -127,7 +134,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
       effects: EditorView.scrollIntoView(match.from, { y: 'center' }),
     });
     v.focus();
-  }, [searchRequest?.query, searchRequest?.nonce, value]);
+  }, [searchRequest?.query, searchRequest?.nonce, visible]);
 
   useImperativeHandle(ref, () => {
     const scrollCursorIntoView = (v: EditorView) => {
