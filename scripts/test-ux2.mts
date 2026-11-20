@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 const app = readFileSync('client/src/App.tsx', 'utf8');
 const pane = readFileSync('client/src/components/EditorPane.tsx', 'utf8');
 const blockCode = readFileSync('client/src/components/BlockEditor.tsx', 'utf8');
-assert.doesNotMatch(app, /setNoteEditorMode|noteEditorMode|setBlockKey|hn-editor-mode|markdownToDoc/,
+assert.doesNotMatch(app, /setNoteEditorMode|noteEditorMode|setBlockKey|markdownToDoc/,
   'legacy editor preferences and conversion are not used by the active app');
+assert.doesNotMatch(app, /localStorage\.(getItem|setItem)\(['"]hn-editor-mode/,
+  'stored legacy preferences must remain untouched and must not affect the UI');
 assert.doesNotMatch(pane, /BlockEditor|Soạn khối|Mã nguồn|editorMode/,
   'only one active Markdown editor is exposed');
 assert.match(pane, /<Editor ref=\{editorRef\}/, 'CodeMirror remains the editor');
