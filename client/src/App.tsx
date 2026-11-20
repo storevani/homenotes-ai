@@ -11,6 +11,7 @@ import {
 import Sidebar from './components/Sidebar';
 import MenuPopover from './components/MenuPopover';
 import { recoveryMatches, canRestoreRecovery } from './lib/recovery';
+import { RequestGate } from './lib/requestGate';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
 import LoginView from './components/LoginView';
@@ -94,6 +95,19 @@ export default function App() {
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' }>({ msg: '', kind: 'ok' });
   const [notesLoading, setNotesLoading] = useState(true);
+  const [notesError, setNotesError] = useState('');
+  const [notesCached, setNotesCached] = useState(false);
+  const [openingNote, setOpeningNote] = useState<number | null>(null);
+  const [openError, setOpenError] = useState<{ id: number; query: string; message: string } | null>(null);
+  const [metaLoading, setMetaLoading] = useState(false);
+  const [metaError, setMetaError] = useState('');
+  const listGate = useRef(new RequestGate());
+  const openGate = useRef(new RequestGate());
+  const metaGate = useRef(new RequestGate());
+  const openingRef = useRef(false);
+  const loadedListKey = useRef('');
+  const listKey = JSON.stringify([tagFilter, notebookFilter, filter, sort, user?.id]);
+  const listKeyRef = useRef(listKey); listKeyRef.current = listKey;
   const [versions, setVersions] = useState<NoteVersion[]>([]);
   const [backlinks, setBacklinks] = useState<any[]>([]);
   const [attachments, setAttachments] = useState<any[]>([]);
@@ -238,50 +252,55 @@ export default function App() {
   }, [selected, treeNotes]);
 
   const loadNotes = useCallback(async () => {
-    const sessionEpoch = sessionEpochRef.current;
+    // A response for an earlier filter/account cannot update the visible list.
+    if (listKeyRef.current !== listKey) return;
+    const request = listGate.current.begin();
+    const epoch = sessionEpochRef.current;
+    const current = () => listGate.current.isCurrent(request) && listKeyRef.current === listKey && epoch === sessionEpochRef.current;
     const params = new URLSearchParams();
     if (tagFilter) params.set('tag', tagFilter);
     if (notebookFilter === 'unfiled') params.set('unfiled', '1');
     else if (notebookFilter !== null) params.set('notebook_id', String(notebookFilter));
     if (filter && filter !== 'recent') params.set('filter', filter);
-    try {
-      if (notes.length === 0) setNotesLoading(true);
-      const data = await apiGet('/api/notes?' + params.toString());
-      if (sessionEpoch !== sessionEpochRef.current) return;
-      const effectiveSort = filter === 'recent' ? 'updated' : sort;
-      const sorted = sortNotes(data, effectiveSort);
-      setNotes(sorted);
-      if (userId) cacheOfflineData(userId, `notes-${params.toString() || 'all'}`, sorted);
-      if (!selectedIdRef.current && typeof window !== 'undefined' && window.innerWidth >= 1280 && sorted.length > 0) {
-        let targetId = sorted[0].id;
-        try {
-          let savedId = 0;
+    const cacheKey = 'notes-' + (params.toString() || 'all');
+    if (loadedListKey.current !== listKey) { setNotesLoading(true); setNotes([]); }
+    setNotesError(''); setNotesCached(false);
+    const tryAutoOpen = async (sorted: Note[], cached: boolean) => {
+      if (!current() || openingRef.current || selectedIdRef.current || window.innerWidth < 1280 || !sorted.length) return;
+      const selection = openGate.current.snapshot();
+      let savedId = 0;
       try { savedId = Number(localStorage.getItem('hn-selected-id')); } catch {}
-          if (savedId && sorted.some(n => n.id === savedId)) targetId = savedId;
-        } catch {}
-        apiGet('/api/notes/' + targetId).then(n => {
-          if (sessionEpoch !== sessionEpochRef.current) return;
-          if (userId) cacheOfflineNote(userId, n);
-          if (!selectedIdRef.current) setSelected(n);
-        }).catch(() => {});
-      }
-    } catch (e: any) {
-      if (sessionEpoch !== sessionEpochRef.current) return;
-      const cached = userId ? getOfflineData<Note[]>(userId, `notes-${params.toString() || 'all'}`) : null;
-      if (cached) {
-        const effectiveSort = filter === 'recent' ? 'updated' : sort;
-        const sorted = sortNotes(cached, effectiveSort);
-        setNotes(sorted);
-        if (!selectedIdRef.current && window.innerWidth >= 1280 && sorted.length > 0) {
-          let cachedId = 0;
-          try { cachedId = Number(localStorage.getItem('hn-selected-id')); } catch {}
-          const cachedNote = getOfflineNote(userId, cachedId || sorted[0].id);
-          if (cachedNote) setSelected(cachedNote);
+      const id = sorted.some(n => n.id === savedId) ? savedId : sorted[0].id;
+      try {
+        const note = cached ? getOfflineNote(userId, id) : await apiGet('/api/notes/' + id);
+        if (!current() || !openGate.current.isCurrent(selection) || openingRef.current || selectedIdRef.current || !note) return;
+        if (!cached && userId) cacheOfflineNote(userId, note);
+        setSelected(note);
+      } catch {
+        if (current() && openGate.current.isCurrent(selection) && !openingRef.current && !selectedIdRef.current) {
+          setOpenError({ id, query: '', message: 'Không mở được ghi chú. Hãy thử lại.' });
         }
-      } else toastMsg('Không tải được ghi chú: ' + e.message, 'err');
-    }
-    finally { setNotesLoading(false); }
-  }, [tagFilter, notebookFilter, filter, sort, notes.length, toastMsg, userId]);
+      }
+    };
+    try {
+      const data = await apiGet('/api/notes?' + params.toString());
+      if (!current()) return;
+      const sorted = sortNotes(data, filter === 'recent' ? 'updated' : sort);
+      loadedListKey.current = listKey;
+      setNotes(sorted);
+      if (userId) cacheOfflineData(userId, cacheKey, sorted);
+      void tryAutoOpen(sorted, false);
+    } catch (error: any) {
+      if (!current()) return;
+      const cached = userId ? getOfflineData<Note[]>(userId, cacheKey) : null;
+      if (cached) {
+        const sorted = sortNotes(cached, filter === 'recent' ? 'updated' : sort);
+        loadedListKey.current = listKey;
+        setNotes(sorted); setNotesCached(true);
+        void tryAutoOpen(sorted, true);
+      } else setNotesError('Không tải được ghi chú: ' + (error?.message || 'Lỗi kết nối'));
+    } finally { if (current()) setNotesLoading(false); }
+  }, [tagFilter, notebookFilter, filter, sort, userId, listKey]);
 
   useEffect(() => {
     const sessionEpoch = sessionEpochRef.current;
@@ -301,9 +320,11 @@ export default function App() {
     })();
   }, []);
   useEffect(() => { if (user) { loadAll(); loadTree(); loadTemplates(); } }, [user, loadAll, loadTree, loadTemplates]);
-  useEffect(() => { if (user) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [user, loadNotes]);
+  useEffect(() => { if (userId) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [userId, loadNotes]);
   useEffect(() => { if (userId) setSyncPending(getOfflineDrafts(userId).length); }, [userId]);
   useLayoutEffect(() => {
+    metaGate.current.invalidate();
+    setMetaLoading(false); setMetaError('');
     if (selected) {
       selectedIdRef.current = selected.id;
       setDraft({ title: selected.title, content: selected.content, tags: selected.tags.join(', ') });
@@ -336,12 +357,16 @@ export default function App() {
   }, [selected?.id, selected?.revision]);
 
   async function loadMeta(id: number) {
-    const sessionEpoch = sessionEpochRef.current;
+    if (selectedIdRef.current !== id) return;
+    const request = metaGate.current.begin(), epoch = sessionEpochRef.current;
+    const current = () => metaGate.current.isCurrent(request) && epoch === sessionEpochRef.current && selectedIdRef.current === id;
+    setMetaLoading(true); setMetaError('');
     try {
       const [v, b, a] = await Promise.all([apiGet(`/api/notes/${id}/versions`), apiGet(`/api/notes/${id}/backlinks`), apiGet(`/api/notes/${id}/attachments`)]);
-      if (sessionEpoch !== sessionEpochRef.current) return;
+      if (!current()) return;
       setVersions(v); setBacklinks(b); setAttachments(a);
-    } catch {}
+    } catch { if (current()) setMetaError('Không tải được lịch sử, liên kết hoặc tệp đính kèm.'); }
+    finally { if (current()) setMetaLoading(false); }
   }
   useEffect(() => {
     const h = (e: BeforeUnloadEvent) => { if (dirty) { e.preventDefault(); e.returnValue = ''; } };
@@ -686,6 +711,10 @@ export default function App() {
   // conflict modal visible when another account signs in.
   function clearSessionUi() {
     sessionEpochRef.current++;
+    listGate.current.invalidate(); openGate.current.invalidate(); metaGate.current.invalidate();
+    openingRef.current = false; loadedListKey.current = '';
+    setNotesError(''); setNotesCached(false); setNotesLoading(true);
+    setOpeningNote(null); setOpenError(null); setMetaLoading(false); setMetaError('');
     saveSeq.current++;
     editVersionRef.current++;
     selectedIdRef.current = null;
@@ -865,21 +894,29 @@ export default function App() {
   }
   // AppFlowy workspace: nested pages, templates, icon/cover.
   async function selectNoteById(id: number, searchQuery = '') {
-    const sessionEpoch = sessionEpochRef.current;
-    if (!(await flushPendingSave())) return;
-    if (sessionEpoch !== sessionEpochRef.current) return;
+    const epoch = sessionEpochRef.current, request = openGate.current.begin();
+    const current = () => epoch === sessionEpochRef.current && openGate.current.isCurrent(request);
+    openingRef.current = true; setOpeningNote(id); setOpenError(null);
     try {
+      if (!(await flushPendingSave()) || !current()) return;
+      const origin = selectedIdRef.current, version = editVersionRef.current;
       const n = online ? await apiGet(`/api/notes/${id}`) : getOfflineNote(userId, id);
-      if (sessionEpoch !== sessionEpochRef.current) return;
-      if (!n) { toastMsg('Ghi chú này chưa được lưu trên thiết bị. Hãy mở một lần khi có mạng.', 'err'); return; }
-      if (userId) cacheOfflineNote(userId, n);
+      if (!current()) return;
+      if (selectedIdRef.current !== origin || editVersionRef.current !== version) {
+        toastMsg('Ghi chú vừa thay đổi. Hãy thử mở lại để không mất nội dung.', 'err'); return;
+      }
+      if (!n) throw new Error('Ghi chú chưa có trên thiết bị. Hãy mở một lần khi có mạng.');
+      if (online && userId) cacheOfflineNote(userId, n);
       setSelected(n);
       const query = searchQuery.trim();
       setSearchTarget(query ? { noteId: id, query, nonce: Date.now() } : null);
       setSidebarOpen(false);
       try { localStorage.setItem('hn-selected-id', String(id)); } catch {}
+    } catch (error: any) {
+      if (current()) setOpenError({ id, query: searchQuery, message: 'Không mở được ghi chú: ' + (error?.message || 'Lỗi kết nối') });
+    } finally {
+      if (current()) { openingRef.current = false; setOpeningNote(null); }
     }
-    catch (err: any) { toastMsg('Không mở được ghi chú: ' + err.message, 'err'); }
   }
   async function createChildNote(parentId: number) {
     const sessionEpoch = sessionEpochRef.current;
@@ -1174,6 +1211,12 @@ export default function App() {
             </MenuPopover>
           </>}
       </header>
+      {openingNote !== null && <div role="status" className="shrink-0 px-3 py-2 text-xs text-muted bg-surface border-b border-line">Đang mở ghi chú…</div>}
+      {openError && <div role="alert" className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 bg-dangersoft text-danger text-xs">
+        <span className="flex-1">{openError.message}</span>
+        <button type="button" className="underline min-h-[32px]" onClick={() => void selectNoteById(openError.id, openError.query)}>Thử lại</button>
+        <button type="button" className="min-h-[32px]" onClick={() => setOpenError(null)}>Đóng</button>
+      </div>}
 
       <div className="flex-1 flex overflow-hidden">
         {!focusMode && (
@@ -1209,7 +1252,7 @@ export default function App() {
             <div className={selected ? 'hidden xl:contents' : 'contents'}>
               <NoteList notes={notes} notebooks={notebooks} notebookFilter={notebookFilter}
                 onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); }}
-                loading={notesLoading} selectedId={selected?.id ?? null} width={noteListWidth}
+                loading={notesLoading || (loadedListKey.current !== listKey && !notesError)} error={notesError} cached={notesCached} onRetry={() => void loadNotes()} selectedId={selected?.id ?? null} width={noteListWidth}
                 onSelect={n => { selectNoteById(n.id); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
                 onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
                 onTrash={n => trashNote(n)} onCollapse={() => setNoteListCollapsed(true)} />
@@ -1242,7 +1285,8 @@ export default function App() {
             onRestore={async () => { if (!selected || !(await flushPendingSave())) return; await apiPost(`/api/notes/${selected.id}/restore`, {}); toastMsg('Đã khôi phục'); loadNotes(); loadTree(); setSelected(null); }}
             onRequestDelete={() => setConfirm({ type: 'delete-note' })}
             view={view} setView={setView} focusMode={focusMode} onToggleFocus={() => setFocusMode(f => !f)} dark={dark}
-            versions={versions} backlinks={backlinks} attachments={attachments} showVersions={showVersions} setShowVersions={setShowVersions}
+            versions={versions} backlinks={backlinks} attachments={attachments} metaLoading={metaLoading} metaError={metaError}
+            onRetryMeta={() => { if (selected) void loadMeta(selected.id); }} showVersions={showVersions} setShowVersions={setShowVersions}
             onRestoreVersion={async vid => {
               if (!selected) return false;
               const noteId = selected.id;
@@ -1276,7 +1320,7 @@ export default function App() {
             }}
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
-            onSelectNote={async n => { if (n) selectNoteById(n.id); else { if (!(await flushPendingSave())) return; setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
+            onSelectNote={async n => { if (n) selectNoteById(n.id); else { openGate.current.invalidate(); openingRef.current = false; setOpeningNote(null); setOpenError(null); if (!(await flushPendingSave())) return; setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onCopyLocalDraft={copyLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}

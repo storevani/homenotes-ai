@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, chore/phase1-ci-isolated-tests, fix/ux1-safe-writing-flows]
+    branches: [main, chore/phase1-ci-isolated-tests, fix/ux1-safe-writing-flows, feat/ux3-scroll-sync-responsive]
   push:
     branches: [main]
 
@@ -43,6 +43,7 @@ jobs:
           npm run test:ux1
           npm run test:ux2
           npm run test:ux3
+          npm run test:ux4a
           npx --no-install tsx scripts/roundtrip-test.ts
           node scripts/test-isolation-guards.mjs
       - name: Isolated API and data safety regressions
