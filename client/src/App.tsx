@@ -6,10 +6,11 @@ import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache, countLocalDraftBackups, canReadOfflineDraftQueue,
   getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, hasDivergentLocalBackup, canFinalizeOfflineDraft,
-  removeLocalDraft, removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, sameDraftContent, type OfflineDraft,
+  removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, sameDraftContent, type OfflineDraft, type LocalDraftBackup,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
 import MenuPopover from './components/MenuPopover';
+import { recoveryMatches, canRestoreRecovery } from './lib/recovery';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
 import LoginView from './components/LoginView';
@@ -117,7 +118,9 @@ export default function App() {
   const [renameNb, setRenameNb] = useState<{ nb: Notebook; title: string } | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine);
-  const [localDraft, setLocalDraft] = useState<{ title: string; content: string; tags: string; savedAt: number } | null>(null);
+  const [recovery, setRecovery] = useState<{ noteId: number; backup: LocalDraftBackup } | null>(null);
+  const localDraft = selected && recovery?.noteId === selected.id ? recovery.backup : null;
+  const recoveryCopyBusy = useRef(false);
   const [syncConflict, setSyncConflict] = useState<SyncConflict | null>(null);
   const [conflictDeferred, setConflictDeferred] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(() => { try { return Number(localStorage.getItem('hn-sidebar-w') || 252); } catch { return 252; } });
@@ -310,11 +313,11 @@ export default function App() {
           // Even an older copy may contain unique unsynced edits.
           if (b && (b.content !== selected.content || b.title !== selected.title ||
               b.tags !== selected.tags.join(', '))) {
-            setLocalDraft(b);
-          } else { setLocalDraft(null); if (userId) removeLocalDraft(userId, selected.id); }
-        } else setLocalDraft(null);
-      } catch { setLocalDraft(null); }
-    } else setLocalDraft(null);
+            setRecovery({ noteId: selected.id, backup: b });
+          } else { setRecovery(null); // Opening a note never deletes a recovery copy. }
+        } else setRecovery(null);
+      } catch { setRecovery(null); }
+    } else setRecovery(null);
   }, [selected?.id]); // eslint-disable-line
   useEffect(() => {
     selectedIdRef.current = selected?.id ?? null;
@@ -336,6 +339,11 @@ export default function App() {
 
   const saveNote = useCallback(async (d = draft): Promise<boolean> => {
     if (!selected) return true;
+    if (localDraft) {
+      setSaveState('backup');
+      toastMsg('Hãy so sánh hoặc xử lý bản nháp đang được bảo vệ trước khi lưu.', 'err');
+      return false;
+    }
     const noteId = selected.id;
     const seq = ++saveSeq.current;
     const version = editVersionRef.current;
@@ -396,10 +404,10 @@ export default function App() {
         if (userId && !queued && !backupChanged) removeLocalDraftIfMatching(userId, noteId, d);
         if (backupChanged) {
           setSaveState('backup');
-          setLocalDraft(latestBackup); // Never hide a different recovery copy.
+          setRecovery({ noteId, backup: latestBackup }); // Never hide a different recovery copy.
           toastMsg('Máy chủ đã lưu, nhưng còn bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi xóa.', 'err');
         } else {
-          setLocalDraft(null);
+          setRecovery(null);
         }
         loadNotes(); loadAll(); loadTree(); loadMeta(noteId);
         return true;
@@ -418,7 +426,7 @@ export default function App() {
     const promise = saveQueue.current.then(run, run);
     saveQueue.current = promise.then(() => undefined, () => undefined);
     return await promise;
-  }, [selected, draft, loadNotes, loadAll, loadTree, toastMsg, userId]);
+  }, [selected, draft, localDraft, loadNotes, loadAll, loadTree, toastMsg, userId]);
 
   const syncOfflineDrafts = useCallback(async () => {
     if (!userId || syncRunning.current || syncConflictBlocked.current || !navigator.onLine) return;
@@ -467,7 +475,7 @@ export default function App() {
             const clearResult = removeLocalDraftIfMatching(userId, item.noteId, item);
             if (clearResult === 'changed') {
               const backup = getLocalDraft(userId, item.noteId);
-              setLocalDraft(backup); setSaveState('backup');
+              setRecovery(backup ? { noteId: item.noteId, backup } : null); setSaveState('backup');
               toastMsg('Vẫn còn bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi xóa.', 'err');
             }
           }
@@ -488,7 +496,8 @@ export default function App() {
                 setSelected(current); setDirty(false); setSaveState('saved');
                 const clearResult = removeLocalDraftIfMatching(userId, item.noteId, item);
                 if (clearResult === 'changed') {
-                  setLocalDraft(getLocalDraft(userId, item.noteId)); setSaveState('backup');
+                  const backup = getLocalDraft(userId, item.noteId);
+                  setRecovery(backup ? { noteId: item.noteId, backup } : null); setSaveState('backup');
                   toastMsg('Vẫn còn bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi xóa.', 'err');
                 }
               }
@@ -540,7 +549,7 @@ export default function App() {
 
   // Local draft backup: debounce 500ms after each edit; cleared on success.
   useEffect(() => {
-    if (!dirty || !selected) return;
+    if (!dirty || !selected || localDraft) return;
     clearTimeout(draftBackupTimer.current);
     draftBackupTimer.current = setTimeout(() => {
       try {
@@ -550,14 +559,14 @@ export default function App() {
       } catch {}
     }, 500);
     return () => clearTimeout(draftBackupTimer.current);
-  }, [draft, dirty, selected?.id]); // eslint-disable-line
+  }, [draft, dirty, selected?.id, localDraft]); // eslint-disable-line
 
   useEffect(() => {
-    if (!dirty || !selected) return;
+    if (!dirty || !selected || localDraft) return;
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => saveNote(), 1200);
     return () => clearTimeout(saveTimer.current);
-  }, [draft, dirty]); // eslint-disable-line
+  }, [draft, dirty, localDraft]); // eslint-disable-line
 
   // Flush the pending auto-save before leaving the current note (v0.8.1).
   // Switching notes cancels the 1200ms auto-save timer (the effect cleanup
@@ -568,6 +577,10 @@ export default function App() {
   // re-open. Call this in every path that changes `selected`.
   const flushPendingSave = useCallback(async (): Promise<boolean> => {
     if (!selected || !dirty) return true;
+    if (localDraft) {
+      toastMsg('Còn nội dung đang sửa và bản nháp khác. Hãy tạo bản sao hoặc xử lý nháp trước khi rời ghi chú.', 'err');
+      return false;
+    }
     const editVersion = editVersionRef.current;
     const noteId = selected.id;
     const backedUp = !!userId && cacheLocalDraft(userId, noteId, { ...draft, savedAt: Date.now() });
@@ -584,7 +597,7 @@ export default function App() {
     setSaveState('error');
     toastMsg('Bản nháp chưa được lưu an toàn. Vui lòng giữ trang mở và sao chép nội dung.', 'err');
     return false;
-  }, [selected, dirty, draft, saveNote, userId, toastMsg]);
+  }, [selected, dirty, draft, localDraft, saveNote, userId, toastMsg]);
 
   // Global shortcuts: palette, quick capture, save, focus mode and drawer.
   useEffect(() => {
@@ -665,7 +678,7 @@ export default function App() {
     syncConflictBlocked.current = false;
     clearTimeout(saveTimer.current);
     clearTimeout(draftBackupTimer.current);
-    setSyncConflict(null); setConflictDeferred(false); setLocalDraft(null);
+    setSyncConflict(null); setConflictDeferred(false); setRecovery(null);
     setSyncPending(0); setSyncing(false);
     setSelected(null); setDraft({ title: '', content: '', tags: '' });
     setDirty(false); setSaveState('idle'); setLastSaved(null);
@@ -711,7 +724,7 @@ export default function App() {
         setSyncConflict({ draft: latest, current: syncConflict.current });
       }
       if (hasDivergentLocalBackup(item, backup) && selectedIdRef.current === item.noteId) {
-        setLocalDraft(backup);
+        setRecovery(backup ? { noteId: item.noteId, backup } : null);
       }
       toastMsg('Có chỉnh sửa hoặc bản nháp dự phòng khác nội dung. Hãy kiểm tra trước khi quyết định xử lý xung đột.', 'err');
       return false;
@@ -742,8 +755,11 @@ export default function App() {
       setDirty(false);
       dirtyRef.current = false;
       setSaveState(cleanup === 'changed' ? 'backup' : 'saved');
-      if (cleanup === 'changed') setLocalDraft(getLocalDraft(userId, item.noteId));
-      else setLocalDraft(null);
+      if (cleanup === 'changed') {
+        const backup = getLocalDraft(userId, item.noteId);
+        setRecovery(backup ? { noteId: item.noteId, backup } : null);
+      }
+      else setRecovery(null);
     }
     if (cleanup === 'failed') {
       toastMsg('Đã xử lý xung đột trên máy chủ nhưng chưa xóa được bản sao cục bộ. Bản sao vẫn được giữ.', 'err');
@@ -986,7 +1002,7 @@ export default function App() {
   // not migrated or rewritten.
   // Toggle the Nth task-list item (`- [ ]` <-> `- [x]`) from a preview click.
   function toggleTask(index: number) {
-    if (!selected) return;
+    if (!selected || localDraft) return;
     const lines = draft.content.split('\n');
     let seen = -1;
     for (let i = 0; i < lines.length; i++) {
@@ -999,24 +1015,64 @@ export default function App() {
     setDraft({ ...draft, content: lines.join('\n') });
     markDirty(true);
   }
-  function restoreLocalDraft() {
-    if (!localDraft) return;
-    setDraft({ title: localDraft.title, content: localDraft.content, tags: localDraft.tags });
-    markDirty(true); setLocalDraft(null);
-    toastMsg('Đã khôi phục bản nháp chưa đồng bộ');
-  }
-  function discardLocalDraft() {
-    if (!window.confirm('Bỏ bản nháp dự phòng trên thiết bị? Hành động này không thể hoàn tác.')) return;
-    if (selected && userId && !removeLocalDraft(userId, selected.id)) {
-      toastMsg('Không thể xóa bản nháp dự phòng. Bản nháp vẫn được giữ.', 'err');
-      return;
+  function reviewedRecovery(): LocalDraftBackup | null {
+    if (!selected || !localDraft || !userId) return null;
+    const latest = getLocalDraft(userId, selected.id);
+    if (!recoveryMatches(localDraft, latest)) {
+      if (latest) setRecovery({ noteId: selected.id, backup: latest });
+      toastMsg('Bản nháp đã thay đổi hoặc không đọc được. Hãy kiểm tra lại trước khi quyết định.', 'err');
+      return null;
     }
-    setLocalDraft(null);
+    return latest;
+  }
+  function restoreLocalDraft(): boolean {
+    const latest = reviewedRecovery();
+    if (!latest || !localDraft) return false;
+    if (!canRestoreRecovery(localDraft, latest, draft, dirtyRef.current)) {
+      toastMsg('Editor có nội dung chưa lưu khác bản nháp. Hãy tạo bản sao nháp trước.', 'err');
+      return false;
+    }
+    clearTimeout(saveTimer.current); clearTimeout(draftBackupTimer.current);
+    setDraft({ title: latest.title, content: latest.content, tags: latest.tags });
+    markDirty(true); setRecovery(null);
+    toastMsg('Đã đưa bản nháp vào editor; đang chờ lưu');
+    return true;
+  }
+  function discardLocalDraft(): boolean {
+    if (!selected || !userId || !localDraft) return false;
+    if (!window.confirm('Bỏ bản nháp dự phòng trên thiết bị? Hàng đợi offline (nếu có) vẫn được giữ. Hành động này không thể hoàn tác.')) return false;
+    const latest = reviewedRecovery();
+    if (!latest || removeLocalDraftIfMatching(userId, selected.id, latest) !== 'removed') {
+      toastMsg('Không thể xóa đúng bản nháp đã xem. Bản nháp vẫn được giữ.', 'err');
+      return false;
+    }
+    setRecovery(null);
+    if (!dirtyRef.current) setSaveState('idle');
+    return true;
+  }
+  async function copyLocalDraft(): Promise<boolean> {
+    if (!online || !selected || recoveryCopyBusy.current) return false;
+    const latest = reviewedRecovery();
+    if (!latest) return false;
+    const epoch = sessionEpochRef.current;
+    recoveryCopyBusy.current = true;
+    try {
+      await apiPost('/api/notes', { title: (latest.title || 'Ghi chú') + ' (bản nháp)', content: latest.content,
+        tags: latest.tags.split(',').map(tag => tag.trim()).filter(Boolean), notebook_id: selected.notebook_id });
+      if (epoch !== sessionEpochRef.current) return false;
+      toastMsg('Đã tạo ghi chú bản sao; bản nháp gốc vẫn được giữ');
+      void loadNotes(); void loadAll(); void loadTree();
+      return true;
+    } catch (error: any) {
+      if (epoch === sessionEpochRef.current) toastMsg('Không tạo được bản sao: ' + error.message, 'err');
+      return false;
+    } finally { recoveryCopyBusy.current = false; }
   }
   // AI result insertion: the AI panel never writes to a note by itself —
   // the user chooses append (default) or replace (rewrite/spellcheck).
   function insertAIResult(text: string, mode: 'append' | 'replace') {
     if (!selected) { toastMsg('Hãy mở một ghi chú trước', 'err'); return; }
+    if (localDraft) { toastMsg('Hãy xử lý bản nháp được bảo vệ trước khi chèn nội dung.', 'err'); return; }
     const content = mode === 'replace' ? text : (draft.content ? draft.content.replace(/\s+$/, '') + '\n\n' + text : text);
     setDraft({ ...draft, content });
     markDirty(true);
@@ -1201,7 +1257,7 @@ export default function App() {
             onUploadAttachment={uploadAttachment}
             onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
             onSelectNote={async n => { if (n) selectNoteById(n.id); else { if (!(await flushPendingSave())) return; setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
-            localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
+            localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onCopyLocalDraft={copyLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
             searchRequest={searchTarget?.noteId === selected?.id ? searchTarget : null} onClearSearch={() => setSearchTarget(null)}
