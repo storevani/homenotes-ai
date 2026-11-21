@@ -43,6 +43,8 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   syncPending: boolean;
 }) {
   const editorRef = useRef<EditorHandle | null>(null);
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [editorPort, setEditorPort] = useState<ScrollPort | null>(null);
   const [previewPort, setPreviewPort] = useState<ScrollPort | null>(null);
   const [scrollSync, setScrollSync] = useState(() => { try { return localStorage.getItem('hn-scroll-sync') !== 'off'; } catch { return true; } });
@@ -115,8 +117,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const handleFiles = async (files: FileList | File[]) => {
     if (localDraft) return;
     for (const f of Array.from(files)) {
+      if (!mounted.current) return;
       const att = await onUploadAttachment(f);
-      if (!att) continue;
+      if (!mounted.current) return;
+      if (!att) break;
       // Images embed as Markdown images; every other file becomes a plain
       // link so the preview can render an attachment card (never a broken <img>).
       const syntax = isImageMime(att.mime) || isImageMime(f.type)

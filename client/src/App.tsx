@@ -12,6 +12,7 @@ import Sidebar from './components/Sidebar';
 import MenuPopover from './components/MenuPopover';
 import { recoveryMatches, canRestoreRecovery } from './lib/recovery';
 import { RequestGate } from './lib/requestGate';
+import { sameNoteScope, type NoteScope } from './lib/noteScope';
 import { isDialogActive } from './lib/dialogFocus';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
@@ -167,6 +168,9 @@ export default function App() {
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const noteRevisions = useRef(new Map<number, number>());
   const selectedIdRef = useRef<number | null>(null);
+  const selectionGeneration = useRef(0);
+  const scope = (): NoteScope => ({ noteId: selectedIdRef.current, epoch: sessionEpochRef.current, selection: selectionGeneration.current });
+  const scopeCurrent = (start: NoteScope) => sameNoteScope(start, scope());
   const draftBackupTimer = useRef<any>(null);
   const syncRunning = useRef(false);
   const syncConflictBlocked = useRef(false);
@@ -326,6 +330,7 @@ export default function App() {
   useEffect(() => { if (userId) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [userId, loadNotes]);
   useEffect(() => { if (userId) setSyncPending(getOfflineDrafts(userId).length); }, [userId]);
   useLayoutEffect(() => {
+    selectionGeneration.current++;
     metaGate.current.invalidate();
     setMetaLoading(false); setMetaError('');
     if (selected) {
@@ -969,28 +974,44 @@ export default function App() {
       loadTemplates(); toastMsg('Đã lưu mẫu');
     } catch (err: any) { toastMsg('Không lưu được mẫu: ' + err.message, 'err'); }
   }
+  async function updateNoteMetadata(id: number, patch: Record<string, unknown>, fallbackRevision?: number) {
+    const start = scope();
+    const run = async () => {
+      if (start.epoch !== sessionEpochRef.current) return false;
+      try {
+        const revision = noteRevisions.current.get(id) || fallbackRevision;
+        const u: Note = await apiPut('/api/notes/' + id, { ...patch, ...(revision ? { expected_revision: revision } : {}) });
+        if (start.epoch !== sessionEpochRef.current) return false;
+        if (scopeCurrent(start) && start.noteId === id) {
+          noteRevisions.current.set(id, u.revision || 1);
+          setSelected(prev => prev?.id === id ? u : prev);
+          void loadMeta(id);
+        }
+        void loadNotes(); void loadTree();
+        return true;
+      } catch (error: any) {
+        if (start.epoch === sessionEpochRef.current) toastMsg('Không cập nhật được ghi chú: ' + error.message, 'err');
+        return false;
+      }
+    };
+    const pending = saveQueue.current.then(run, run);
+    saveQueue.current = pending.then(() => undefined, () => undefined);
+    return pending;
+  }
   async function changeIcon(icon: string | null) {
-    if (!selected) return;
-    try {
-      const u = await apiPut(`/api/notes/${selected.id}`, { icon });
-      setSelected(u); loadTree();
-    } catch (err: any) { toastMsg('Không đổi được biểu tượng: ' + err.message, 'err'); }
+    if (selected) await updateNoteMetadata(selected.id, { icon }, selected.revision);
   }
   async function setCover(file: File) {
     if (!selected) return;
+    const start = scope(), id = selected.id;
     const att = await uploadAttachment(file);
-    if (!att) return;
-    try {
-      const u = await apiPut(`/api/notes/${selected.id}`, { cover_attachment_id: att.id });
-      setSelected(u); loadMeta(selected.id); toastMsg('Đã đặt ảnh bìa');
-    } catch (err: any) { toastMsg('Không đặt được ảnh bìa: ' + err.message, 'err'); }
+    if (!att || !scopeCurrent(start)) return;
+    if (await updateNoteMetadata(id, { cover_attachment_id: att.id }, selected.revision) && scopeCurrent(start)) toastMsg('Đã đặt ảnh bìa');
   }
   async function clearCover() {
     if (!selected) return;
-    try {
-      const u = await apiPut(`/api/notes/${selected.id}`, { cover_attachment_id: null });
-      setSelected(u); toastMsg('Đã xóa ảnh bìa');
-    } catch (err: any) { toastMsg('Không xóa được ảnh bìa: ' + err.message, 'err'); }
+    const start = scope();
+    if (await updateNoteMetadata(selected.id, { cover_attachment_id: null }, selected.revision) && scopeCurrent(start)) toastMsg('Đã xóa ảnh bìa');
   }
   async function createNotebook() {
     if (!online) { toastMsg('Tạo notebook cần kết nối mạng.', 'err'); return; }
@@ -1001,9 +1022,19 @@ export default function App() {
   async function uploadAttachment(file: File): Promise<any> {
     if (!selected) return null;
     if (!online) { toastMsg('Đính kèm file cần kết nối mạng.', 'err'); return null; }
+    const start = scope();
+    if (start.noteId !== selected.id || recoveryRef.current?.noteId === selected.id) return null;
+    const id = selected.id;
     const fd = new FormData(); fd.append('file', file);
-    try { const att = await api('/api/notes/' + selected.id + '/attachments', { method: 'POST', body: fd }); loadMeta(selected.id); toastMsg('Đã tải lên file đính kèm'); return att; }
-    catch (e: any) { toastMsg('Upload lỗi: ' + e.message, 'err'); return null; }
+    try {
+      const att = await api('/api/notes/' + id + '/attachments', { method: 'POST', body: fd });
+      if (start.epoch !== sessionEpochRef.current) return null;
+      if (!scopeCurrent(start) || recoveryRef.current?.noteId === id) {
+        toastMsg('File đã tải vào ghi chú gốc; không chèn vào ghi chú đang mở.');
+        return null;
+      }
+      void loadMeta(id); toastMsg('Đã tải lên file đính kèm'); return att;
+    } catch (e: any) { if (start.epoch === sessionEpochRef.current) toastMsg('Upload lỗi: ' + e.message, 'err'); return null; }
   }
   async function importMd(file: File) {
     if (!online) { toastMsg('Import Markdown cần kết nối mạng.', 'err'); return; }
@@ -1058,10 +1089,7 @@ export default function App() {
     }
   }
   async function toggleNoteFlag(n: Note, field: 'is_pinned' | 'is_favorite') {
-    try {
-      const u = await apiPut(`/api/notes/${n.id}`, { [field]: !n[field] });
-      if (selected?.id === n.id) setSelected(u); loadNotes();
-    } catch (err: any) { toastMsg('Không cập nhật được: ' + err.message, 'err'); }
+    await updateNoteMetadata(n.id, { [field]: !n[field] }, n.revision);
   }
   // Markdown is the only active editor. Legacy per-note editor_mode metadata
   // and the old hn-editor-mode browser preference are intentionally ignored,
@@ -1290,9 +1318,9 @@ export default function App() {
           </div>
         )}
         <div className={selected || focusMode ? 'contents' : 'hidden lg:contents'}>
-          <EditorPane note={selected} draft={draft} setDraft={setDraft} setDirty={markDirty} dirty={dirty} saveState={saveState} lastSaved={lastSaved}
+          <EditorPane key={userId + ':' + (selected?.id ?? 'none')} note={selected} draft={draft} setDraft={setDraft} setDirty={markDirty} dirty={dirty} saveState={saveState} lastSaved={lastSaved}
             onSave={() => saveNote()} notebooks={notebooks}
-            onChangeNotebook={async id => { if (!selected) return; const u = await apiPut(`/api/notes/${selected.id}`, { notebook_id: id }); setSelected(u); loadNotes(); }}
+            onChangeNotebook={async id => { if (selected) await updateNoteMetadata(selected.id, { notebook_id: id }, selected.revision); }}
             onToggleFav={() => selected && toggleNoteFlag(selected, 'is_favorite')}
             onTogglePin={() => selected && toggleNoteFlag(selected, 'is_pinned')}
             onTrash={async () => { if (!selected || !(await flushPendingSave())) return; await apiPost(`/api/notes/${selected.id}/trash`, {}); toastMsg('Đã chuyển vào thùng rác'); try { localStorage.removeItem('hn-selected-id'); } catch {} setSelected(null); loadNotes(); loadTree(); }}
@@ -1333,7 +1361,11 @@ export default function App() {
               }
             }}
             onUploadAttachment={uploadAttachment}
-            onDeleteAttachment={async id => { await apiDel(`/api/attachments/${id}`); if (selected) loadMeta(selected.id); }}
+            onDeleteAttachment={async id => {
+              const start = scope();
+              try { await apiDel(`/api/attachments/${id}`); if (scopeCurrent(start) && start.noteId) void loadMeta(start.noteId); }
+              catch (error: any) { if (scopeCurrent(start)) toastMsg('Không xóa được file: ' + error.message, 'err'); }
+            }}
             onSelectNote={async n => { if (n) selectNoteById(n.id); else { openGate.current.invalidate(); openingRef.current = false; setOpeningNote(null); setOpenError(null); if (!(await flushPendingSave())) return; setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onCopyLocalDraft={copyLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
