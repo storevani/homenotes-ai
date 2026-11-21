@@ -24,7 +24,9 @@
     "test:ux1": "node --experimental-strip-types scripts/test-ux1.mts",
     "test:ux2": "node --experimental-strip-types scripts/test-ux2.mts",
     "test:ux3": "tsx scripts/test-ux3.mts",
-    "test:ux4a": "tsx scripts/test-ux4a.mts"
+    "test:ux4a": "tsx scripts/test-ux4a.mts",
+    "test:ux7": "tsx scripts/test-ux7.mts",
+    "test:browser": "node scripts/run-isolated-test.mjs browser"
   },
   "dependencies": {
     "archiver": "^8.0.0",
@@ -78,7 +80,9 @@
     "tailwindcss": "^4.1.12",
     "tsx": "^4.20.5",
     "typescript": "^5.9.2",
-    "vite": "^7.1.5"
+    "vite": "^7.1.5",
+    "@codemirror/commands": "6.8.1",
+    "playwright": "1.58.2"
   },
   "overrides": {
     "katex": "0.19.1",

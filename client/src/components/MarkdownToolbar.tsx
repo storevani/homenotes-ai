@@ -1,4 +1,4 @@
-import { Heading2, Bold, Italic, Strikethrough, Link2, Code, SquareCode, List, ListOrdered, ListChecks, Table, Quote, Image } from 'lucide-react';
+import { Heading2, Bold, Italic, Strikethrough, Link2, Code, SquareCode, List, ListOrdered, ListChecks, Table, Quote, Image, Undo2, Redo2 } from 'lucide-react';
 import type { EditorHandle } from './Editor';
 
 export type ToolbarAction = 'h2' | 'bold' | 'italic' | 'strike' | 'link' | 'code' | 'codeblock' | 'bullet' | 'numbered' | 'checklist' | 'table' | 'quote' | 'image';
@@ -41,6 +41,8 @@ const ITEMS: { action: ToolbarAction; label: string; hint: string; Icon: any }[]
 export default function MarkdownToolbar({ editorRef, onPickImage }: { editorRef: React.RefObject<EditorHandle | null>; onPickImage: () => void }) {
   return (
     <div className="scrollbar-none flex items-center gap-0.5 overflow-x-auto px-2 py-1.5 border-b border-line bg-surface shrink-0" role="toolbar" aria-label="Markdown toolbar">
+      <button type="button" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác" onMouseDown={e => e.preventDefault()} onClick={() => editorRef.current?.undo?.()} className="min-w-[42px] min-h-[42px] shrink-0 grid place-items-center rounded-lg hover:bg-hover"><Undo2 size={16}/></button>
+      <button type="button" title="Làm lại (Ctrl+Shift+Z)" aria-label="Làm lại" onMouseDown={e => e.preventDefault()} onClick={() => editorRef.current?.redo?.()} className="min-w-[42px] min-h-[42px] shrink-0 grid place-items-center rounded-lg hover:bg-hover"><Redo2 size={16}/></button>
       {ITEMS.map(({ action, label, hint, Icon }) => (
         <button key={action} type="button" title={`${label} — ${hint}`} aria-label={hint}
           onMouseDown={e => e.preventDefault()}

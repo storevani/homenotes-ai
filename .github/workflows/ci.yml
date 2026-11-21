@@ -44,8 +44,13 @@ jobs:
           npm run test:ux2
           npm run test:ux3
           npm run test:ux4a
+          npm run test:ux7
           npx --no-install tsx scripts/roundtrip-test.ts
           node scripts/test-isolation-guards.mjs
+      - name: Install isolated Chromium
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Browser editor regressions
+        run: npm run test:browser
       - name: Isolated API and data safety regressions
         run: |
           npm run test:smoke

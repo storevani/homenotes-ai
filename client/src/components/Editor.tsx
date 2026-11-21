@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { Annotation, EditorState, Compartment } from '@codemirror/state';
+import { Annotation, EditorState, Compartment, Transaction } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
+import { history, historyKeymap, undo, redo } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { closeBrackets } from '@codemirror/autocomplete';
 import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
@@ -9,6 +10,8 @@ import { scrollEdge, writeEdge, type ScrollPort } from '../lib/scrollSync';
 
 export type EditorHandle = {
   focus: () => void;
+  undo?: () => void;
+  redo?: () => void;
   hasFocus: () => boolean;
   insertAtCursor: (text: string) => void;
   wrapSelection: (before: string, after?: string, placeholder?: string) => void;
@@ -48,6 +51,8 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
         doc: value,
         extensions: [
           markdown(),
+          history(),
+          keymap.of(historyKeymap),
           syntaxHighlighting(defaultHighlightStyle),
           closeBrackets(),
           EditorView.lineWrapping,
@@ -124,7 +129,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
     const v = viewRef.current;
     if (v && value !== lastEmittedRef.current) {
       const anchor = Math.min(v.state.selection.main.head, value.length);
-      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, selection: { anchor }, annotations: externalValue.of(true) });
+      v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: value }, selection: { anchor }, annotations: [externalValue.of(true), Transaction.addToHistory.of(false)] });
       lastEmittedRef.current = value;
     }
   }, [value]);
@@ -146,6 +151,8 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
       try { v.dispatch({ effects: EditorView.scrollIntoView(v.state.selection.main.head, { y: 'center' }) }); } catch {}
     };
     return {
+    undo: () => { const v = viewRef.current; if (v && !v.state.readOnly) { undo(v); v.focus(); } },
+    redo: () => { const v = viewRef.current; if (v && !v.state.readOnly) { redo(v); v.focus(); } },
     hasFocus: () => !!viewRef.current?.hasFocus,
     focus: () => { const v = viewRef.current; if (!v) return; v.focus(); scrollCursorIntoView(v); },
     insertAtCursor: (text: string) => {

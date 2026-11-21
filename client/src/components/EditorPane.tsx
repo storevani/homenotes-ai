@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, lazy, Suspense } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, lazy, Suspense } from 'react';
 import {
   Star, Pin, Trash2, RotateCcw, Paperclip, History, Download, Clock, Link2, PenLine,
   Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff, Sparkles,
@@ -36,13 +36,15 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   onUploadAttachment: (f: File) => Promise<any>; onDeleteAttachment: (id: number) => void; onSelectNote: (n: any) => void;
   onCreateNote: () => void; online: boolean;
   localDraft: { title: string; content: string; tags: string; savedAt: number } | null;
-  onRestoreLocalDraft: () => boolean; onDiscardLocalDraft: () => boolean; onCopyLocalDraft: () => Promise<boolean>; onToggleTask: (index: number) => void; onOpenAI: () => void;
+  onRestoreLocalDraft: () => boolean; onDiscardLocalDraft: () => boolean; onCopyLocalDraft: () => Promise<boolean>; onToggleTask: (line: number, snapshot: string) => boolean; onOpenAI: () => void;
   ancestors: Ancestor[]; onChangeIcon: (icon: string | null) => void;
   onSetCover: (f: File) => void; onClearCover: () => void; onSaveAsTemplate: () => void;
   searchRequest: { query: string; nonce: number } | null; onClearSearch: () => void;
   syncPending: boolean;
 }) {
   const editorRef = useRef<EditorHandle | null>(null);
+  const mounted = useRef(false);
+  useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const [editorPort, setEditorPort] = useState<ScrollPort | null>(null);
   const [previewPort, setPreviewPort] = useState<ScrollPort | null>(null);
   const [scrollSync, setScrollSync] = useState(() => { try { return localStorage.getItem('hn-scroll-sync') !== 'off'; } catch { return true; } });
@@ -115,8 +117,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const handleFiles = async (files: FileList | File[]) => {
     if (localDraft) return;
     for (const f of Array.from(files)) {
+      if (!mounted.current) return;
       const att = await onUploadAttachment(f);
-      if (!att) continue;
+      if (!mounted.current) return;
+      if (!att) break;
       // Images embed as Markdown images; every other file becomes a plain
       // link so the preview can render an attachment card (never a broken <img>).
       const syntax = isImageMime(att.mime) || isImageMime(f.type)
@@ -278,7 +282,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       <div className="border-t border-line bg-surface px-3 sm:px-5 py-2 hn-safe-bottom flex items-center gap-3 flex-wrap text-xs text-muted shrink-0">
         <span>{counts.words} từ · {counts.chars} ký tự</span>
         <span className="inline-flex items-center gap-1"><Clock size={12} /> Tạo {fmtDateTime(note.created_at)}</span>
-        <label className="inline-flex items-center gap-1 cursor-pointer text-accentink font-medium min-h-[32px]"><Paperclip size={13} /> Đính kèm ({attachments.length})<input type="file" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} /></label>
+        <label className="inline-flex items-center gap-1 cursor-pointer text-accentink font-medium min-h-[32px]"><Paperclip size={13} /> Đính kèm ({attachments.length})<input data-testid="note-attachment-upload" aria-label="Tải tệp đính kèm" type="file" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} /></label>
         {attachments.map((a: any) => (
           <span key={a.id} className="inline-flex items-center gap-1 bg-hover rounded-full px-2 py-1 text-xs">
             <a href={`/api/attachments/${a.id}/download`} className="underline truncate max-w-[140px]">{a.original_name}</a>
