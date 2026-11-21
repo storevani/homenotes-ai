@@ -63,7 +63,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const findInput = useRef<HTMLInputElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLElement>(null);
-  const headings = useMemo(() => headingsOf(draft.content), [draft.content]);
+  const headings = useMemo(() => outlineOpen ? headingsOf(draft.content) : [], [draft.content, outlineOpen]);
   const matches = useMemo(() => findOpen ? findLiteralMatches(draft.content, findQuery) : [], [draft.content, findOpen, findQuery]);
   const safeFindIndex = matches.length ? Math.min(findIndex, matches.length - 1) : 0;
   const lineOffsets = useMemo(() => lineStarts(draft.content), [draft.content]);
@@ -135,7 +135,8 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   }, [findOpen, matches, safeFindIndex, lineOffsets, showEditor, showPreview, editorPort, previewPort]);
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
-      if (!note || event.defaultPrevented || isDialogActive() || !paneRef.current?.contains(document.activeElement)) return;
+      if (!note || event.defaultPrevented || isDialogActive() ||
+          (document.activeElement !== document.body && !paneRef.current?.contains(document.activeElement))) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault(); event.stopPropagation(); setFindOpen(true); findInput.current?.focus();
       }
@@ -353,7 +354,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
           </div>
           {split && <div role="separator" aria-label="Tỷ lệ chia đôi" aria-orientation="vertical" aria-valuemin={25} aria-valuemax={75} aria-valuenow={Math.round(splitRatio)} tabIndex={0}
             className="relative shrink-0 w-2 cursor-col-resize touch-none bg-line hover:bg-accent focus-visible:bg-accent outline-none"
-            onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); }}
+            onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.focus({ preventScroll: true }); e.currentTarget.setPointerCapture(e.pointerId); }}
             onPointerMove={e => { if (!e.currentTarget.hasPointerCapture(e.pointerId)) return; const bounds = splitRef.current?.getBoundingClientRect(); if (bounds?.width) setSplitRatio(clampSplit((e.clientX-bounds.left)/bounds.width*100)); }}
             onDoubleClick={() => setSplitRatio(50)}
             onKeyDown={e => { if (['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) { e.preventDefault(); setSplitRatio(v => clampSplit(e.key === 'Home' ? 25 : e.key === 'End' ? 75 : v + (e.key === 'ArrowLeft' ? -5 : 5))); } }} />}

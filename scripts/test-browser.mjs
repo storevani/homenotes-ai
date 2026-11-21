@@ -61,7 +61,7 @@ try {
     assert.ok(response.ok());
     uploaded(); await hold; await route.fulfill({response});
   });
-  await page.locator('label input[type=file]').setInputFiles({name:'fixture.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
+  await page.getByLabel(/^Đính kèm \(/).setInputFiles({name:'fixture.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
   await gotUpload;
   await choose('Browser B').click();
   await page.waitForFunction(()=>document.querySelector('input[aria-label="Tiêu đề ghi chú"]')?.value==='Browser B');
@@ -70,6 +70,28 @@ try {
   await page.getByText('File đã tải vào ghi chú gốc; không chèn vào ghi chú đang mở.',{exact:true}).waitFor();
   assert.ok(!(await editor.innerText()).includes('fixture.txt'));
   await page.unroute(uploadPath);
+  // Delay a real metadata acknowledgement while its note is left.
+  let updated, releaseMeta;
+  const gotMeta=new Promise(r=>updated=r), holdMeta=new Promise(r=>releaseMeta=r);
+  const metadataPath=/\/api\/notes\/\d+$/;
+  await page.route(metadataPath,async route=>{
+    if(route.request().method()!=='PUT' || !('is_pinned' in (route.request().postDataJSON() || {}))) return route.continue();
+    const response=await route.fetch();
+    assert.ok(response.ok());
+    updated(); await holdMeta; await route.fulfill({response});
+  });
+  await page.getByRole('button',{name:'Thao tác Browser B',exact:true}).click();
+  await page.getByRole('menuitem',{name:'Ghim',exact:true}).click();
+  await gotMeta;
+  await choose('Browser A').click();
+  await page.waitForFunction(()=>document.querySelector('input[aria-label="Tiêu đề ghi chú"]')?.value==='Browser A');
+  const metaFinished=page.waitForResponse(r=>metadataPath.test(r.url())&&r.request().method()==='PUT'&&'is_pinned' in (r.request().postDataJSON()||{}));
+  releaseMeta(); await metaFinished;
+  await page.waitForTimeout(200);
+  assert.equal(await title.inputValue(),'Browser A');
+  await page.unroute(metadataPath);
+  await choose('Browser B').click();
+  await page.waitForFunction(()=>document.querySelector('input[aria-label="Tiêu đề ghi chú"]')?.value==='Browser B');
   // UX-8: actual split geometry, keyboard resize and persisted settings.
   const divider=page.getByRole('separator',{name:'Tỷ lệ chia đôi'});
   await divider.focus(); await page.keyboard.press('ArrowRight');
@@ -89,11 +111,15 @@ try {
   assert.equal((await page.locator('.hn-find-current').innerText()).toLowerCase(),'real');
   await page.getByRole('button',{name:'Đóng tìm trong ghi chú'}).click();
   await editor.click(); await page.keyboard.press('Control+End');
-  await page.keyboard.insertText('\n\n## Outline test\n\nbody');
+  await page.keyboard.insertText('\n\n'+Array.from({length:24},(_,i)=>'## Outline section '+i+'\n\n'+Array.from({length:8},(_,j)=>'Paragraph '+i+'-'+j+'\n').join('\n')).join('\n\n'));
   await page.getByRole('button',{name:'Mục lục',exact:true}).click();
-  const heading=page.getByRole('navigation',{name:'Mục lục ghi chú'}).getByRole('button',{name:'Outline test',exact:true});
+  const heading=page.getByRole('navigation',{name:'Mục lục ghi chú'}).getByRole('button',{name:'Outline section 12',exact:true});
   await heading.click();
-  assert.equal(await heading.getAttribute('aria-current'),'location');
+  await page.waitForFunction(()=>document.querySelector('nav[aria-label="Mục lục ghi chú"] [aria-current="location"]')?.textContent==='Outline section 12');
+  await page.waitForFunction(()=>{
+    const preview=document.querySelector('.hn-preview')?.parentElement, source=document.querySelector('.cm-scroller');
+    return preview && source && preview.scrollTop>0 && source.scrollTop>0;
+  });
   await page.getByRole('button',{name:'Mục lục',exact:true}).click();
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('tab',{name:'Xem trước',exact:true}).click();

@@ -394,10 +394,11 @@ export default function App() {
       return false;
     }
     const noteId = selected.id;
+    const start = scope();
     const seq = ++saveSeq.current;
     const version = editVersionRef.current;
     const epoch = sessionEpochRef.current;
-    const current = () => epoch === sessionEpochRef.current &&
+    const current = () => scopeCurrent(start) && epoch === sessionEpochRef.current &&
       seq === saveSeq.current && selectedIdRef.current === noteId && editVersionRef.current === version &&
       recoveryRef.current?.noteId !== noteId;
     if (current()) setSaveState('saving');
@@ -636,13 +637,14 @@ export default function App() {
     }
     const editVersion = editVersionRef.current;
     const noteId = selected.id;
+    const start = scope();
     const backedUp = !!userId && cacheLocalDraft(userId, noteId, { ...draft, savedAt: Date.now() });
     clearTimeout(saveTimer.current);
     let saved = false;
     try { saved = await saveNote(); } catch {}
     // Do not navigate away if a new keystroke arrived during the await,
     // even if the older request has already been acknowledged by the server.
-    if (editVersionRef.current !== editVersion || selectedIdRef.current !== noteId) {
+    if (!scopeCurrent(start) || editVersionRef.current !== editVersion || selectedIdRef.current !== noteId) {
       toastMsg('Bản nháp vừa thay đổi trong lúc lưu; hãy thử chuyển ghi chú lại.', 'err');
       return false;
     }
@@ -1337,11 +1339,12 @@ export default function App() {
             onRestoreVersion={async vid => {
               if (!selected) return false;
               const noteId = selected.id;
+              const start = scope();
               const editVersion = editVersionRef.current;
               const sessionEpoch = sessionEpochRef.current;
               if (!window.confirm('Khôi phục phiên bản cũ sẽ thay nội dung hiện tại trên máy chủ. Phiên bản hiện tại sẽ được giữ trong lịch sử. Tiếp tục?')) return false;
               if (!(await flushPendingSave())) return false;
-              if (sessionEpoch !== sessionEpochRef.current || selectedIdRef.current !== noteId || editVersionRef.current !== editVersion) return false;
+              if (!scopeCurrent(start) || sessionEpoch !== sessionEpochRef.current || selectedIdRef.current !== noteId || editVersionRef.current !== editVersion) return false;
               if (!canReadOfflineDraftQueue(userId) ||
                   getOfflineDrafts(userId).some(d => d.noteId === noteId) ||
                   getLocalDraft(userId, noteId)) {
@@ -1350,7 +1353,7 @@ export default function App() {
               }
               try {
                 const u = await apiPost(`/api/notes/${noteId}/versions/${vid}/restore`, {});
-                if (sessionEpoch !== sessionEpochRef.current || selectedIdRef.current !== noteId ||
+                if (!scopeCurrent(start) || sessionEpoch !== sessionEpochRef.current || selectedIdRef.current !== noteId ||
                     editVersionRef.current !== editVersion) {
                   toastMsg('Phiên bản đã được khôi phục trên máy chủ, nhưng editor đã thay đổi. Hãy kiểm tra trước khi tiếp tục.', 'err');
                   return false;
