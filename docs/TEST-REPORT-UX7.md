@@ -6,3 +6,5 @@
 - No schema migration, production access, Tiptap removal or AI changes.
 
 Review: guard new/create/import and trash/restore responses with note and edit snapshots; browser suite delays a real upload response and switches notes while it is pending.
+
+Follow-up review: autosave/flush and history restoration are also bound to the selection generation (including A→B→A). Browser tests cover delayed attachment and pin metadata responses.
