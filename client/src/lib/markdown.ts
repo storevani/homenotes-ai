@@ -1,4 +1,5 @@
-import { Marked, type Token } from 'marked';
+import { Marked, Renderer, type Token, type Tokens } from 'marked';
+import { mapTaskLines } from './taskSource';
 import { MarkdownSource, lineStarts, lineAtOffset } from './markdownSource';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js';
@@ -15,7 +16,7 @@ function escapeHtml(t: string): string {
 // valid types, uppercase only — anything else stays a normal blockquote,
 // as on GitHub. Lines inside fenced code blocks are left untouched.
 const ALERT_FIRST_RE = /^>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/;
-function transformAlerts(src: MarkdownSource, marked: Marked): MarkdownSource {
+function transformAlerts(src: MarkdownSource, marked: Marked, originalStarts: number[], taskLines: WeakMap<object, number>): MarkdownSource {
   const lines = src.text.split('\n');
   const starts = lineStarts(src.text);
   const replacements: { from: number; to: number; text: string }[] = [];
@@ -37,7 +38,11 @@ function transformAlerts(src: MarkdownSource, marked: Marked): MarkdownSource {
       i++;
     }
     while (body.length && body[body.length - 1].trim() === '') body.pop();
-    const inner = marked.parse(body.join('\n'), { gfm: true, breaks: false, async: false }) as string;
+    const innerText = body.join('\n');
+    const innerStarts = lineStarts(innerText);
+    const innerTokens = marked.lexer(innerText, { ...marked.defaults, breaks: false });
+    mapTaskLines(marked, innerTokens, innerText, offset => lineAtOffset(originalStarts, src.originalOffset(starts[first + lineAtOffset(innerStarts, offset)])), taskLines);
+    const inner = marked.parser(innerTokens, { ...marked.defaults, breaks: false });
     const meta = CALLOUT_META[type];
     const rendered = '<div class="hn-alert hn-alert-' + type.toLowerCase() + '" data-alert="' + type + '">\n'
       + '<p class="hn-alert-title">' + calloutIconSvg(type) + '<span>' + meta.label + '</span>'
@@ -61,7 +66,13 @@ export function renderMarkdown(src: string): string {
   s = s.replaceRegex(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => {
     try { return katex.renderToString(tex, { displayMode: true, throwOnError: false }); } catch { return tex; }
   });
+  const taskLines = new WeakMap<object, number>();
   const renderer = {
+    listitem(this: Renderer, item: Tokens.ListItem) {
+      const html = Renderer.prototype.listitem.call(this, item);
+      const line = taskLines.get(item);
+      return item.task && line ? html.replace(/<input(?=[^>]*type="checkbox")/, '<input data-hn-task-line="' + line + '"') : html;
+    },
     code({ text, lang }: any) {
       if (lang === 'mermaid') return text; // already handled
       const langOk = lang && hljs.getLanguage(lang) ? lang : 'plaintext';
@@ -72,10 +83,11 @@ export function renderMarkdown(src: string): string {
   const marked = new Marked({ renderer: renderer as any, breaks: true, gfm: true });
   // GitHub Alerts must be transformed after marked.use so the inner
   // content is rendered with the same renderer (e.g. hljs code blocks).
-  s = transformAlerts(s, marked);
+  s = transformAlerts(s, marked, starts, taskLines);
   // Lex once with the same parser as rendering. Find raw top-level tokens
   // in source order; source positions survive preprocessing.
   const tokens = marked.lexer(s.text);
+  mapTaskLines(marked, tokens, s.text, offset => lineAtOffset(starts, s.originalOffset(offset)), taskLines);
   const anchored: Token[] = [];
   let cursor = 0, lastLine = 0;
   for (const token of tokens) {

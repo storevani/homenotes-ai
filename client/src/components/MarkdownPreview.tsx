@@ -26,7 +26,7 @@ function fileKindLabel(mime: string, name: string): string {
 }
 
 export default function MarkdownPreview({ markdown, dark, attachments = [], onToggleTask, searchRequest, onScrollPort }: {
-  markdown: string; dark: boolean; attachments?: AttachmentMeta[]; onToggleTask?: (index: number) => void;
+  markdown: string; dark: boolean; attachments?: AttachmentMeta[]; onToggleTask?: (line: number, snapshot: string) => boolean;
   searchRequest?: { query: string; nonce: number } | null;
   onScrollPort?: (port: ScrollPort | null) => void;
 }) {
@@ -57,16 +57,6 @@ export default function MarkdownPreview({ markdown, dark, attachments = [], onTo
         try { await navigator.clipboard.writeText(code); btn.textContent = 'Đã copy'; setCopied(true); setTimeout(() => { btn.textContent = 'Copy'; }, 1500); } catch {}
       });
       pre.appendChild(btn);
-    });
-    // Task-list checkboxes: make them interactive (marked renders them
-    // disabled). Clicking toggles the Nth `- [ ]` / `- [x]` line in source.
-    const boxes = Array.from(el.querySelectorAll<HTMLInputElement>('li > input[type="checkbox"], .task-list-item > input[type="checkbox"]'));
-    boxes.forEach((cb, i) => {
-      cb.disabled = !onToggleTaskRef.current;
-      cb.addEventListener('change', () => {
-        if (onToggleTaskRef.current) onToggleTaskRef.current(i);
-        else cb.checked = !cb.checked;
-      });
     });
     // Non-image attachments: replace the plain link with an attachment card
     // (icon, name, size, download). Image embeds are left as <img>.
@@ -142,8 +132,19 @@ export default function MarkdownPreview({ markdown, dark, attachments = [], onTo
     return () => clearTimeout(t);
   }, [html, dark]);
   useEffect(() => {
-    ref.current?.querySelectorAll<HTMLInputElement>('li > input[type="checkbox"], .task-list-item > input[type="checkbox"]').forEach(cb => { cb.disabled = !onToggleTask; });
-  }, [html, onToggleTask]);
+    const root = ref.current;
+    if (!root) return;
+    root.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach(cb => {
+      cb.disabled = !onToggleTask || !cb.hasAttribute('data-hn-task-line');
+    });
+    const change = (event: Event) => {
+      const cb = event.target;
+      if (!(cb instanceof HTMLInputElement) || cb.type !== 'checkbox') return;
+      if (!onToggleTaskRef.current?.(Number(cb.dataset.hnTaskLine), markdown)) cb.checked = !cb.checked;
+    };
+    root.addEventListener('change', change);
+    return () => root.removeEventListener('change', change);
+  }, [html, markdown, onToggleTask]);
 
   useEffect(() => {
     const root = ref.current;

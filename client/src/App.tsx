@@ -13,6 +13,7 @@ import MenuPopover from './components/MenuPopover';
 import { recoveryMatches, canRestoreRecovery } from './lib/recovery';
 import { RequestGate } from './lib/requestGate';
 import { sameNoteScope, type NoteScope } from './lib/noteScope';
+import { toggleTaskAtLine } from './lib/taskSource';
 import { isDialogActive } from './lib/dialogFocus';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
@@ -1091,23 +1092,13 @@ export default function App() {
   async function toggleNoteFlag(n: Note, field: 'is_pinned' | 'is_favorite') {
     await updateNoteMetadata(n.id, { [field]: !n[field] }, n.revision);
   }
-  // Markdown is the only active editor. Legacy per-note editor_mode metadata
-  // and the old hn-editor-mode browser preference are intentionally ignored,
-  // not migrated or rewritten.
-  // Toggle the Nth task-list item (`- [ ]` <-> `- [x]`) from a preview click.
-  function toggleTask(index: number) {
-    if (!selected || localDraft) return;
-    const lines = draft.content.split('\n');
-    let seen = -1;
-    for (let i = 0; i < lines.length; i++) {
-      const m = lines[i].match(/^(\s*(?:[-*+]|\d+\.)\s+)\[([ xX])\](.*)$/);
-      if (!m) continue;
-      seen++;
-      if (seen === index) { lines[i] = `${m[1]}[${m[2] === ' ' ? 'x' : ' '}]${m[3]}`; break; }
-    }
-    if (seen < index) return;
-    setDraft({ ...draft, content: lines.join('\n') });
+  function toggleTask(line: number, snapshot: string): boolean {
+    if (!selected || localDraft || draft.content !== snapshot) return false;
+    const next = toggleTaskAtLine(snapshot, line);
+    if (next === null) return false;
+    setDraft({ ...draft, content: next });
     markDirty(true);
+    return true;
   }
   function reviewedRecovery(): LocalDraftBackup | null {
     if (!selected || !localDraft || !userId) return null;

@@ -36,7 +36,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   onUploadAttachment: (f: File) => Promise<any>; onDeleteAttachment: (id: number) => void; onSelectNote: (n: any) => void;
   onCreateNote: () => void; online: boolean;
   localDraft: { title: string; content: string; tags: string; savedAt: number } | null;
-  onRestoreLocalDraft: () => boolean; onDiscardLocalDraft: () => boolean; onCopyLocalDraft: () => Promise<boolean>; onToggleTask: (index: number) => void; onOpenAI: () => void;
+  onRestoreLocalDraft: () => boolean; onDiscardLocalDraft: () => boolean; onCopyLocalDraft: () => Promise<boolean>; onToggleTask: (line: number, snapshot: string) => boolean; onOpenAI: () => void;
   ancestors: Ancestor[]; onChangeIcon: (icon: string | null) => void;
   onSetCover: (f: File) => void; onClearCover: () => void; onSaveAsTemplate: () => void;
   searchRequest: { query: string; nonce: number } | null; onClearSearch: () => void;
