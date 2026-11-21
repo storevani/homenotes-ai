@@ -61,7 +61,7 @@ try {
     assert.ok(response.ok());
     uploaded(); await hold; await route.fulfill({response});
   });
-  await page.getByLabel(/^Đính kèm \(/).setInputFiles({name:'fixture.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
+  await page.getByTestId('note-attachment-upload').setInputFiles({name:'fixture.txt',mimeType:'text/plain',buffer:Buffer.from('fixture')});
   await gotUpload;
   await choose('Browser B').click();
   await page.waitForFunction(()=>document.querySelector('input[aria-label="Tiêu đề ghi chú"]')?.value==='Browser B');
