@@ -31,7 +31,8 @@ export function headingAt(headings: Heading[], line: number): number | null {
 }
 export function findLiteralMatches(text: string, query: string, cap = 5000): FindMatch[] {
   if (!query) return [];
-  const re = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\query.replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')'), 'giu');
+  const escaped = Array.from(query).map(char => '\\^$.*+?()[]{}|'.includes(char) ? '\\' + char : char).join('');
+  const re = new RegExp(escaped, 'giu');
   const result: FindMatch[] = [];
   for (const match of text.matchAll(re)) {
     result.push({ from: match.index!, to: match.index! + match[0].length });

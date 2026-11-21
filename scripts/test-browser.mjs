@@ -11,14 +11,17 @@ try {
   await context.route('**/*', route=>new URL(route.request().url()).origin===base ? route.continue() : route.abort());
   const page=await context.newPage();
   page.setDefaultTimeout(15000);
+  // Provision a disposable fixture through the verified loopback API;
+  // browser interaction tests begin at the login form.
+  const setup=await fetch(base+'/api/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'browser-test',password:'Browser-test-only-123!'})});
+  assert.equal(setup.status,200,'fixture setup');
   await page.goto(base);
-  await page.getByPlaceholder('Username').fill('browser-test');
-  await page.locator('input[type=password]').fill('Browser-test-only-123!');
-  await page.getByRole('button',{name:'Tạo tài khoản admin'}).click();
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).waitFor();
   await page.getByPlaceholder('Username').fill('browser-test');
   await page.locator('input[type=password]').fill('Browser-test-only-123!');
+  const loginResponse=page.waitForResponse(r=>r.url()===base+'/api/login'&&r.request().method()==='POST');
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();
+  assert.equal((await loginResponse).status(),200,'browser login');
   const create=page.getByRole('button',{name:'Tạo ghi chú mới',exact:true});
   await create.click();
   const editor=page.locator('.cm-content');
@@ -41,7 +44,7 @@ try {
   await page.keyboard.insertText(fence+'\n- [ ] fake\n'+fence+'\n\n- [ ] real');
   await page.getByRole('tab',{name:'Chia đôi',exact:true}).click();
   const box=page.locator('.hn-preview input[data-hn-task-line="5"]');
-  await box.check();
+  await box.waitFor(); await box.check();
   await page.waitForFunction(()=>document.querySelector('.cm-content')?.textContent?.includes('- [x] real'));
   assert.ok((await editor.innerText()).includes('- [ ] fake'));
   // Delay a genuine attachment response after the isolated server commits it.
@@ -67,6 +70,31 @@ try {
   await page.getByText('File đã tải vào ghi chú gốc; không chèn vào ghi chú đang mở.',{exact:true}).waitFor();
   assert.ok(!(await editor.innerText()).includes('fixture.txt'));
   await page.unroute(uploadPath);
+  // UX-8: actual split geometry, keyboard resize and persisted settings.
+  const divider=page.getByRole('separator',{name:'Tỷ lệ chia đôi'});
+  await divider.focus(); await page.keyboard.press('ArrowRight');
+  assert.equal(await divider.getAttribute('aria-valuenow'),'55');
+  await divider.dblclick();
+  assert.equal(await divider.getAttribute('aria-valuenow'),'50');
+  const bounds=await divider.boundingBox();
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  await page.mouse.down(); await page.mouse.move(bounds.x+70,bounds.y+bounds.height/2,{steps:5}); await page.mouse.up();
+  assert.ok(Number(await divider.getAttribute('aria-valuenow'))>50);
+  await page.getByRole('button',{name:'Tăng cỡ chữ',exact:true}).click();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('hn-writing-font')),'15');
+  await page.getByRole('button',{name:'Tìm trong ghi chú',exact:true}).click();
+  await page.getByRole('textbox',{name:'Nội dung cần tìm'}).fill('real');
+  await page.locator('.hn-find-current').waitFor();
+  await page.locator('.hn-preview mark.hn-search-hit').waitFor();
+  assert.equal((await page.locator('.hn-find-current').innerText()).toLowerCase(),'real');
+  await page.getByRole('button',{name:'Đóng tìm trong ghi chú'}).click();
+  await editor.click(); await page.keyboard.press('Control+End');
+  await page.keyboard.insertText('\n\n## Outline test\n\nbody');
+  await page.getByRole('button',{name:'Mục lục',exact:true}).click();
+  const heading=page.getByRole('navigation',{name:'Mục lục ghi chú'}).getByRole('button',{name:'Outline test',exact:true});
+  await heading.click();
+  assert.equal(await heading.getAttribute('aria-current'),'location');
+  await page.getByRole('button',{name:'Mục lục',exact:true}).click();
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('tab',{name:'Xem trước',exact:true}).click();
   assert.ok(await page.locator('.hn-preview').isVisible());
