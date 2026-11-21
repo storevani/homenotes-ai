@@ -92,6 +92,35 @@ try {
   await page.unroute(metadataPath);
   await choose('Browser B').click();
   await page.waitForFunction(()=>document.querySelector('input[aria-label="Tiêu đề ghi chú"]')?.value==='Browser B');
+  // UX-8: actual split geometry, keyboard resize and persisted settings.
+  const divider=page.getByRole('separator',{name:'Tỷ lệ chia đôi'});
+  await divider.focus(); await page.keyboard.press('ArrowRight');
+  assert.equal(await divider.getAttribute('aria-valuenow'),'55');
+  await divider.dblclick();
+  assert.equal(await divider.getAttribute('aria-valuenow'),'50');
+  const bounds=await divider.boundingBox();
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  await page.mouse.down(); await page.mouse.move(bounds.x+70,bounds.y+bounds.height/2,{steps:5}); await page.mouse.up();
+  assert.ok(Number(await divider.getAttribute('aria-valuenow'))>50);
+  await page.getByRole('button',{name:'Tăng cỡ chữ',exact:true}).click();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('hn-writing-font')),'15');
+  await page.getByRole('button',{name:'Tìm trong ghi chú',exact:true}).click();
+  await page.getByRole('textbox',{name:'Nội dung cần tìm'}).fill('real');
+  await page.locator('.hn-find-current').waitFor();
+  await page.locator('.hn-preview mark.hn-search-hit').waitFor();
+  assert.equal((await page.locator('.hn-find-current').innerText()).toLowerCase(),'real');
+  await page.getByRole('button',{name:'Đóng tìm trong ghi chú'}).click();
+  await editor.click(); await page.keyboard.press('Control+End');
+  await page.keyboard.insertText('\n\n'+Array.from({length:24},(_,i)=>'## Outline section '+i+'\n\n'+Array.from({length:8},(_,j)=>'Paragraph '+i+'-'+j+'\n').join('\n')).join('\n\n'));
+  await page.getByRole('button',{name:'Mục lục',exact:true}).click();
+  const heading=page.getByRole('navigation',{name:'Mục lục ghi chú'}).getByRole('button',{name:'Outline section 12',exact:true});
+  await heading.click();
+  await page.waitForFunction(()=>document.querySelector('nav[aria-label="Mục lục ghi chú"] [aria-current="location"]')?.textContent==='Outline section 12');
+  await page.waitForFunction(()=>{
+    const preview=document.querySelector('.hn-preview')?.parentElement, source=document.querySelector('.cm-scroller');
+    return preview && source && preview.scrollTop>0 && source.scrollTop>0;
+  });
+  await page.getByRole('button',{name:'Mục lục',exact:true}).click();
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('tab',{name:'Xem trước',exact:true}).click();
   assert.ok(await page.locator('.hn-preview').isVisible());

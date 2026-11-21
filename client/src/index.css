@@ -290,3 +290,13 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 /* Invisible source-line markers; never editable content. */
 .hn-preview .hn-source-anchor { display:block; height:0; width:0; padding:0 !important; margin:0 !important; border:0; overflow:hidden; pointer-events:none; }
+
+/* Per-device writing settings, applied only to the active source/preview. */
+.cm-editor .cm-scroller { font-size: var(--hn-writing-font, 14px); }
+.hn-preview { font-size: calc(var(--hn-writing-font, 14px) + 1px); }
+.hn-preview h1 { font-size: 1.9em; }
+.hn-preview h2 { font-size: 1.45em; }
+.hn-preview h3 { font-size: 1.2em; }
+.hn-preview pre { font-size: 0.85em; }
+.hn-find-match { background: #facc1566; color: inherit; }
+.hn-find-current { background: #f59e0b99; outline: 1px solid #b45309; color: inherit; }

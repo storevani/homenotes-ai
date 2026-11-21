@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, lazy, Suspense } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense, type CSSProperties } from 'react';
 import {
   Star, Pin, Trash2, RotateCcw, Paperclip, History, Download, Clock, Link2, PenLine,
   Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff, Sparkles,
-  ImagePlus, LayoutTemplate, ImageOff, Search, X,
+  ImagePlus, LayoutTemplate, ImageOff, Search, X, ListTree, ChevronUp, ChevronDown, Minus, Plus,
 } from 'lucide-react';
 import type { Note, Notebook, ViewMode, SaveState, Ancestor, NoteVersion } from '../lib/types';
 import { fmtDateTime, countWords } from '../lib/types';
@@ -15,6 +15,9 @@ import { PageIcon } from './PageIcon';
 
 import { isImageMime } from '../lib/types';
 import { connectScrollSync, type ScrollPort } from '../lib/scrollSync';
+import { lineAtOffset, lineStarts } from '../lib/markdownSource';
+import { clampSplit, clampFont, readPreference, savePreference, headingsOf, headingAt, findLiteralMatches, cycleIndex } from '../lib/writingNavigation';
+import { isDialogActive } from '../lib/dialogFocus';
 
 const MarkdownPreview = lazy(() => import('./MarkdownPreview'));
 const VersionDiffModal = lazy(() => import('./VersionDiffModal'));
@@ -50,6 +53,23 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const [scrollSync, setScrollSync] = useState(() => { try { return localStorage.getItem('hn-scroll-sync') !== 'off'; } catch { return true; } });
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [splitRatio, setSplitRatio] = useState(() => readPreference('hn-split-ratio', 50, clampSplit));
+  const [fontSize, setFontSize] = useState(() => readPreference('hn-writing-font', 14, clampFont));
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [activeHeading, setActiveHeading] = useState<number | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findIndex, setFindIndex] = useState(0);
+  const findInput = useRef<HTMLInputElement>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLElement>(null);
+  const headings = useMemo(() => outlineOpen ? headingsOf(draft.content) : [], [draft.content, outlineOpen]);
+  const matches = useMemo(() => findOpen ? findLiteralMatches(draft.content, findQuery) : [], [draft.content, findOpen, findQuery]);
+  const safeFindIndex = matches.length ? Math.min(findIndex, matches.length - 1) : 0;
+  const lineOffsets = useMemo(() => lineStarts(draft.content), [draft.content]);
+  useEffect(() => savePreference('hn-split-ratio', splitRatio), [splitRatio]);
+  useEffect(() => savePreference('hn-writing-font', fontSize), [fontSize]);
+  useEffect(() => { if (findOpen) findInput.current?.focus(); }, [findOpen]);
   const fileRef = useRef<HTMLInputElement>(null);
   const coverRef = useRef<HTMLInputElement>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -69,6 +89,61 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
     if (!note || view !== 'split' || !isDesktop || !scrollSync || !editorPort || !previewPort) return;
     return connectScrollSync(editorPort, previewPort);
   }, [note?.id, view, isDesktop, scrollSync, editorPort, previewPort]);
+  const split = view === 'split' && isDesktop;
+  const showEditor = view !== 'preview';
+  const showPreview = view === 'preview' || split;
+  const jumpToLine = (line: number) => {
+    if (showEditor) editorPort?.write({ line });
+    if (showPreview) previewPort?.write({ line });
+    setActiveHeading(headingAt(headings, line));
+  };
+  useEffect(() => {
+    if (!outlineOpen || !headings.length) return;
+    const ports = [showEditor ? editorPort : null, showPreview ? previewPort : null].filter((p): p is ScrollPort => !!p);
+    let frame = 0;
+    let driver = ports[0];
+    const update = () => {
+      if (frame || !driver) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        if (driver) {
+          const loc = driver.read();
+          setActiveHeading(headingAt(headings, loc.edge === 'bottom' ? Infinity : loc.line + 0.25));
+        }
+      });
+    };
+    const clean = ports.map(port => {
+      const intent = () => { driver = port; };
+      const scroll = () => { if (port === driver) update(); };
+      const events = ['wheel','touchstart','pointerdown','keydown'];
+      events.forEach(event => port.element.addEventListener(event, intent, { passive: true }));
+      port.element.addEventListener('scroll', scroll, { passive: true });
+      return () => { events.forEach(event => port.element.removeEventListener(event, intent)); port.element.removeEventListener('scroll', scroll); };
+    });
+    update();
+    return () => { cancelAnimationFrame(frame); clean.forEach(fn => fn()); };
+  }, [outlineOpen, headings, showEditor, showPreview, editorPort, previewPort]);
+  useEffect(() => {
+    if (!findOpen || !matches[safeFindIndex]) return;
+    // A source match is authoritative even when Markdown syntax is hidden in Preview.
+    const line = lineAtOffset(lineOffsets, matches[safeFindIndex].from);
+    const frame = requestAnimationFrame(() => {
+      if (showEditor) editorPort?.write({ line });
+      if (showPreview) previewPort?.write({ line });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [findOpen, matches, safeFindIndex, lineOffsets, showEditor, showPreview, editorPort, previewPort]);
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => {
+      if (!note || event.defaultPrevented || isDialogActive() ||
+          (document.activeElement !== document.body && !paneRef.current?.contains(document.activeElement))) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
+        event.preventDefault(); event.stopPropagation(); setFindOpen(true); findInput.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', handle);
+    return () => window.removeEventListener('keydown', handle);
+  }, [note?.id]);
   // Ctrl+B / Ctrl+I inside the editor pane.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -94,8 +169,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const cover = note.cover_attachment_id ? attachments.find((a: any) => a.id === note.cover_attachment_id && isImageMime(a.mime)) : null;
   const parents = ancestors.filter(a => a.id !== note.id);
   // A legacy desktop 'split' preference falls back to edit on mobile.
-  const showEditor = view !== 'preview';
-  const showPreview = view === 'preview' || (view === 'split' && isDesktop);
+
   const savePill = localDraft ?
     <button type="button" onClick={() => setRecoveryOpen(true)} className="inline-flex items-center gap-1.5 text-xs text-warning font-medium"><AlertTriangle size={13} /> Có bản nháp cần xử lý</button>
     : saveState === 'error'
@@ -133,7 +207,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const onDrop = (e: React.DragEvent) => { e.preventDefault(); if (e.dataTransfer.files.length > 0) void handleFiles(e.dataTransfer.files); };
 
   return (
-    <main className="flex-1 flex flex-col overflow-hidden bg-bg min-w-0">
+    <main ref={paneRef} className="flex-1 flex flex-col overflow-hidden bg-bg min-w-0" style={{ '--hn-writing-font': fontSize + 'px' } as CSSProperties}>
       {/* Cover image */}
       {cover && (
         <div className="relative shrink-0 group">
@@ -216,6 +290,13 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
             options={isDesktop
               ? [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }, { value: 'split' as const, label: 'Chia đôi' }]
               : [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }]} />
+          <button type="button" title="Mục lục" aria-label="Mục lục" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(v => !v)} className="min-h-[36px] px-2 rounded-lg text-xs inline-flex items-center gap-1 hover:bg-hover"><ListTree size={16}/> <span className="hidden sm:inline">Mục lục</span></button>
+          <button type="button" title="Tìm trong ghi chú (Ctrl+F)" aria-label="Tìm trong ghi chú" aria-expanded={findOpen} onClick={() => setFindOpen(v => !v)} className="min-h-[36px] px-2 rounded-lg hover:bg-hover"><Search size={16}/></button>
+          <div className="inline-flex items-center gap-1 rounded-lg bg-hover" aria-label="Cỡ chữ">
+            <button type="button" title="Giảm cỡ chữ" aria-label="Giảm cỡ chữ" disabled={fontSize <= 12} onClick={() => setFontSize(v => clampFont(v - 1))} className="min-h-[36px] min-w-[32px] grid place-items-center disabled:opacity-40"><Minus size={15}/></button>
+            <button type="button" title="Đặt lại cỡ chữ" aria-label="Đặt lại cỡ chữ" onClick={() => setFontSize(14)} className="min-h-[36px] text-xs tabular-nums">{fontSize}px</button>
+            <button type="button" title="Tăng cỡ chữ" aria-label="Tăng cỡ chữ" disabled={fontSize >= 24} onClick={() => setFontSize(v => clampFont(v + 1))} className="min-h-[36px] min-w-[32px] grid place-items-center disabled:opacity-40"><Plus size={15}/></button>
+          </div>
           {view === 'split' && isDesktop && <button type="button" aria-pressed={scrollSync}
             title={scrollSync ? 'Tắt đồng bộ cuộn' : 'Bật đồng bộ cuộn'}
             className={`min-h-[36px] inline-flex items-center gap-1.5 px-2 rounded-lg text-xs ${scrollSync ? 'bg-selected text-accentink' : 'text-muted hover:bg-hover'}`}
@@ -225,6 +306,20 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
         </div>
       </div>
 
+      {findOpen && <div className="shrink-0 flex flex-wrap items-center gap-1 px-3 py-2 border-b border-line bg-surface" role="search" aria-label="Tìm trong ghi chú">
+        <input ref={findInput} aria-label="Nội dung cần tìm" placeholder="Tìm trong ghi chú…" value={findQuery} onChange={e => { setFindQuery(e.target.value); setFindIndex(0); }}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); setFindIndex(cycleIndex(safeFindIndex, e.shiftKey ? -1 : 1, matches.length)); } if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setFindOpen(false); } }}
+          className="flex-1 min-w-[110px] rounded-lg border border-line bg-bg px-2 min-h-[36px] text-sm"/>
+        <span role="status" className="text-xs tabular-nums text-muted">{matches.length ? safeFindIndex+1 : 0}/{matches.length}{matches.length === 5000 ? '+' : ''}</span>
+        <button type="button" aria-label="Kết quả trước" disabled={!matches.length} onClick={() => setFindIndex(cycleIndex(safeFindIndex,-1,matches.length))} className="min-w-[36px] min-h-[36px] grid place-items-center disabled:opacity-40"><ChevronUp size={16}/></button>
+        <button type="button" aria-label="Kết quả tiếp theo" disabled={!matches.length} onClick={() => setFindIndex(cycleIndex(safeFindIndex,1,matches.length))} className="min-w-[36px] min-h-[36px] grid place-items-center disabled:opacity-40"><ChevronDown size={16}/></button>
+        <button type="button" aria-label="Đóng tìm trong ghi chú" onClick={() => setFindOpen(false)} className="min-w-[36px] min-h-[36px] grid place-items-center"><X size={16}/></button>
+      </div>}
+      {outlineOpen && <nav aria-label="Mục lục ghi chú" className="shrink-0 max-h-[24dvh] overflow-y-auto bg-surface border-b border-line p-2">
+        {headings.length ? headings.map(h => <button key={h.line} type="button" aria-current={activeHeading === h.line ? 'location' : undefined} onClick={() => jumpToLine(h.line)}
+          style={{ paddingLeft: 8 + (h.depth - 1) * 12 }} className={`block w-full text-left min-h-[32px] text-sm truncate rounded-lg hover:bg-hover ${activeHeading === h.line ? 'bg-selected text-accentink font-medium' : 'text-muted'}`}>{h.title}</button>) :
+          <p className="text-xs text-muted p-2">Thêm tiêu đề Markdown để tạo mục lục.</p>}
+      </nav>}
       {/* One Markdown toolbar for the active CodeMirror editor. */}
       {showEditor && !localDraft && <MarkdownToolbar editorRef={editorRef} onPickImage={() => fileRef.current?.click()} />}
       <input ref={fileRef} type="file" className="hidden" accept="image/*,.pdf,.txt,.md" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} />
@@ -252,15 +347,21 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
 
       {/* Body */}
       <div className={`flex-1 flex overflow-hidden ${focusMode ? 'justify-center' : ''}`} onPaste={onPaste} onDrop={onDrop} onDragOver={e => e.preventDefault()}>
-        <div className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode && view !== 'split' ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
-          <div className={`${!showEditor ? 'hidden' : view === 'split' && isDesktop ? 'flex w-1/2 border-r border-line' : 'flex flex-1'} h-full min-w-0 flex-col overflow-hidden`}>
-            <Editor ref={editorRef} readOnly={!!localDraft} visible={showEditor} onScrollPort={setEditorPort} value={draft.content} dark={dark} searchRequest={searchRequest}
+        <div ref={splitRef} className={`flex-1 flex flex-col md:flex-row overflow-hidden ${focusMode && view !== 'split' ? 'max-w-[860px] w-full mx-auto border-x border-line' : ''}`}>
+          <div style={split ? { flex: '0 0 ' + splitRatio + '%' } : undefined} className={`${!showEditor ? 'hidden' : split ? 'flex' : 'flex flex-1'} h-full min-w-0 flex-col overflow-hidden`}>
+            <Editor ref={editorRef} findRequest={findOpen ? { query: findQuery, index: safeFindIndex } : null} readOnly={!!localDraft} visible={showEditor} onScrollPort={setEditorPort} value={draft.content} dark={dark} searchRequest={searchRequest}
               onChange={v => { setDraft({ ...draft, content: v }); setDirty(true); }} />
           </div>
+          {split && <div role="separator" aria-label="Tỷ lệ chia đôi" aria-orientation="vertical" aria-valuemin={25} aria-valuemax={75} aria-valuenow={Math.round(splitRatio)} tabIndex={0}
+            className="relative shrink-0 w-2 cursor-col-resize touch-none bg-line hover:bg-accent focus-visible:bg-accent outline-none"
+            onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.focus({ preventScroll: true }); e.currentTarget.setPointerCapture(e.pointerId); }}
+            onPointerMove={e => { if (!e.currentTarget.hasPointerCapture(e.pointerId)) return; const bounds = splitRef.current?.getBoundingClientRect(); if (bounds?.width) setSplitRatio(clampSplit((e.clientX-bounds.left)/bounds.width*100)); }}
+            onDoubleClick={() => setSplitRatio(50)}
+            onKeyDown={e => { if (['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) { e.preventDefault(); setSplitRatio(v => clampSplit(e.key === 'Home' ? 25 : e.key === 'End' ? 75 : v + (e.key === 'ArrowLeft' ? -5 : 5))); } }} />}
           {showPreview && (
-            <div className={`${view === 'split' && isDesktop ? 'w-1/2' : 'flex-1'} h-full min-w-0 flex flex-col overflow-hidden`}>
+            <div className="flex-1 h-full min-w-0 flex flex-col overflow-hidden">
               <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-muted">Đang dựng bản xem trước…</div>}>
-                <MarkdownPreview markdown={draft.content} onScrollPort={setPreviewPort} dark={dark} attachments={attachments} searchRequest={searchRequest}
+                <MarkdownPreview markdown={draft.content} onScrollPort={setPreviewPort} dark={dark} attachments={attachments} searchRequest={findOpen && findQuery ? { query: findQuery, nonce: 0, literal: true, noAutoScroll: true } : searchRequest}
                   onToggleTask={localDraft ? undefined : onToggleTask} />
               </Suspense>
               {backlinks.length > 0 && (

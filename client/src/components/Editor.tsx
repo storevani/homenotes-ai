@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
-import { Annotation, EditorState, Compartment, Transaction } from '@codemirror/state';
-import { EditorView, keymap } from '@codemirror/view';
+import { Annotation, EditorState, Compartment, Transaction, StateEffect, StateField } from '@codemirror/state';
+import { Decoration, type DecorationSet, EditorView, keymap } from '@codemirror/view';
+import { findLiteralMatches, type FindRequest } from '../lib/writingNavigation';
 import { history, historyKeymap, undo, redo } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { closeBrackets } from '@codemirror/autocomplete';
@@ -20,11 +21,21 @@ export type EditorHandle = {
 };
 
 const externalValue = Annotation.define<boolean>();
+const setFindMarks = StateEffect.define<DecorationSet>();
+const findMarks = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update: (value, transaction) => {
+    let next = value.map(transaction.changes);
+    for (const effect of transaction.effects) if (effect.is(setFindMarks)) next = effect.value;
+    return next;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
 
 function themeFor(dark: boolean) {
   return EditorView.theme({
     '&': { height: '100%', background: 'transparent', color: dark ? '#F4F4F5' : '#18181B' },
-    '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: '14px', lineHeight: '1.75' },
+    '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: 'var(--hn-writing-font, 14px)', lineHeight: '1.75' },
     '.cm-content': { caretColor: dark ? '#A9C7E7' : '#52749A' },
     '.cm-cursor': { borderLeftColor: dark ? '#A9C7E7' : '#52749A' },
     '.cm-activeLine': { background: dark ? 'rgba(255,255,255,0.04)' : 'rgba(109,93,246,0.06)' },
@@ -32,7 +43,7 @@ function themeFor(dark: boolean) {
   });
 }
 
-const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void; visible?: boolean; readOnly?: boolean }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort, visible = true, readOnly = false }, ref) {
+const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void; visible?: boolean; readOnly?: boolean; findRequest?: FindRequest | null }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort, visible = true, readOnly = false, findRequest }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeComp = useRef(new Compartment());
@@ -52,6 +63,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
         extensions: [
           markdown(),
           history(),
+          findMarks,
           keymap.of(historyKeymap),
           syntaxHighlighting(defaultHighlightStyle),
           closeBrackets(),
@@ -145,6 +157,14 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
     });
     v.focus();
   }, [searchRequest?.query, searchRequest?.nonce, visible]);
+
+  useEffect(() => {
+    const v = viewRef.current;
+    if (!v) return;
+    const matches = findLiteralMatches(v.state.doc.toString(), findRequest?.query || '');
+    const marks = matches.map((m, i) => Decoration.mark({ class: i === findRequest?.index ? 'hn-find-current' : 'hn-find-match' }).range(m.from, m.to));
+    v.dispatch({ effects: setFindMarks.of(Decoration.set(marks, true)) });
+  }, [value, findRequest?.query, findRequest?.index]);
 
   useImperativeHandle(ref, () => {
     const scrollCursorIntoView = (v: EditorView) => {
