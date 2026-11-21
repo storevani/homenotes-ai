@@ -13,10 +13,11 @@ const scripts = {
   smoke: 'scripts/smoke.mjs',
   hardening: 'scripts/test-hardening.mjs',
   features: 'scripts/test-features.mjs',
+  browser: 'scripts/test-browser.mjs',
 };
 const name = process.argv[2];
 if (!Object.hasOwn(scripts, name) || process.argv.length !== 3) {
-  console.error('Usage: node scripts/run-isolated-test.mjs smoke|hardening|features');
+  console.error('Usage: node scripts/run-isolated-test.mjs smoke|hardening|features|browser');
   process.exit(2);
 }
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
