@@ -4,3 +4,5 @@
 - Parsed checklist items map to source lines; ambiguous matches are disabled rather than guessed. Preview changes are checked against the original source snapshot.
 - Dev-only pinned Chromium runner; isolated loopback server, disposable DB, nonce handshake, network blocked outside test origin. CI must verify both unit and browser suites.
 - No schema migration, production access, Tiptap removal or AI changes.
+
+Review: guard new/create/import and trash/restore responses with note and edit snapshots; browser suite delays a real upload response and switches notes while it is pending.
