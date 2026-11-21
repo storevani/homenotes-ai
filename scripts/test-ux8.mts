@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { clampSplit, clampFont, headingsOf, headingAt, findLiteralMatches, cycleIndex } from '../client/src/lib/writingNavigation.ts';
+const fence = String.fromCharCode(96).repeat(3);
+const source = ['# Intro','','===',fence,'# fake',fence,'','Setext','------','','## Child','','## Child'].join('\n');
+assert.deepEqual(headingsOf(source).map(h=>[h.line,h.depth,h.title]),[[1,1,'Intro'],[8,2,'Setext'],[11,2,'Child'],[13,2,'Child']]);
+assert.equal(headingAt(headingsOf(source),12),11);
+assert.equal(headingAt([],12),null);
+assert.equal(clampSplit(0),25); assert.equal(clampSplit(100),75); assert.equal(clampSplit(NaN),50);
+assert.equal(clampFont(9),12); assert.equal(clampFont(200),24); assert.equal(clampFont(NaN),14);
+assert.deepEqual(findLiteralMatches('Docker docker DOCKER','docker'),[{from:0,to:6},{from:7,to:13},{from:14,to:20}]);
+assert.deepEqual(findLiteralMatches('x a+b y a+b','a+b'),[{from:2,to:5},{from:8,to:11}]);
+assert.equal(findLiteralMatches('ĐỎ đỏ','đỏ').length,2);
+assert.equal(cycleIndex(0,-1,3),2); assert.equal(cycleIndex(2,1,3),0);
+console.log('UX-8 WRITING NAVIGATION PASS');

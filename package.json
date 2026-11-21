@@ -26,7 +26,8 @@
     "test:ux3": "tsx scripts/test-ux3.mts",
     "test:ux4a": "tsx scripts/test-ux4a.mts",
     "test:ux7": "tsx scripts/test-ux7.mts",
-    "test:browser": "node scripts/run-isolated-test.mjs browser"
+    "test:browser": "node scripts/run-isolated-test.mjs browser",
+    "test:ux8": "tsx scripts/test-ux8.mts"
   },
   "dependencies": {
     "archiver": "^8.0.0",

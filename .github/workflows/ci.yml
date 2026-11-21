@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, chore/phase1-ci-isolated-tests, fix/ux1-safe-writing-flows, feat/ux3-scroll-sync-responsive]
+    branches: [main, chore/phase1-ci-isolated-tests, fix/ux1-safe-writing-flows, feat/ux3-scroll-sync-responsive, fix/ux7-editor-integrity]
   push:
     branches: [main]
 
@@ -45,6 +45,7 @@ jobs:
           npm run test:ux3
           npm run test:ux4a
           npm run test:ux7
+          npm run test:ux8
           npx --no-install tsx scripts/roundtrip-test.ts
           node scripts/test-isolation-guards.mjs
       - name: Install isolated Chromium

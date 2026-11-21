@@ -27,7 +27,7 @@ function fileKindLabel(mime: string, name: string): string {
 
 export default function MarkdownPreview({ markdown, dark, attachments = [], onToggleTask, searchRequest, onScrollPort }: {
   markdown: string; dark: boolean; attachments?: AttachmentMeta[]; onToggleTask?: (line: number, snapshot: string) => boolean;
-  searchRequest?: { query: string; nonce: number } | null;
+  searchRequest?: { query: string; nonce: number; literal?: boolean; noAutoScroll?: boolean } | null;
   onScrollPort?: (port: ScrollPort | null) => void;
 }) {
   const html = useMemo(() => renderMarkdown(markdown), [markdown]);
@@ -149,7 +149,7 @@ export default function MarkdownPreview({ markdown, dark, attachments = [], onTo
   useEffect(() => {
     const root = ref.current;
     if (!root || !searchRequest?.query) return;
-    const candidates = searchCandidates(searchRequest.query).map(value => ({
+    const candidates = (searchRequest.literal ? [searchRequest.query] : searchCandidates(searchRequest.query)).map(value => ({
       value,
       lower: value.toLocaleLowerCase('vi-VN'),
     }));
@@ -192,13 +192,13 @@ export default function MarkdownPreview({ markdown, dark, attachments = [], onTo
       if (cursor < text.length) fragment.append(text.slice(cursor));
       node.replaceWith(fragment);
     }
-    firstHit?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (!searchRequest.noAutoScroll) firstHit?.scrollIntoView({ block: 'center', behavior: 'smooth' });
 
     return () => {
       root.querySelectorAll('mark.hn-search-hit').forEach(mark => mark.replaceWith(document.createTextNode(mark.textContent || '')));
       root.normalize();
     };
-  }, [html, searchRequest?.query, searchRequest?.nonce]);
+  }, [html, searchRequest?.query, searchRequest?.nonce, searchRequest?.literal, searchRequest?.noAutoScroll]);
 
   return (
     <div ref={ref} className="flex-1 overflow-auto bg-surface">
