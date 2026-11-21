@@ -11,14 +11,17 @@ try {
   await context.route('**/*', route=>new URL(route.request().url()).origin===base ? route.continue() : route.abort());
   const page=await context.newPage();
   page.setDefaultTimeout(15000);
+  // Provision a disposable fixture through the verified loopback API;
+  // browser interaction tests begin at the login form.
+  const setup=await fetch(base+'/api/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:'browser-test',password:'Browser-test-only-123!'})});
+  assert.equal(setup.status,200,'fixture setup');
   await page.goto(base);
-  await page.getByPlaceholder('Username').fill('browser-test');
-  await page.locator('input[type=password]').fill('Browser-test-only-123!');
-  await page.getByRole('button',{name:'Tạo tài khoản admin'}).click();
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).waitFor();
   await page.getByPlaceholder('Username').fill('browser-test');
   await page.locator('input[type=password]').fill('Browser-test-only-123!');
+  const loginResponse=page.waitForResponse(r=>r.url()===base+'/api/login'&&r.request().method()==='POST');
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();
+  assert.equal((await loginResponse).status(),200,'browser login');
   const create=page.getByRole('button',{name:'Tạo ghi chú mới',exact:true});
   await create.click();
   const editor=page.locator('.cm-content');
@@ -41,7 +44,7 @@ try {
   await page.keyboard.insertText(fence+'\n- [ ] fake\n'+fence+'\n\n- [ ] real');
   await page.getByRole('tab',{name:'Chia đôi',exact:true}).click();
   const box=page.locator('.hn-preview input[data-hn-task-line="5"]');
-  await box.check();
+  await box.waitFor(); await box.check();
   await page.waitForFunction(()=>document.querySelector('.cm-content')?.textContent?.includes('- [x] real'));
   assert.ok((await editor.innerText()).includes('- [ ] fake'));
   // Delay a genuine attachment response after the isolated server commits it.
