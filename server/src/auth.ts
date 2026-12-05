@@ -60,8 +60,8 @@ export function createSession(userId: number, userAgent: string | undefined) {
 export function getSession(token: string | undefined): { user: User; session: Session } | null {
   if (!token) return null;
   const s = row<Session & { username: string; email: string | null }>(
-    `SELECT s.*, u.username, u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at > datetime('now')`,
-    sha256(token));
+    `SELECT s.*, u.username, u.email FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at > ?`,
+    sha256(token), new Date().toISOString());
   if (!s) return null;
   return { user: { id: s.user_id, username: s.username, email: s.email }, session: s };
 }

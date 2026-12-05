@@ -29,11 +29,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { DATA_DIR, DB_PATH, ATTACH_DIR, db, row, all } from './db.js';
 
 export const BACKUP_FORMAT = 1;
-// Schema 6 = migration 006 (AppFlowy workspace: nested pages, icon/cover,
-// properties_json, note_templates). Phase E's migration uses 5 for its own
-// tables (ai_chats/ai_messages/hl_*); the merged CURRENT_SCHEMA_VERSION
-// stays >= both. Backups with a newer schemaVersion than this are rejected.
-export const CURRENT_SCHEMA_VERSION = 6;
+// Schema 7 adds a session lookup index and one-time Drive OAuth state table.
+// Backups with a newer schemaVersion than this are rejected.
+export const CURRENT_SCHEMA_VERSION = 7;
 export const BACKUP_MAGIC = 'HNB1';
 export const BACKUP_EXT = '.hnbak';
 export const BACKUP_DIR = path.join(DATA_DIR, 'backups');

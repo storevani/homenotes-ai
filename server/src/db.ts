@@ -318,6 +318,16 @@ CREATE INDEX IF NOT EXISTS idx_notes_parent ON notes(parent_note_id);`);
   } catch (e) { try { db.exec('ROLLBACK'); } catch {} throw e; }
 }
 
+// Session lookups run on every authenticated request. Index existing DBs too.
+function migrate007() {
+  db.exec(`CREATE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
+CREATE TABLE IF NOT EXISTS drive_oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  expires_at TEXT NOT NULL
+);`);
+}
+
 export function migrate() {
   const current = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
   if (current < 1) {
@@ -347,6 +357,10 @@ export function migrate() {
     migrate006();
     const cur = (db.prepare("PRAGMA user_version").get() as any)?.user_version ?? 0;
     db.exec(`PRAGMA user_version = ${Math.max(cur, 6)};`);
+  }
+  if (current < 7) {
+    migrate007();
+    db.exec('PRAGMA user_version = 7;');
   }
 }
 migrate();

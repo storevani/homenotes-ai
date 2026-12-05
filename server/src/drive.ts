@@ -68,10 +68,10 @@ export class FakeDriveProvider implements StorageProvider {
 // ---- Google Drive (real adapter; untested against live Google in Phase D) ----
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 export interface DriveTokens { access_token: string; refresh_token?: string; expires_at: number; email?: string }
-export function driveAuthUrl(clientId: string, redirectUri: string): string {
+export function driveAuthUrl(clientId: string, redirectUri: string, state: string): string {
   const q = new URLSearchParams({
     client_id: clientId, redirect_uri: redirectUri, response_type: 'code',
-    scope: DRIVE_SCOPE, access_type: 'offline', prompt: 'consent',
+    scope: DRIVE_SCOPE, access_type: 'offline', prompt: 'consent', state,
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${q.toString()}`;
 }

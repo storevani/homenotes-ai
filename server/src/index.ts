@@ -769,13 +769,21 @@ app.get('/api/notes/:id/backlinks', requireAuth, (req, res) => {
 // ---- attachments ----
 const ALLOWED = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain', 'text/markdown']);
 const upload = multer({ storage: multer.diskStorage({ destination: ATTACH_DIR, filename: (_req, file, cb) => cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}-${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`) }), limits: { fileSize: 10 * 1024 * 1024 }, fileFilter: (_req, file, cb) => cb(null, ALLOWED.has(file.mimetype)) });
-app.post('/api/notes/:id/attachments', requireAuth, requireCsrf, upload.single('file'), (req, res) => {
+app.post('/api/notes/:id/attachments', requireAuth, requireCsrf, (req, res, next) => {
   const a = (req as any).auth as Authed;
-  const noteId = Number(req.params.id);
-  if (!noteOf(a.user.id, noteId)) return res.status(404).json({ error: 'note not found' });
-  const f = (req as any).file; if (!f) return res.status(400).json({ error: 'file type not allowed (png/jpg/gif/webp/pdf/txt/md, max 10MB)' });
-  const r = db.prepare('INSERT INTO attachments (note_id, stored_name, original_name, mime, size) VALUES (?,?,?,?,?)').run(noteId, f.filename, f.originalname, f.mimetype, f.size);
-  res.status(201).json(row('SELECT * FROM attachments WHERE id=?', Number(r.lastInsertRowid)));
+  if (!noteOf(a.user.id, Number(req.params.id))) return res.status(404).json({ error: 'note not found' });
+  next();
+}, upload.single('file'), (req, res) => {
+  const f = req.file;
+  if (!f) return res.status(400).json({ error: 'file type not allowed (png/jpg/gif/webp/pdf/txt/md, max 10MB)' });
+  try {
+    const r = db.prepare('INSERT INTO attachments (note_id, stored_name, original_name, mime, size) VALUES (?,?,?,?,?)')
+      .run(Number(req.params.id), f.filename, f.originalname, f.mimetype, f.size);
+    res.status(201).json(row('SELECT * FROM attachments WHERE id=?', Number(r.lastInsertRowid)));
+  } catch (e) {
+    try { fs.unlinkSync(f.path); } catch {}
+    throw e;
+  }
 });
 app.get('/api/notes/:id/attachments', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
@@ -1144,12 +1152,25 @@ app.post('/api/drive/setup', requireAuth, requireAdmin, requireCsrf, (req, res) 
 app.get('/api/drive/auth-url', requireAuth, requireAdmin, (req, res) => {
   const client = getDriveClient();
   if (!client) return res.status(400).json({ error: 'drive client not configured — save OAuth client ID/secret first' });
-  res.json({ url: driveAuthUrl(client.clientId, driveRedirectUri(req)) });
+  const a = (req as any).auth as Authed;
+  const state = crypto.randomBytes(32).toString('hex');
+  db.prepare('DELETE FROM drive_oauth_states WHERE expires_at <= ?').run(new Date().toISOString());
+  db.prepare('INSERT INTO drive_oauth_states (state_hash, session_id, expires_at) VALUES (?,?,?)')
+    .run(sha256(state), a.session.id, new Date(Date.now() + 10 * 60 * 1000).toISOString());
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ url: driveAuthUrl(client.clientId, driveRedirectUri(req), state) });
 });
-app.get('/api/drive/callback', async (req, res) => {
-  const code = String(req.query.code || '');
-  const error = String(req.query.error || '');
-  if (error || !code) return res.status(400).send(`<p>Google Drive authorization failed: ${error || 'missing code'}</p><p><a href="/">Về HomeNotes</a></p>`);
+app.get('/api/drive/callback', requireAuth, requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const a = (req as any).auth as Authed;
+  const state = typeof req.query.state === 'string' ? req.query.state : '';
+  // Consume state before exchanging a code so replay and concurrent callbacks fail.
+  const used = /^[a-f0-9]{64}$/.test(state) && db.prepare(
+    'DELETE FROM drive_oauth_states WHERE state_hash=? AND session_id=? AND expires_at > ?'
+  ).run(sha256(state), a.session.id, new Date().toISOString()).changes === 1;
+  if (!used) return res.status(403).send('<p>Phiên kết nối Drive không hợp lệ hoặc đã hết hạn.</p>');
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  if (req.query.error || !code) return res.status(400).send('<p>Google Drive authorization failed.</p><p><a href="/">Về HomeNotes</a></p>');
   const client = getDriveClient();
   if (!client) return res.status(400).send('<p>Drive client chưa được cấu hình.</p><p><a href="/">Về HomeNotes</a></p>');
   try {
@@ -1158,7 +1179,7 @@ app.get('/api/drive/callback', async (req, res) => {
     res.send('<p>Đã kết nối Google Drive. Bạn có thể đóng tab này và quay lại HomeNotes → Backup &amp; Restore.</p><script>setTimeout(()=>window.close(), 1500)</script>');
   } catch (e: any) {
     setSetting('drive_status', 'error');
-    res.status(500).send(`<p>Kết nối Drive thất bại: ${String(e?.message || e)}</p><p><a href="/">Về HomeNotes</a></p>`);
+    res.status(500).send('<p>Kết nối Drive thất bại. Hãy thử lại từ Backup &amp; Restore.</p><p><a href="/">Về HomeNotes</a></p>');
   }
 });
 app.post('/api/drive/disconnect', requireAuth, requireAdmin, requireCsrf, (_req, res) => {
