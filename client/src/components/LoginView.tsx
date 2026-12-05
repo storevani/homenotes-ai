@@ -52,17 +52,31 @@ export default function LoginView({ needsSetup, loginStep, setLoginStep, setupFo
     }
   }, [loginStep, setupData]);
   return (
-    <div className="min-h-screen flex items-center justify-center bg-bg p-4">
-      <div className="w-full max-w-sm bg-surface rounded-2xl shadow-[var(--hn-shadow)] border border-line p-6 anim-scale-in">
+    <div className="min-h-dvh flex items-center justify-center bg-bg p-4 sm:p-8 hn-editor-blank">
+      <div className="w-full max-w-[1040px] min-h-[600px] grid lg:grid-cols-[1fr_1fr] rounded-[28px] overflow-hidden border border-line bg-surface shadow-[var(--hn-shadow)] anim-scale-in">
+        <div className="hidden lg:flex flex-col justify-between p-12 xl:p-16 bg-accent text-white relative overflow-hidden">
+          <div className="absolute -right-24 -top-24 w-80 h-80 rounded-full border-[60px] border-white/10 pointer-events-none" />
+          <div className="absolute -left-20 bottom-10 w-64 h-64 rounded-full border-[46px] border-white/10 pointer-events-none" />
+          <div className="relative flex items-center gap-3"><NotebookPen size={26} strokeWidth={1.7} /><span className="font-display text-2xl font-semibold">HomeNotes</span></div>
+          <div className="relative">
+            <span className="text-xs font-bold uppercase tracking-[0.22em] text-white/75">Không gian riêng của bạn</span>
+            <h2 className="font-display text-6xl leading-[1.08] tracking-tight mt-5">Ý tưởng đáng giữ lại. Theo cách của bạn.</h2>
+            <p className="mt-6 text-base leading-relaxed text-white/80 max-w-sm">Ghi chép, sắp xếp và tìm lại những điều quan trọng trong một nơi yên tĩnh.</p>
+          </div>
+          <span className="relative text-xs text-white/65 tracking-wide">Riêng tư · Tự lưu trữ · Luôn trong tầm tay</span>
+        </div>
+        <div className="flex items-center justify-center p-6 sm:p-10 xl:p-14">
+      <div className="w-full max-w-[390px]">
         <div className="flex items-center gap-2.5">
           <span className="w-10 h-10 rounded-[12px] bg-accent text-white inline-flex items-center justify-center"><NotebookPen size={20} /></span>
           <div>
-            <h1 className="text-xl font-bold tracking-tight leading-none">HomeNotes AI</h1>
-            <p className="text-xs text-muted mt-1">Ghi chú Markdown riêng tư của bạn</p>
+            <h1 className="font-display text-[27px] font-semibold tracking-tight leading-none">HomeNotes</h1>
+            <p className="text-xs text-muted mt-1">Ghi chú Markdown cho homelab của bạn</p>
           </div>
         </div>
-        <div className="mt-4 flex items-center justify-between">
-          <p className="text-sm text-muted">{needsSetup ? 'Thiết lập tài khoản admin lần đầu (chỉ khi chưa có user nào).' : 'Đăng nhập để sử dụng ghi chú của bạn.'}</p>
+        <div className="mt-9">
+          <p className="font-display text-3xl font-semibold tracking-tight">{needsSetup ? 'Bắt đầu từ đây.' : 'Chào mừng trở lại.'}</p>
+          <p className="text-sm text-muted mt-2">{needsSetup ? 'Thiết lập tài khoản quản trị đầu tiên.' : 'Đăng nhập để tiếp tục với ghi chú của bạn.'}</p>
         </div>
         {authErr && <div className="mt-3 text-sm bg-dangersoft text-danger rounded-[10px] px-3 py-2">{authErr}</div>}
         {secErr && <div className="mt-3 text-sm bg-dangersoft text-danger rounded-[10px] px-3 py-2">{secErr}</div>}
@@ -109,6 +123,8 @@ export default function LoginView({ needsSetup, loginStep, setLoginStep, setupFo
         </div>
         <p className="text-[11px] text-muted mt-3">Nhấn Ctrl+K sau khi đăng nhập để mở Command Palette.</p>
       </div>
+      </div>
+    </div>
     </div>
   );
 }

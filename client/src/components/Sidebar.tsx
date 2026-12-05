@@ -56,7 +56,7 @@ function SidebarBody(props: SidebarProps) {
   const newMenuAnchorRef = useRef<HTMLDivElement>(null);
   const toggleNode = (id: number) => setCollapsedNodes(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
 
-  const navItem = (active: boolean) => `w-full flex items-center gap-2.5 px-2.5 py-2 rounded-[10px] text-sm ${active ? 'bg-selected text-accentink font-medium' : 'text-ink hover:bg-hover'}`;
+  const navItem = (active: boolean) => `w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border-l-[3px] text-sm ${active ? 'border-accent bg-selected text-accentink font-semibold' : 'border-transparent text-muted hover:bg-hover hover:text-ink'}`;
   const tree = (parent: number | null, depth: number): React.ReactNode[] => notebooks.filter(n => n.parent_id === parent).map(n => {
     const kids = notebooks.filter(k => k.parent_id === n.id);
     const isCollapsed = collapsedNodes.has(n.id);
@@ -94,23 +94,23 @@ function SidebarBody(props: SidebarProps) {
   });
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto px-3 py-3">
-      {!collapsed && (
-        <div className="flex items-center gap-2 px-1 pb-3">
-          <span className="w-8 h-8 rounded-[10px] bg-accent text-white inline-flex items-center justify-center shrink-0"><NotebookPen size={17} /></span>
-          <span className="flex-1 min-w-0 font-semibold tracking-tight truncate">HomeNotes AI</span>
-          <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-accentsoft text-accentink font-medium shrink-0">v1.0.0</span>
-        </div>
-      )}
+    <div className="flex flex-col h-full overflow-y-auto px-3 py-4">
+      <div className={`flex items-center gap-2.5 px-1 pb-5 ${collapsed ? 'justify-center' : ''}`}>
+        <span className="w-10 h-10 rounded-[13px] bg-accent text-white inline-flex items-center justify-center shrink-0 shadow-[0_6px_16px_rgba(25,83,63,0.18)]"><NotebookPen size={20} strokeWidth={1.8} /></span>
+        {!collapsed && <div className="min-w-0">
+          <span className="block font-display text-[22px] leading-none font-semibold tracking-tight truncate">HomeNotes</span>
+          <span className="block text-[10px] uppercase tracking-[0.18em] text-muted mt-1">Không gian của bạn</span>
+        </div>}
+      </div>
       <div className="relative" ref={newMenuAnchorRef} data-new-menu-anchor>
         <div className="flex gap-1.5">
           <button type="button" onClick={onCreateNote} title="Ghi chú mới"
-            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-2 rounded-[10px] bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-medium">
+            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-semibold shadow-[0_6px_18px_rgba(25,83,63,0.16)]">
             <Plus size={16} />{!collapsed && 'Ghi chú mới'}
           </button>
           <button type="button" aria-label="Thêm lựa chọn tạo mới" title="Tạo từ mẫu / trang con" aria-haspopup="menu" aria-expanded={newMenuOpen}
             onClick={e => { setNewMenuAnchor(e.currentTarget.closest('[data-new-menu-anchor]') as HTMLElement | null); setNewMenuOpen(o => !o); }}
-            className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-[10px] bg-accent hover:brightness-110 text-white">
+            className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl bg-accent hover:brightness-110 text-white">
             <ChevronDown size={16} />
           </button>
         </div>
@@ -201,8 +201,8 @@ function SidebarBody(props: SidebarProps) {
       )}
       <div className="mt-auto pt-4 border-t border-line hn-safe-bottom">
         <div className="flex items-center gap-2.5 px-1 py-2">
-          <span className="w-8 h-8 rounded-full bg-accentsoft text-accentink inline-flex items-center justify-center text-sm font-semibold shrink-0">{(user?.username || '?').slice(0, 1).toUpperCase()}</span>
-          {!collapsed && <span className="text-sm font-medium truncate">{user?.username}</span>}
+          <span className="w-9 h-9 rounded-xl bg-accentsoft text-accentink inline-flex items-center justify-center text-sm font-bold shrink-0">{(user?.username || '?').slice(0, 1).toUpperCase()}</span>
+          {!collapsed && <span className="text-sm font-semibold truncate">{user?.username}</span>}
           <span className="ml-auto flex gap-0.5 shrink-0">
             <button type="button" title="Bảo mật & 2FA" aria-label="Bảo mật và 2FA" onClick={onOpenSecurity} className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><Shield size={16} /></button>
             <button type="button" title="Đăng xuất" aria-label="Đăng xuất" onClick={onLogout} className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><LogOut size={16} /></button>
@@ -221,7 +221,7 @@ export default function Sidebar(props: SidebarProps) {
       {mobileOpen && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-black/45 anim-fade-in" onClick={onCloseMobile} />
-          <aside className="absolute inset-y-0 left-0 w-[280px] max-w-[85vw] bg-sidebar shadow-[var(--hn-shadow)] anim-fade-in flex flex-col pt-[env(safe-area-inset-top,0px)]">
+          <aside className="hn-sidebar-surface absolute inset-y-0 left-0 w-[280px] max-w-[85vw] shadow-[var(--hn-shadow)] anim-fade-in flex flex-col pt-[env(safe-area-inset-top,0px)]">
             <div className="flex justify-end p-2 shrink-0">
               <button type="button" aria-label="Đóng menu" onClick={onCloseMobile} className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] hover:bg-hover"><X size={18} /></button>
             </div>
@@ -230,7 +230,7 @@ export default function Sidebar(props: SidebarProps) {
         </div>
       )}
       {/* Desktop */}
-      <aside className="hidden lg:flex shrink-0 flex-col bg-sidebar border-r border-line overflow-hidden" style={{ width: collapsed ? 68 : width }}>
+      <aside className="hn-sidebar-surface hidden lg:flex shrink-0 flex-col border-r border-line overflow-hidden" style={{ width: collapsed ? 68 : width }}>
         <SidebarBody {...props} />
       </aside>
     </>

@@ -156,10 +156,15 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
 
   if (!note) {
     return (
-      <main className="flex-1 flex flex-col overflow-hidden bg-bg">
-        <EmptyState icon={<PenLine size={22} />} title="Chưa chọn ghi chú"
-          body="Chọn một ghi chú trong danh sách, hoặc tạo ghi chú mới để bắt đầu viết."
-          action={<button type="button" onClick={onCreateNote} className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium">Ghi chú mới</button>} />
+      <main className="hn-editor-blank flex-1 flex items-center justify-center overflow-auto bg-bg px-6 py-12">
+        <div className="max-w-[520px] w-full anim-fade-in">
+          <div className="w-14 h-14 rounded-2xl bg-accent text-white flex items-center justify-center shadow-[var(--hn-shadow)] mb-9"><PenLine size={25} strokeWidth={1.7} /></div>
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-accentink mb-4">Một góc dành cho ý tưởng</p>
+          <h2 className="font-display text-5xl sm:text-6xl font-medium leading-[1.05] tracking-tight text-ink">Mọi điều hay đều bắt đầu từ một dòng chữ.</h2>
+          <p className="text-muted text-sm sm:text-base leading-relaxed mt-5 max-w-[390px]">Chọn một trang bên trái để tiếp tục, hoặc mở trang mới và bắt đầu viết theo cách của bạn.</p>
+          <button type="button" onClick={onCreateNote} className="mt-8 min-h-[44px] px-5 rounded-xl bg-accent text-white text-sm font-semibold hover:brightness-110 inline-flex items-center gap-2"><PenLine size={16} /> Bắt đầu viết</button>
+          <p className="mt-10 text-xs text-muted">Mẹo: nhấn <kbd className="px-1.5 py-0.5 rounded border border-line bg-surface">Ctrl K</kbd> để tìm nhanh ghi chú.</p>
+        </div>
       </main>
     );
   }
@@ -220,8 +225,8 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       )}
       <input ref={coverRef} type="file" className="hidden" accept="image/*" onChange={async e => { const f = e.target.files?.[0]; if (f) onSetCover(f); e.target.value = ''; }} />
       {/* Header */}
-      <div className="px-3 sm:px-5 pt-3 pb-2 border-b border-line bg-surface shrink-0">
-        <div className="flex items-center gap-2 text-xs text-muted">
+      <div className="px-4 sm:px-7 pt-4 pb-3 border-b border-line bg-surface shrink-0">
+        <div className="flex items-center gap-2 text-xs text-muted min-h-[30px]">
           {!focusMode && <button type="button" className="xl:hidden inline-flex items-center gap-1 min-h-[32px] whitespace-nowrap shrink-0" onClick={() => onSelectNote(null)}><ChevronLeft size={14} /> Danh sách</button>}
           <span className="truncate">
             {nbName}
@@ -235,7 +240,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
           </span>
           <span className="ml-auto min-w-0 text-right" aria-live="polite">{savePill}</span>
         </div>
-        <div className="flex items-center gap-2 mt-1.5">
+        <div className="flex flex-wrap items-center gap-2 mt-2">
           <div className="relative shrink-0" ref={iconAnchorRef}>
             <button type="button" title="Đổi biểu tượng trang" aria-label="Đổi biểu tượng trang" aria-haspopup="menu" aria-expanded={iconPickerOpen}
               onClick={() => setIconPickerOpen(o => !o)}
@@ -247,7 +252,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
             </MenuPopover>
           </div>
           <input value={draft.title} readOnly={!!localDraft} onChange={e => { setDraft({ ...draft, title: e.target.value }); setDirty(true); }}
-            className="flex-1 min-w-0 bg-transparent outline-none font-bold tracking-tight text-xl sm:text-2xl placeholder:text-faint" placeholder="Tiêu đề ghi chú…" aria-label="Tiêu đề ghi chú" />
+            className="flex-1 min-w-0 bg-transparent outline-none font-display font-semibold tracking-tight text-2xl sm:text-[34px] leading-tight placeholder:text-faint" placeholder="Tiêu đề ghi chú…" aria-label="Tiêu đề ghi chú" />
           <IconButton className="max-sm:hidden" title={note.is_favorite ? 'Bỏ yêu thích' : 'Yêu thích'} onClick={onToggleFav} active={note.is_favorite}><Star size={17} className={note.is_favorite ? 'fill-amber-500 text-amber-500' : ''} /></IconButton>
           <IconButton className="max-sm:hidden" title={note.is_pinned ? 'Bỏ ghim' : 'Ghim'} onClick={onTogglePin} active={note.is_pinned}><Pin size={17} className={note.is_pinned ? 'text-accent' : ''} /></IconButton>
           <IconButton className="max-sm:hidden" title="AI Assistant" onClick={onOpenAI}><Sparkles size={17} /></IconButton>
@@ -380,7 +385,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
         {metaError && <button type="button" className="ml-2 underline min-h-[28px]" onClick={onRetryMeta}>Thử lại</button>}
       </div>}
       {/* Footer */}
-      <div className="border-t border-line bg-surface px-3 sm:px-5 py-2 hn-safe-bottom flex items-center gap-3 flex-wrap text-xs text-muted shrink-0">
+      <div className="border-t border-line bg-surface px-4 sm:px-7 py-2 hn-safe-bottom flex items-center gap-3 flex-wrap text-xs text-muted shrink-0">
         <span>{counts.words} từ · {counts.chars} ký tự</span>
         <span className="inline-flex items-center gap-1"><Clock size={12} /> Tạo {fmtDateTime(note.created_at)}</span>
         <label className="inline-flex items-center gap-1 cursor-pointer text-accentink font-medium min-h-[32px]"><Paperclip size={13} /> Đính kèm ({attachments.length})<input data-testid="note-attachment-upload" aria-label="Tải tệp đính kèm" type="file" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} /></label>

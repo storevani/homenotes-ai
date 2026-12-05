@@ -4,6 +4,7 @@ import { Pin, Star, SearchX, Trash2, PanelLeftClose, Folder, MoreHorizontal } fr
 import type { Note, Notebook } from '../lib/types';
 import { fmtRelative, plainPreview } from '../lib/types';
 import { SkeletonList, EmptyState } from './ui';
+import { PageIcon } from './PageIcon';
 
 export default function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse }: {
   notes: Note[]; loading: boolean; error: string; cached: boolean; onRetry: () => void; selectedId: number | null; onSelect: (n: Note) => void; filterLabel: string;
@@ -34,16 +35,13 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
           <h2 className="text-sm font-semibold truncate">{filterLabel}</h2>
           <div className="flex items-center gap-1 shrink-0">
             <select value={sort} onChange={e => setSort(e.target.value as any)} aria-label="Sắp xếp ghi chú"
-              className="min-h-[32px] rounded-lg border border-line bg-surface px-2 text-xs text-muted focus:border-accent focus:outline-none">
+              className="min-h-[32px] rounded-lg border border-line bg-surface/80 px-2 text-xs text-muted focus:border-accent focus:outline-none max-w-[132px]">
               <option value="updated">Mới sửa nhất</option>
               <option value="created">Mới tạo nhất</option>
               <option value="title">Tiêu đề A–Z</option>
             </select>
-            <button type="button" title="Thu gọn danh sách (tập trung viết)" aria-label="Thu gọn danh sách ghi chú" onClick={onCollapse}
-              className="hidden lg:inline-flex min-w-[32px] min-h-[32px] items-center justify-center rounded-lg text-muted hover:bg-hover"><PanelLeftClose size={15} /></button>
           </div>
         </div>
-        <p className="text-xs text-muted mt-1">{loading ? 'Đang tải…' : `${notes.length} ghi chú`}</p>
       </div>
       <div className="flex-1 overflow-y-auto px-2 py-2.5" aria-busy={loading}>
         {error && <div role="alert" className="p-3 mb-2 rounded-lg bg-dangersoft text-danger text-xs break-words">{error} <button type="button" className="underline min-h-[32px]" onClick={onRetry}>Thử lại</button></div>}
@@ -56,17 +54,17 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
           const selected = n.id === selectedId;
           return (
             <article key={n.id}
-              className={`group relative rounded-[12px] px-3 py-3 mb-1 transition-colors ${selected ? 'bg-selected shadow-[inset_3px_0_0_var(--hn-accent)]' : 'hover:bg-hover/80'}`}>
+              className={`group relative rounded-2xl px-3.5 py-3.5 mb-2 border transition-[background-color,border-color,box-shadow] ${selected ? 'bg-selected/70 border-accent/40 shadow-[inset_3px_0_0_var(--hn-accent)]' : 'bg-surface border-transparent hover:border-line hover:shadow-[0_4px_16px_rgba(30,48,37,0.06)]'}`}>
               <div className="flex items-start gap-2">
                 <button type="button" onClick={() => onSelect(n)} aria-current={selected ? 'true' : undefined}
                   className="flex-1 min-w-0 text-left rounded-lg focus-visible:outline-2 focus-visible:outline-accent">
-                  <span className={`font-medium text-sm truncate flex items-center gap-1.5 ${selected ? 'text-accentink' : ''}`}>
+                  <span className={`font-semibold text-sm truncate flex items-center gap-1.5 ${selected ? 'text-accentink' : ''}`}>
                     {n.is_pinned && <Pin size={13} className="shrink-0 text-accent" />}
                     <span className="truncate">{n.title}</span>
                     {n.is_favorite && <Star size={13} className="shrink-0 text-amber-500 fill-amber-500" />}
                   </span>
                   <span className="block text-xs text-muted leading-relaxed mt-1" style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                    {plainPreview(n.content)}
+                    {plainPreview(n.content) || 'Chưa có nội dung'}
                   </span>
                   <span className="flex items-center gap-2 mt-1.5 flex-wrap">
                     <span className="text-[11px] text-faint">{fmtRelative(n.updated_at)}</span>

@@ -1228,11 +1228,13 @@ export default function App() {
 
   return (
     <div className="h-dvh flex flex-col bg-bg text-ink overflow-hidden">
-      {/* Header: single row, 56px */}
-      <header className="hn-app-header shrink-0 flex items-center gap-1.5 px-2 sm:px-3 border-b border-line bg-surface">
+      <header className="hn-app-header h-[62px] shrink-0 flex items-center gap-1.5 px-2 sm:px-5 border-b border-line bg-surface">
         <button type="button" className={`${focusMode ? 'hidden' : 'lg:hidden inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarOpen(true)} aria-label="Mở menu"><Menu size={20} /></button>
         <button type="button" className={`${focusMode ? 'hidden' : 'hidden lg:inline-flex'} min-w-[40px] min-h-[40px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label="Thu gọn sidebar"><PanelLeft size={18} /></button>
-        <div className="flex-1" />
+        <div className="min-w-0 flex-1 pl-1 sm:pl-2">
+          <span className="sm:hidden font-display font-semibold text-[20px] tracking-tight">HomeNotes</span>
+          <span className="hidden sm:block text-[11px] font-bold tracking-[0.16em] uppercase text-muted">Không gian làm việc <span className="text-line-strong mx-1">/</span> Ghi chú</span>
+        </div>
         {syncConflict && conflictDeferred && (
           <button type="button" onClick={() => setConflictDeferred(false)}
             className="min-h-[40px] px-2.5 rounded-[10px] bg-warningsoft text-warning text-xs font-medium"
@@ -1240,12 +1242,12 @@ export default function App() {
         )}
         {!focusMode && <>
         <button type="button" onClick={() => setPaletteOpen(true)} title="Tìm kiếm / Command Palette (Ctrl+K)" aria-label="Tìm kiếm"
-          className="min-h-[40px] hidden sm:flex items-center gap-2 px-3 rounded-[10px] bg-hover text-sm text-muted hover:text-ink">
-          <Search size={15} /><span className="hidden md:inline">Tìm kiếm…</span><kbd className="hidden md:inline text-[11px] px-1.5 py-0.5 rounded bg-surface border border-line">Ctrl K</kbd>
+          className="min-h-[40px] hidden sm:flex items-center gap-2 px-3 rounded-xl border border-line bg-surface text-sm text-muted hover:border-linestrong hover:text-ink">
+          <Search size={15} /><span className="hidden md:inline">Tìm trong ghi chú…</span><kbd className="hidden md:inline text-[11px] px-1.5 py-0.5 rounded bg-bg border border-line">Ctrl K</kbd>
         </button>
         <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Tìm kiếm" className="sm:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover"><Search size={19} /></button>
         <button type="button" onClick={createNote} aria-label="Tạo ghi chú mới" title="Ghi chú mới"
-          className="min-w-[44px] min-h-[40px] sm:min-w-0 sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-[10px] bg-accent hover:brightness-110 text-white text-sm font-medium"><Plus size={17} /><span className="hidden sm:inline">Mới</span></button>
+          className="min-w-[44px] min-h-[40px] sm:min-w-0 sm:px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent hover:brightness-110 text-white text-sm font-semibold"><Plus size={17} /><span className="hidden sm:inline">Trang mới</span></button>
         </>}
         {focusMode ? <button type="button" className="min-h-[40px] px-2.5 text-sm rounded-lg bg-hover shrink-0" onClick={() => setFocusMode(false)}>Thoát Focus</button> :
           <>

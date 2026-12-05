@@ -1,5 +1,16 @@
 # UI Redesign — HomeNotes AI 0.4.0
 
+## Cập nhật giao diện 2026-12-06
+
+Thiết kế hiện hành dùng màu giấy ấm và xanh lá trầm (Light), xanh đêm và
+xanh lá (Dark); token trong `client/src/index.css` là nguồn chuẩn. Font
+Be Vietnam Pro cho giao diện và Newsreader cho tiêu đề được đóng gói cục bộ,
+không tải từ CDN. Sidebar phân cấp điều hướng rõ hơn; danh sách có icon,
+preview, trạng thái chọn và hỗ trợ bàn phím; vùng soạn thảo tự xuống hàng
+khi hẹp để tiêu đề không bị che; màn đăng nhập có bố cục hai cột trên desktop.
+Mọi nút đang hoạt động giữ nguyên chức năng. Có xử lý reduced motion và
+focus-visible. Phần mô tả 0.4.0 bên dưới lưu lại thiết kế cũ để đối chiếu.
+
 Giao diện viết lại từ App.tsx nguyên khối (476 dòng) thành App Shell +
 components, giữ nguyên 100% backend, schema và API Phase A/B/C. Không có
 chức năng nào bị đổi hành vi; chỉ thay cách hiển thị và tổ chức.
