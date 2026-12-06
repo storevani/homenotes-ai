@@ -54,6 +54,74 @@
   --hn-danger-soft: #542e2b;
   --hn-shadow: 0 20px 48px rgba(0, 0, 0, 0.35), 0 2px 10px rgba(0, 0, 0, 0.18);
 }
+:root.theme-ocean {
+  --hn-bg: #f1f7fa;
+  --hn-sidebar: #e7f1f5;
+  --hn-surface: #ffffff;
+  --hn-elevated: #ffffff;
+  --hn-ink: #173442;
+  --hn-muted: #506b78;
+  --hn-faint: #69818b;
+  --hn-line: #d5e6eb;
+  --hn-line-strong: #aac9d5;
+  --hn-accent: #12688a;
+  --hn-accent-soft: #d9eff4;
+  --hn-accent-ink: #125874;
+  --hn-hover: #e2f0f4;
+  --hn-selected: #cfebf1;
+  --hn-shadow: 0 16px 42px rgba(14, 75, 103, 0.12);
+}
+:root.theme-sunset {
+  --hn-bg: #fff7f0;
+  --hn-sidebar: #f8eee5;
+  --hn-surface: #fffdfa;
+  --hn-elevated: #ffffff;
+  --hn-ink: #3d2a28;
+  --hn-muted: #775d58;
+  --hn-faint: #967a73;
+  --hn-line: #efddd1;
+  --hn-line-strong: #dcbcad;
+  --hn-accent: #a34e36;
+  --hn-accent-soft: #fbe3d4;
+  --hn-accent-ink: #8b392a;
+  --hn-hover: #fae9de;
+  --hn-selected: #f8dcca;
+  --hn-shadow: 0 16px 42px rgba(112, 57, 31, 0.12);
+}
+:root.theme-adventure {
+  --hn-bg: #fff8ea;
+  --hn-sidebar: #e8f2f3;
+  --hn-surface: #fffdfa;
+  --hn-elevated: #ffffff;
+  --hn-ink: #223944;
+  --hn-muted: #567079;
+  --hn-faint: #748992;
+  --hn-line: #d4e4e4;
+  --hn-line-strong: #a9cbcd;
+  --hn-accent: #126684;
+  --hn-accent-soft: #d9edf1;
+  --hn-accent-ink: #145575;
+  --hn-hover: #dfeef0;
+  --hn-selected: #cce8ed;
+  --hn-shadow: 0 16px 42px rgba(16, 80, 101, 0.14);
+}
+:root.theme-anime-girl {
+  --hn-bg: #fff6f5;
+  --hn-sidebar: #fcebef;
+  --hn-surface: #fffcfa;
+  --hn-elevated: #ffffff;
+  --hn-ink: #382934;
+  --hn-muted: #745d69;
+  --hn-faint: #927984;
+  --hn-line: #efdce3;
+  --hn-line-strong: #dfbbc9;
+  --hn-accent: #a94367;
+  --hn-accent-soft: #f9dfe8;
+  --hn-accent-ink: #8b3456;
+  --hn-hover: #fae6ec;
+  --hn-selected: #f7dce6;
+  --hn-shadow: 0 16px 42px rgba(121, 53, 83, 0.14);
+}
 @theme inline {
   --color-bg: var(--hn-bg);
   --color-sidebar: var(--hn-sidebar);
@@ -95,6 +163,30 @@ body {
 .hn-list-header { background: radial-gradient(circle at 93% 0%, var(--hn-accent-soft), transparent 56%), var(--hn-surface); }
 .hn-editor-blank { background: radial-gradient(circle at 72% 27%, var(--hn-accent-soft), transparent 39%), radial-gradient(circle at 12% 88%, var(--hn-surface), transparent 40%), var(--hn-bg); }
 .hn-sidebar-surface { background: radial-gradient(circle at -35% -15%, var(--hn-accent-soft), transparent 50%), var(--hn-sidebar); }
+.hn-theme-art { display: none; }
+:root.theme-adventure .hn-theme-art, :root.theme-anime-girl .hn-theme-art {
+  display: block; height: 110px; flex-shrink: 0; margin: 0 2px 12px;
+  border: 1px solid var(--hn-line-strong); border-radius: 16px;
+  background-size: cover; background-position: center; box-shadow: 0 8px 20px color-mix(in srgb, var(--hn-accent) 14%, transparent);
+}
+:root.theme-adventure .hn-theme-art { background-image: url('/themes/adventure.svg'); }
+:root.theme-anime-girl .hn-theme-art { background-image: url('/themes/anime-girl.svg'); }
+:root.theme-adventure .hn-login-hero::after, :root.theme-anime-girl .hn-login-hero::after {
+  content: ''; position: absolute; inset: auto 0 0 auto; width: 100%; height: 42%;
+  background-size: cover; background-position: center; opacity: .35; pointer-events: none;
+  mask-image: linear-gradient(to bottom, transparent, black 55%);
+}
+:root.theme-adventure .hn-login-hero::after { background-image: url('/themes/adventure.svg'); }
+:root.theme-anime-girl .hn-login-hero::after { background-image: url('/themes/anime-girl.svg'); }
+.hn-login-mobile-art { display: none; }
+@media (max-width: 1023px) {
+  :root.theme-adventure .hn-login-mobile-art, :root.theme-anime-girl .hn-login-mobile-art {
+    display: block; height: 96px; margin-top: 24px; border-radius: 14px;
+    background-size: cover; background-position: center; border: 1px solid var(--hn-line);
+  }
+  :root.theme-adventure .hn-login-mobile-art { background-image: url('/themes/adventure.svg'); }
+  :root.theme-anime-girl .hn-login-mobile-art { background-image: url('/themes/anime-girl.svg'); }
+}
 .cm-editor .cm-content { padding: 22px 26px; }
 .hn-preview { min-height: 100%; }
 * { scrollbar-width: thin; scrollbar-color: var(--hn-line-strong) transparent; }

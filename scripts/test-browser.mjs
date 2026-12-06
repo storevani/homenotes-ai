@@ -17,11 +17,37 @@ try {
   assert.equal(setup.status,200,'fixture setup');
   await page.goto(base);
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).waitFor();
+  await page.getByRole('button',{name:'Chọn màu',exact:true}).click();
+  await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:/Cô gái anime/}).click();
+  await page.waitForFunction(()=>document.documentElement.classList.contains('theme-anime-girl') && localStorage.getItem('hn-theme')==='anime-girl');
+  assert.equal((await page.request.get(base+'/themes/anime-girl.svg')).status(),200);
+  await page.reload();
+  await page.getByRole('button',{name:'Đăng nhập',exact:true}).waitFor();
+  assert.equal(await page.locator('html').evaluate(element=>element.classList.contains('theme-anime-girl')),true);
   await page.getByPlaceholder('Username').fill('browser-test');
   await page.locator('input[type=password]').fill('Browser-test-only-123!');
   const loginResponse=page.waitForResponse(r=>r.url()===base+'/api/login'&&r.request().method()==='POST');
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();
   assert.equal((await loginResponse).status(),200,'browser login');
+  await page.getByRole('button',{name:'Menu ứng dụng'}).click();
+  await page.getByRole('menuitem',{name:'Chọn giao diện'}).click();
+  await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:/Hải trình anime/}).click();
+  await page.waitForFunction(()=>document.documentElement.classList.contains('theme-adventure') && localStorage.getItem('hn-theme')==='adventure');
+  assert.equal(await page.locator('.hn-theme-art:visible').count(),1);
+  for (const [name,cssClass,accent] of [['Đại dương','theme-ocean','#12688a'],['Hoàng hôn','theme-sunset','#a34e36']]) {
+    await page.getByRole('button',{name:'Menu ứng dụng'}).click();
+    await page.getByRole('menuitem',{name:'Chọn giao diện'}).click();
+    await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:new RegExp(name)}).click();
+    await page.waitForFunction(([className,color])=>document.documentElement.classList.contains(className) && getComputedStyle(document.documentElement).getPropertyValue('--hn-accent').trim()===color,[cssClass,accent]);
+  }
+  await page.getByRole('button',{name:'Menu ứng dụng'}).click();
+  await page.getByRole('menuitem',{name:'Chọn giao diện'}).click();
+  await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:/Đêm yên tĩnh/}).click();
+  await page.waitForFunction(()=>document.documentElement.classList.contains('dark'));
+  assert.equal(await page.locator('html').evaluate(element=>element.classList.contains('theme-adventure')),false);
+  await page.getByRole('button',{name:'Menu ứng dụng'}).click();
+  await page.getByRole('menuitem',{name:'Chọn giao diện'}).click();
+  await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:/Theo hệ thống/}).click();
   const create=page.getByRole('button',{name:'Tạo ghi chú mới',exact:true});
   await create.click();
   const editor=page.locator('.cm-content');

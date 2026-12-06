@@ -1,5 +1,17 @@
 # UI Redesign — HomeNotes AI 0.4.0
 
+## Bộ chủ đề giao diện
+
+Menu ứng dụng → **Chọn giao diện**, hoặc nút **Chọn màu** ở màn đăng nhập,
+hiển thị bảy lựa chọn: Theo hệ thống, Lá trà, Đêm yên tĩnh, Đại dương,
+Hoàng hôn, Hải trình anime và Cô gái anime. Command Palette cũng hỗ trợ
+chuyển trực tiếp giữa các chủ đề. Lựa chọn hiển thị được lưu ở `hn-theme`
+trong localStorage; ghi chú vẫn chỉ lưu trong SQLite. Chế độ Theo hệ thống
+tiếp tục đổi sáng/tối theo thiết bị. Hai minh họa SVG là tác phẩm gốc,
+đóng gói trong `client/public/themes/`, không dùng nhân vật có bản quyền
+hay tải ảnh từ dịch vụ bên ngoài. Biến màu chuẩn nằm trong
+`client/src/index.css`; danh sách chủ đề nằm trong `client/src/lib/themes.ts`.
+
 ## Cập nhật giao diện 2026-12-06
 
 Thiết kế hiện hành dùng màu giấy ấm và xanh lá trầm (Light), xanh đêm và

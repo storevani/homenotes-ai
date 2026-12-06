@@ -18,8 +18,10 @@ import { isDialogActive } from './lib/dialogFocus';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
 import LoginView from './components/LoginView';
+import ThemePicker from './components/ThemePicker';
+import { isThemeId, type ThemeId } from './lib/themes';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
-import { Menu, Plus, Search, Moon, Sun, Monitor, PanelLeft, LogOut, MoreHorizontal } from 'lucide-react';
+import { Menu, Plus, Search, Palette, PanelLeft, LogOut, MoreHorizontal } from 'lucide-react';
 
 const CommandPalette = lazy(() => import('./components/CommandPalette'));
 const SecurityPanel = lazy(() => import('./components/SecurityPanel'));
@@ -37,14 +39,18 @@ type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Pro
 type SyncConflict = { draft: OfflineDraft; current: Note };
 
 function useTheme() {
-  const [theme, setTheme] = useState<string>(() => { try { return localStorage.getItem('hn-theme') || 'system'; } catch { return 'system'; } });
+  const [theme, setTheme] = useState<ThemeId>(() => { try { const saved = localStorage.getItem('hn-theme'); return isThemeId(saved) ? saved : 'system'; } catch { return 'system'; } });
   const [dark, setDark] = useState(false);
   useEffect(() => {
     try { localStorage.setItem('hn-theme', theme); } catch {}
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
       const d = theme === 'dark' || (theme === 'system' && mq.matches);
-      setDark(d); document.documentElement.classList.toggle('dark', d);
+      setDark(d);
+      document.documentElement.classList.toggle('dark', d);
+      for (const name of ['ocean', 'sunset', 'adventure', 'anime-girl']) {
+        document.documentElement.classList.toggle(`theme-${name}`, theme === name);
+      }
     };
     apply(); mq.addEventListener('change', apply);
     return () => mq.removeEventListener('change', apply);
@@ -95,6 +101,7 @@ export default function App() {
   const [appMenuOpen, setAppMenuOpen] = useState(false);
   const appMenuAnchor = useRef<HTMLButtonElement>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' }>({ msg: '', kind: 'ok' });
   const [notesLoading, setNotesLoading] = useState(true);
@@ -1254,8 +1261,8 @@ export default function App() {
             <button ref={appMenuAnchor} type="button" onClick={() => setAppMenuOpen(v => !v)} aria-label="Menu ứng dụng" aria-haspopup="menu" aria-expanded={appMenuOpen}
               className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><MoreHorizontal size={20} /></button>
             <MenuPopover open={appMenuOpen} anchorEl={appMenuAnchor.current} onClose={() => setAppMenuOpen(false)} align="right" width={220} label="Menu ứng dụng">
-              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setTheme(theme === 'light' ? 'dark' : theme === 'dark' ? 'system' : 'light'); setAppMenuOpen(false); }}>
-                {theme === 'dark' ? <Moon size={17} /> : theme === 'light' ? <Sun size={17} /> : <Monitor size={17} />} Đổi giao diện
+              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setThemePickerOpen(true); }}>
+                <Palette size={17} /> Chọn giao diện
               </button>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); void openSecurity(); }}>Bảo mật &amp; 2FA</button>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm text-danger hover:bg-hover" onClick={() => { setAppMenuOpen(false); void doLogout(); }}><LogOut size={16} /> Đăng xuất</button>
@@ -1386,6 +1393,7 @@ export default function App() {
       </div>
 
       <Suspense fallback={null}>
+      <ThemePicker open={themePickerOpen} onClose={() => setThemePickerOpen(false)} value={theme} onChange={setTheme} />
       {aiOpen && <AIPanel open onClose={() => setAiOpen(false)}
         note={selected ? { ...selected, title: draft.title, content: draft.content } : null}
         notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />}

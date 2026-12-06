@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, Plus, FileText, Folder, Sun, Moon, Monitor, Shield, Trash2, Star, Pin, Clock, X, PenLine, ListChecks } from 'lucide-react';
+import { Search, Plus, FileText, Folder, Sun, Moon, Monitor, Palette, Shield, Trash2, Star, Pin, Clock, X, PenLine, ListChecks } from 'lucide-react';
 import { apiGet } from '../lib/api';
 import { useDialogFocus } from '../lib/dialogFocus';
 import type { Note, Notebook } from '../lib/types';
 import { plainPreview } from '../lib/types';
+import { themes, type ThemeId } from '../lib/themes';
 
 type Item = { kind: 'action' | 'note' | 'notebook'; id: string; title: string; hint: string; run: () => void };
 
@@ -11,7 +12,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
   open: boolean; onClose: () => void; onSelectNote: (n: Note, query: string) => void; onCreateNote: () => void;
   onQuickCapture: () => void; onOpenTasks: () => void;
   onGoFilter: (f: '' | 'recent' | 'favorites' | 'pinned' | 'trash') => void; onGoNotebook: (id: number | null) => void;
-  onSetTheme: (t: string) => void; onOpenSecurity: () => void; notebooks: Notebook[];
+  onSetTheme: (t: ThemeId) => void; onOpenSecurity: () => void; notebooks: Notebook[];
 }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<Note[]>([]);
@@ -55,9 +56,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
     { kind: 'action', id: 'fav', title: 'Đi tới: Yêu thích', hint: '', run: () => { onGoFilter('favorites'); onClose(); } },
     { kind: 'action', id: 'pinned', title: 'Đi tới: Đã ghim', hint: '', run: () => { onGoFilter('pinned'); onClose(); } },
     { kind: 'action', id: 'trash', title: 'Đi tới: Thùng rác', hint: '', run: () => { onGoFilter('trash'); onClose(); } },
-    { kind: 'action', id: 'theme-light', title: 'Theme: Sáng', hint: '', run: () => { onSetTheme('light'); onClose(); } },
-    { kind: 'action', id: 'theme-dark', title: 'Theme: Tối', hint: '', run: () => { onSetTheme('dark'); onClose(); } },
-    { kind: 'action', id: 'theme-system', title: 'Theme: Theo hệ thống', hint: '', run: () => { onSetTheme('system'); onClose(); } },
+    ...themes.map(theme => ({ kind: 'action' as const, id: `theme-${theme.id}`, title: `Giao diện: ${theme.name}`, hint: '', run: () => { onSetTheme(theme.id); onClose(); } })),
     { kind: 'action', id: 'security', title: 'Mở Bảo mật & 2FA', hint: '', run: () => { onOpenSecurity(); onClose(); } },
   ];
   const nbItems: Item[] = notebooks.map(nb => ({
@@ -82,7 +81,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
     if (it.id === 'recent') return <Clock size={16} className="text-muted shrink-0" />;
     if (it.id === 'capture') return <PenLine size={16} className="text-muted shrink-0" />;
     if (it.id === 'tasks') return <ListChecks size={16} className="text-muted shrink-0" />;
-    if (it.id.startsWith('theme-')) return it.id === 'theme-light' ? <Sun size={16} className="text-muted shrink-0" /> : it.id === 'theme-dark' ? <Moon size={16} className="text-muted shrink-0" /> : <Monitor size={16} className="text-muted shrink-0" />;
+    if (it.id.startsWith('theme-')) return it.id === 'theme-light' ? <Sun size={16} className="text-muted shrink-0" /> : it.id === 'theme-dark' ? <Moon size={16} className="text-muted shrink-0" /> : it.id === 'theme-system' ? <Monitor size={16} className="text-muted shrink-0" /> : <Palette size={16} className="text-muted shrink-0" />;
     if (it.id === 'security') return <Shield size={16} className="text-muted shrink-0" />;
     return <Search size={16} className="text-muted shrink-0" />;
   };

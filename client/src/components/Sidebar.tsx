@@ -96,16 +96,17 @@ function SidebarBody(props: SidebarProps) {
   return (
     <div className="flex flex-col h-full overflow-y-auto px-3 py-4">
       <div className={`flex items-center gap-2.5 px-1 pb-5 ${collapsed ? 'justify-center' : ''}`}>
-        <span className="w-10 h-10 rounded-[13px] bg-accent text-white inline-flex items-center justify-center shrink-0 shadow-[0_6px_16px_rgba(25,83,63,0.18)]"><NotebookPen size={20} strokeWidth={1.8} /></span>
+        <span className="w-10 h-10 rounded-[13px] bg-accent text-white inline-flex items-center justify-center shrink-0 shadow-[var(--hn-shadow)]"><NotebookPen size={20} strokeWidth={1.8} /></span>
         {!collapsed && <div className="min-w-0">
           <span className="block font-display text-[22px] leading-none font-semibold tracking-tight truncate">HomeNotes</span>
           <span className="block text-[10px] uppercase tracking-[0.18em] text-muted mt-1">Không gian của bạn</span>
         </div>}
       </div>
+      {!collapsed && <div className="hn-theme-art" aria-hidden="true" />}
       <div className="relative" ref={newMenuAnchorRef} data-new-menu-anchor>
         <div className="flex gap-1.5">
           <button type="button" onClick={onCreateNote} title="Ghi chú mới"
-            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-semibold shadow-[0_6px_18px_rgba(25,83,63,0.16)]">
+            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-semibold shadow-[var(--hn-shadow)]">
             <Plus size={16} />{!collapsed && 'Ghi chú mới'}
           </button>
           <button type="button" aria-label="Thêm lựa chọn tạo mới" title="Tạo từ mẫu / trang con" aria-haspopup="menu" aria-expanded={newMenuOpen}

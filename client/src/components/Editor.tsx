@@ -34,13 +34,13 @@ const findMarks = StateField.define<DecorationSet>({
 
 function themeFor(dark: boolean) {
   return EditorView.theme({
-    '&': { height: '100%', background: 'transparent', color: dark ? '#F4F4F5' : '#18181B' },
+    '&': { height: '100%', background: 'transparent', color: 'var(--hn-ink)' },
     '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: 'var(--hn-writing-font, 14px)', lineHeight: '1.75' },
-    '.cm-content': { caretColor: dark ? '#A9C7E7' : '#52749A' },
-    '.cm-cursor': { borderLeftColor: dark ? '#A9C7E7' : '#52749A' },
-    '.cm-activeLine': { background: dark ? 'rgba(255,255,255,0.04)' : 'rgba(109,93,246,0.06)' },
-    '.cm-selectionBackground': { background: dark ? 'rgba(139,124,255,0.3)' : 'rgba(109,93,246,0.2)' },
-  });
+    '.cm-content': { caretColor: 'var(--hn-accent)' },
+    '.cm-cursor': { borderLeftColor: 'var(--hn-accent)' },
+    '.cm-activeLine': { background: 'color-mix(in srgb, var(--hn-accent) 7%, transparent)' },
+    '.cm-selectionBackground': { background: 'color-mix(in srgb, var(--hn-accent) 24%, transparent)' },
+  }, { dark });
 }
 
 const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void; visible?: boolean; readOnly?: boolean; findRequest?: FindRequest | null }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort, visible = true, readOnly = false, findRequest }, ref) {
