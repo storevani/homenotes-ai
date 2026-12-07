@@ -112,14 +112,14 @@ export function EmptyState({ icon, title, body, action }: { icon: ReactNode; tit
   );
 }
 
-export function SegmentedControl<T extends string>({ options, value, onChange, ariaLabel }: {
-  options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; ariaLabel?: string;
+export function SegmentedControl<T extends string>({ options, value, onChange, ariaLabel, touch }: {
+  options: { value: T; label: string }[]; value: T; onChange: (v: T) => void; ariaLabel?: string; touch?: boolean;
 }) {
   return (
     <div className="inline-flex rounded-[10px] bg-hover p-0.5" role="tablist" aria-label={ariaLabel}>
       {options.map(o => (
         <button key={o.value} type="button" role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)}
-          className={`min-h-[32px] px-3 rounded-lg text-xs font-medium ${value === o.value ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'}`}>
+          className={`${touch ? 'min-h-[44px] px-2 sm:px-3' : 'min-h-[32px] px-3'} rounded-lg text-xs font-medium whitespace-nowrap ${value === o.value ? 'bg-surface text-ink shadow-sm' : 'text-muted hover:text-ink'}`}>
           {o.label}
         </button>
       ))}

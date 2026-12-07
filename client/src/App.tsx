@@ -60,16 +60,24 @@ function useTheme() {
 
 // Thin drag handle between two resizable panels.
 function ResizeHandle({ onResize }: { onResize: (dx: number) => void }) {
+  const lastX = useRef(0);
   return (
     <div role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Kéo để đổi chiều rộng"
-      className="hidden lg:block w-[3px] shrink-0 cursor-col-resize hover:bg-accent/60 active:bg-accent transition-colors touch-none"
+      className="w-1 shrink-0 cursor-col-resize hover:bg-accent/60 focus-visible:bg-accent active:bg-accent transition-colors touch-none"
       onPointerDown={e => {
+        if (e.button !== 0) return;
         e.preventDefault();
-        let lastX = e.clientX;
-        const move = (ev: PointerEvent) => { onResize(ev.clientX - lastX); lastX = ev.clientX; };
-        const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
-        window.addEventListener('pointermove', move);
-        window.addEventListener('pointerup', up);
+        lastX.current = e.clientX;
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }}
+      onPointerMove={e => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        onResize(e.clientX - lastX.current);
+        lastX.current = e.clientX;
+      }}
+      onKeyDown={e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault(); onResize(e.key === 'ArrowLeft' ? -16 : 16);
       }}
     />
   );
@@ -155,6 +163,15 @@ export default function App() {
   const [sidebarWidth, setSidebarWidth] = useState(() => { try { return Number(localStorage.getItem('hn-sidebar-w') || 252); } catch { return 252; } });
   const [noteListWidth, setNoteListWidth] = useState(() => { try { return Number(localStorage.getItem('hn-notelist-w') || 320); } catch { return 320; } });
   const [noteListCollapsed, setNoteListCollapsed] = useState(false);
+  const [listRequested, setListRequested] = useState(false);
+  const [wideWorkspace, setWideWorkspace] = useState(() => matchMedia('(min-width: 80rem)').matches);
+  useEffect(() => {
+    const media = matchMedia('(min-width: 80rem)');
+    const update = () => { setWideWorkspace(media.matches); if (media.matches) setSidebarOpen(false); };
+    media.addEventListener('change', update);
+    update();
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [aiOpen, setAiOpen] = useState(false);
   // AppFlowy workspace: nested-page tree + templates.
   const [treeNotes, setTreeNotes] = useState<TreeNote[]>([]);
@@ -182,10 +199,42 @@ export default function App() {
   const navigationSnapshot = () => ({ scope: scope(), edit: editVersionRef.current, request: openGate.current.snapshot() });
   const navigationCurrent = (start: ReturnType<typeof navigationSnapshot>) =>
     scopeCurrent(start.scope) && editVersionRef.current === start.edit && openGate.current.isCurrent(start.request);
+  function showNoteList() {
+    openGate.current.invalidate(); openingRef.current = false; setOpeningNote(null); setOpenError(null);
+    setListRequested(true); setSidebarOpen(false); setNoteListCollapsed(false);
+    if (!matchMedia('(min-width: 64rem)').matches) {
+      requestAnimationFrame(() => document.getElementById('hn-note-list-heading')?.focus({ preventScroll: true }));
+    }
+  }
+  function showNote(note: Note) {
+    setSelected(note); setListRequested(false); setSidebarOpen(false);
+    focusCompactEditor();
+  }
+  function focusCompactEditor() {
+    if (!matchMedia('(min-width: 64rem)').matches) {
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('.hn-editor-pane')?.focus({ preventScroll: true }));
+    }
+  }
   const draftBackupTimer = useRef<any>(null);
   const syncRunning = useRef(false);
   const syncConflictBlocked = useRef(false);
   const userId = Number(user?.id || 0);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const workspace = workspaceRef.current, viewport = window.visualViewport;
+    if (!workspace || !viewport || !matchMedia('(pointer: coarse)').matches) return;
+    const update = () => {
+      const typing = document.activeElement?.matches('input, textarea, [contenteditable="true"]');
+      const keyboard = !!typing && viewport.scale === 1 && window.innerHeight - viewport.height > 100;
+      workspace.classList.toggle('hn-keyboard', keyboard);
+      if (keyboard) workspace.style.setProperty('--hn-workspace-height', `${Math.floor(viewport.height)}px`);
+      else workspace.style.removeProperty('--hn-workspace-height');
+    };
+    viewport.addEventListener('resize', update);
+    document.addEventListener('focusin', update);
+    update();
+    return () => { viewport.removeEventListener('resize', update); document.removeEventListener('focusin', update); };
+  }, [userId]);
   const markDirty = useCallback((value: boolean) => {
     dirtyRef.current = value;
     if (value) { editVersionRef.current++; setSaveState('idle'); }
@@ -747,7 +796,7 @@ export default function App() {
     clearTimeout(draftBackupTimer.current);
     setSyncConflict(null); setConflictDeferred(false); setRecovery(null);
     setSyncPending(0); setSyncing(false);
-    setSelected(null); setDraft({ title: '', content: '', tags: '' });
+    setSelected(null); setListRequested(false); setDraft({ title: '', content: '', tags: '' });
     setDirty(false); setSaveState('idle'); setLastSaved(null);
     setNotes([]); setTreeNotes([]); setNotebooks([]); setTags([]); setTemplates([]);
     setVersions([]); setBacklinks([]); setAttachments([]);
@@ -902,7 +951,7 @@ export default function App() {
       const n = await apiPost('/api/notes', { title: 'Ghi chú mới', content: '', notebook_id: typeof notebookFilter === 'number' ? notebookFilter : null });
       if (sessionEpoch !== sessionEpochRef.current) return;
       await loadNotes(); loadTree(); if (sessionEpoch !== sessionEpochRef.current) return;
-      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; setSelected(n); setSearchTarget(null); } toastMsg('Đã tạo ghi chú');
+      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; showNote(n); setSearchTarget(null); } toastMsg('Đã tạo ghi chú');
     } catch (err: any) { toastMsg('Không tạo được ghi chú: ' + err.message, 'err'); }
   }
   async function createQuickCapture(value: { title: string; content: string; notebook_id: number | null }): Promise<boolean> {
@@ -914,7 +963,7 @@ export default function App() {
       if (sessionEpoch !== sessionEpochRef.current) throw new Error('Phiên đăng nhập đã thay đổi');
       await Promise.all([loadNotes(), loadTree()]);
       if (sessionEpoch !== sessionEpochRef.current) throw new Error('Phiên đăng nhập đã thay đổi');
-      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; setSelected(n); setSearchTarget(null); }
+      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; showNote(n); setSearchTarget(null); }
       toastMsg('Đã lưu ghi chú nhanh');
     });
   }
@@ -929,7 +978,9 @@ export default function App() {
       if (id === selectedIdRef.current) {
         const query = searchQuery.trim();
         setSearchTarget(query ? { noteId: id, query, nonce: Date.now() } : null);
+        setListRequested(false);
         setSidebarOpen(false);
+        focusCompactEditor();
         return;
       }
       if (!(await flushPendingSave()) || !current()) return;
@@ -942,7 +993,7 @@ export default function App() {
       if (!n) throw new Error('Ghi chú chưa có trên thiết bị. Hãy mở một lần khi có mạng.');
       if (online && userId) cacheOfflineNote(userId, n);
       cachedSelectionRef.current = online ? null : n.id;
-      setSelected(n);
+      showNote(n);
       const query = searchQuery.trim();
       setSearchTarget(query ? { noteId: id, query, nonce: Date.now() } : null);
       setSidebarOpen(false);
@@ -963,7 +1014,7 @@ export default function App() {
       const n = await apiPost('/api/notes', { title: 'Trang con mới', content: '', parent_note_id: parentId });
       if (sessionEpoch !== sessionEpochRef.current) return;
       await loadNotes(); loadTree(); if (sessionEpoch !== sessionEpochRef.current) return;
-      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; setSelected(n); setSearchTarget(null); } toastMsg('Đã tạo trang con');
+      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; showNote(n); setSearchTarget(null); } toastMsg('Đã tạo trang con');
     } catch (err: any) { toastMsg('Không tạo được trang con: ' + err.message, 'err'); }
   }
   async function moveNote(dragId: number, parentId: number | null, beforeId: number | null, afterId: number | null, notebookId?: number | null) {
@@ -982,7 +1033,7 @@ export default function App() {
       const n = await apiPost('/api/notes/from-template', { templateId: t.id, notebook_id: typeof notebookFilter === 'number' ? notebookFilter : null });
       if (sessionEpoch !== sessionEpochRef.current) return;
       await loadNotes(); loadTree(); if (sessionEpoch !== sessionEpochRef.current) return;
-      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; setSelected(n); setSearchTarget(null); } toastMsg(`Đã tạo ghi chú từ mẫu “${t.title}”`);
+      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; showNote(n); setSearchTarget(null); } toastMsg(`Đã tạo ghi chú từ mẫu “${t.title}”`);
     } catch (err: any) { toastMsg('Không tạo được từ mẫu: ' + err.message, 'err'); }
   }
   async function saveAsTemplate(title: string) {
@@ -1070,7 +1121,7 @@ export default function App() {
       const n = await api('/api/import', { method: 'POST', body: fd });
       if (sessionEpoch !== sessionEpochRef.current) return;
       await loadNotes(); loadTree(); if (sessionEpoch !== sessionEpochRef.current) return;
-      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; setSelected(n); setSearchTarget(null); } toastMsg('Đã import Markdown');
+      if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; showNote(n); setSearchTarget(null); } toastMsg('Đã import Markdown');
     }
     catch (e: any) { toastMsg('Import lỗi: ' + e.message, 'err'); }
   }
@@ -1100,7 +1151,7 @@ export default function App() {
       setFilter(''); setTagFilter(''); setNotebookFilter(result.rootNotebookId);
       await Promise.all([loadAll(), loadTree()]);
       if (sessionEpoch !== sessionEpochRef.current) return;
-      if (result.firstNote && navigationCurrent(navigation)) { cachedSelectionRef.current = null; setSelected(result.firstNote); setSearchTarget(null); }
+      if (result.firstNote && navigationCurrent(navigation)) { cachedSelectionRef.current = null; showNote(result.firstNote); setSearchTarget(null); }
       toastMsg(`Đã import ${result.notesCreated} ghi chú vào ${result.notebooksCreated} notebook`);
     } catch (e: any) {
       toastMsg('Import thư mục lỗi: ' + e.message, 'err');
@@ -1234,13 +1285,12 @@ export default function App() {
   }
 
   return (
-    <div className="h-dvh flex flex-col bg-bg text-ink overflow-hidden">
-      <header className="hn-app-header h-[62px] shrink-0 flex items-center gap-1.5 px-2 sm:px-5 border-b border-line bg-surface">
-        <button type="button" className={`${focusMode ? 'hidden' : 'lg:hidden inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarOpen(true)} aria-label="Mở menu"><Menu size={20} /></button>
-        <button type="button" className={`${focusMode ? 'hidden' : 'hidden lg:inline-flex'} min-w-[40px] min-h-[40px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label="Thu gọn sidebar"><PanelLeft size={18} /></button>
+    <div ref={workspaceRef} className="hn-workspace flex flex-col bg-bg text-ink overflow-hidden">
+      <header className="hn-app-header shrink-0 flex items-center gap-1.5 border-b border-line bg-surface">
+        <button type="button" className={`${focusMode ? 'hidden' : 'xl:hidden inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarOpen(true)} aria-label="Mở menu" aria-haspopup="dialog" aria-expanded={sidebarOpen}><Menu size={20} /></button>
+        <button type="button" className={`${focusMode ? 'hidden' : 'hidden xl:inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'}><PanelLeft size={18} /></button>
         <div className="min-w-0 flex-1 pl-1 sm:pl-2">
-          <span className="sm:hidden font-display font-semibold text-[20px] tracking-tight">HomeNotes</span>
-          <span className="hidden sm:block text-[11px] font-bold tracking-[0.16em] uppercase text-muted">Không gian làm việc <span className="text-line-strong mx-1">/</span> Ghi chú</span>
+          <span className="block truncate font-display font-semibold text-[23px] leading-none tracking-tight">HomeNotes</span>
         </div>
         {syncConflict && conflictDeferred && (
           <button type="button" onClick={() => setConflictDeferred(false)}
@@ -1249,12 +1299,12 @@ export default function App() {
         )}
         {!focusMode && <>
         <button type="button" onClick={() => setPaletteOpen(true)} title="Tìm kiếm / Command Palette (Ctrl+K)" aria-label="Tìm kiếm"
-          className="min-h-[40px] hidden sm:flex items-center gap-2 px-3 rounded-xl border border-line bg-surface text-sm text-muted hover:border-linestrong hover:text-ink">
+          className="min-h-[44px] hidden sm:flex items-center gap-2 px-3 rounded-xl border border-line bg-surface text-sm text-muted hover:border-linestrong hover:text-ink">
           <Search size={15} /><span className="hidden md:inline">Tìm trong ghi chú…</span><kbd className="hidden md:inline text-[11px] px-1.5 py-0.5 rounded bg-bg border border-line">Ctrl K</kbd>
         </button>
         <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Tìm kiếm" className="sm:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover"><Search size={19} /></button>
         <button type="button" onClick={createNote} aria-label="Tạo ghi chú mới" title="Ghi chú mới"
-          className="min-w-[44px] min-h-[40px] sm:min-w-0 sm:px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent hover:brightness-110 text-white text-sm font-semibold"><Plus size={17} /><span className="hidden sm:inline">Trang mới</span></button>
+          className="min-w-[44px] min-h-[44px] sm:px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent hover:brightness-110 text-white text-sm font-semibold"><Plus size={18} /><span className="hidden sm:inline">Ghi chú mới</span></button>
         </>}
         {focusMode ? <button type="button" className="min-h-[40px] px-2.5 text-sm rounded-lg bg-hover shrink-0" onClick={() => setFocusMode(false)}>Thoát Focus</button> :
           <>
@@ -1276,15 +1326,15 @@ export default function App() {
         <button type="button" className="min-h-[32px]" onClick={() => setOpenError(null)}>Đóng</button>
       </div>}
 
-      <div className="flex-1 flex overflow-hidden">
+      <div className="hn-workspace-body flex-1 min-h-0 flex overflow-hidden">
         {!focusMode && (
           <>
-            <Sidebar notebooks={notebooks} notebookFilter={notebookFilter} onSelectNotebook={setNotebookFilter}
+            <Sidebar notebooks={notebooks} notebookFilter={notebookFilter} onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); showNoteList(); }}
               newNotebook={newNotebook} setNewNotebook={setNewNotebook} onCreateNotebook={createNotebook}
-              filter={filter} setFilter={setFilter} tags={tags} tagFilter={tagFilter} setTagFilter={setTagFilter}
+              filter={filter} setFilter={value => { setFilter(value); if (value) { setNotebookFilter(null); setTagFilter(''); } showNoteList(); }} tags={tags} tagFilter={tagFilter} setTagFilter={value => { setTagFilter(value); setFilter(''); showNoteList(); }}
               onCreateNote={createNote} onOpenSecurity={openSecurity} onImport={importMd}
               onImportFolder={importMdFolder} folderImportBusy={folderImportBusy}
-              user={user} onLogout={doLogout} mobileOpen={sidebarOpen} onCloseMobile={() => setSidebarOpen(false)} collapsed={sidebarCollapsed}
+              user={user} onLogout={doLogout} mobileOpen={sidebarOpen && !wideWorkspace} onCloseMobile={() => setSidebarOpen(false)} collapsed={sidebarCollapsed} desktop={wideWorkspace}
               width={sidebarCollapsed ? 68 : sidebarWidth}
               onRenameNotebook={nb => setRenameNb({ nb, title: nb.title })}
               onDeleteNotebook={nb => setConfirm({ type: 'delete-notebook', nb })}
@@ -1295,19 +1345,19 @@ export default function App() {
               onMoveNote={moveNote} onCreateChildNote={createChildNote} onOpenMoveMenu={n => setMoveTarget(n)}
               templates={templates} onCreateFromTemplate={createFromTemplate} onOpenTemplates={() => setTemplatesOpen(true)}
               onInstallApp={installApp} installAvailable={!standalone} syncPending={syncPending} syncing={syncing} />
-            <ResizeHandle onResize={dx => {
+            {wideWorkspace && !sidebarCollapsed && <ResizeHandle onResize={dx => {
               if (sidebarCollapsed) return;
               setSidebarWidth(prev => {
                 const w = Math.min(360, Math.max(200, prev + dx));
                 try { localStorage.setItem('hn-sidebar-w', String(w)); } catch {}
                 return w;
               });
-            }} />
+            }} />}
           </>
         )}
-        {!focusMode && !noteListCollapsed && (
+        {!focusMode && (
           <>
-            <div className={selected ? 'hidden xl:contents' : 'contents'}>
+            <div className={`${selected && !listRequested ? 'hidden' : 'contents'} ${noteListCollapsed ? 'lg:hidden' : 'lg:contents'}`}>
               <NoteList notes={notes} notebooks={notebooks} notebookFilter={notebookFilter}
                 onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); }}
                 loading={notesLoading || (loadedListKey.current !== listKey && !notesError)} error={notesError} cached={notesCached} onRetry={() => void loadNotes()} selectedId={selected?.id ?? null} width={noteListWidth}
@@ -1315,13 +1365,13 @@ export default function App() {
                 onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
                 onTrash={n => trashNote(n)} onCollapse={() => setNoteListCollapsed(true)} />
             </div>
-            <ResizeHandle onResize={dx => {
+            {!noteListCollapsed && <div className="hidden lg:contents"><ResizeHandle onResize={dx => {
               setNoteListWidth(prev => {
                 const w = Math.min(480, Math.max(240, prev + dx));
                 try { localStorage.setItem('hn-notelist-w', String(w)); } catch {}
                 return w;
               });
-            }} />
+            }} /></div>}
           </>
         )}
         {!focusMode && noteListCollapsed && (
@@ -1333,7 +1383,7 @@ export default function App() {
             </button>
           </div>
         )}
-        <div className={selected || focusMode ? 'contents' : 'hidden lg:contents'}>
+        <div className={focusMode || (selected && !listRequested) ? 'contents' : 'hidden lg:contents'}>
           <EditorPane key={userId + ':' + (selected?.id ?? 'none')} note={selected} draft={draft} setDraft={setDraft} setDirty={markDirty} dirty={dirty} saveState={saveState} lastSaved={lastSaved}
             onSave={() => saveNote()} notebooks={notebooks}
             onChangeNotebook={async id => { if (selected) await updateNoteMetadata(selected.id, { notebook_id: id }, selected.revision); }}
@@ -1383,7 +1433,7 @@ export default function App() {
               try { await apiDel(`/api/attachments/${id}`); if (scopeCurrent(start) && start.noteId) void loadMeta(start.noteId); }
               catch (error: any) { if (scopeCurrent(start)) toastMsg('Không xóa được file: ' + error.message, 'err'); }
             }}
-            onSelectNote={async n => { if (n) selectNoteById(n.id); else { openGate.current.invalidate(); openingRef.current = false; setOpeningNote(null); setOpenError(null); if (!(await flushPendingSave())) return; setSelected(null); try { localStorage.removeItem('hn-selected-id'); } catch {} } }} onCreateNote={createNote} online={online}
+            onSelectNote={n => selectNoteById(n.id)} onBackToList={showNoteList} onCreateNote={createNote} online={online}
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onCopyLocalDraft={copyLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}

@@ -377,20 +377,54 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 /* PWA/mobile status bars can occupy the top viewport area when
    viewport-fit=cover is active. Keep every header action below that inset. */
+.hn-workspace { height: var(--hn-workspace-height, 100dvh); }
+.hn-workspace-body {
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
 .hn-app-header {
   min-height: calc(3.5rem + env(safe-area-inset-top, 0px));
   padding-top: env(safe-area-inset-top, 0px);
-  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
-  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+  padding-inline: max(clamp(0.5rem, 1.5vw, 1.25rem), env(safe-area-inset-left, 0px)) max(clamp(0.5rem, 1.5vw, 1.25rem), env(safe-area-inset-right, 0px));
 }
-.hn-safe-bottom {
+.hn-drawer {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+}
+.hn-safe-bottom, .hn-list-scroll {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
 }
-@media (min-width: 640px) {
-  .hn-app-header {
-    padding-left: max(0.75rem, env(safe-area-inset-left, 0px));
-    padding-right: max(0.75rem, env(safe-area-inset-right, 0px));
-  }
+.hn-list-header { background: linear-gradient(150deg, var(--hn-bg), var(--hn-surface) 78%); }
+.hn-editor-pane { container: note-editor / inline-size; }
+.hn-editor-touch { min-width: 44px; min-height: 44px; }
+.hn-editor-header :is(button[aria-label='Menu thao tác'], button[aria-label='Tìm trong ghi chú']) { min-width: 44px; min-height: 44px; }
+.hn-font-tools, .hn-details-tools { display: flex; }
+.hn-font-toggle, .hn-details-toggle { display: none; }
+.hn-details-tools { max-height: 20dvh; overflow-y: auto; }
+.hn-markdown-toolbar { scrollbar-width: thin; scrollbar-color: var(--hn-line-strong) transparent; }
+@container note-editor (max-width: 679px) {
+  .hn-font-toggle { display: grid; }
+  .hn-details-toggle { display: inline-flex; gap: 4px; }
+  .hn-font-tools, .hn-details-tools { display: none; }
+  .hn-font-tools.is-open, .hn-details-tools.is-open { display: flex; }
+  .hn-details-tools { flex-basis: 100%; }
+  .hn-editor-footer { padding-bottom: env(safe-area-inset-bottom, 0px); }
+}
+@container note-editor (max-width: 359px) {
+  .hn-editor-breadcrumb { display: none; }
+  .hn-editor-actions { column-gap: 0; }
+}
+@media (pointer: coarse) {
+  .hn-workspace :is(input:not([type]), input[type='text'], input[type='search'], select, textarea):not([aria-label='Tiêu đề ghi chú']) { font-size: 16px; }
+  .hn-drawer nav button { min-height: 44px; }
+  .hn-font-tools button { min-width: 44px; min-height: 44px; }
+  .hn-keyboard:has(.hn-editor-pane :focus) :is(.hn-editor-cover, .hn-editor-footer) { display: none; }
+  .hn-keyboard:has(.hn-editor-pane .cm-content:focus) .hn-app-header { display: none; }
+  .hn-keyboard .hn-editor-header { padding-block: 0.25rem; }
+}
+@media (max-height: 480px) {
+  .hn-app-header { min-height: calc(3rem + env(safe-area-inset-top, 0px)); }
+  .hn-editor-cover img { height: 2.5rem; }
+  .hn-editor-header { padding-block: 0.25rem; }
 }
 
 /* Invisible source-line markers; never editable content. */

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense, 
 import {
   Star, Pin, Trash2, RotateCcw, Paperclip, History, Download, Clock, Link2, PenLine,
   Maximize2, Minimize2, MoreHorizontal, Check, Loader2, AlertTriangle, ChevronLeft, WifiOff, Sparkles,
-  ImagePlus, LayoutTemplate, ImageOff, Search, X, ListTree, ChevronUp, ChevronDown, Minus, Plus,
+  ImagePlus, LayoutTemplate, ImageOff, Search, X, ListTree, ChevronUp, ChevronDown, Minus, Plus, Tag,
 } from 'lucide-react';
 import type { Note, Notebook, ViewMode, SaveState, Ancestor, NoteVersion } from '../lib/types';
 import { fmtDateTime, countWords } from '../lib/types';
@@ -26,7 +26,7 @@ const DraftRecoveryModal = lazy(() => import('./DraftRecoveryModal'));
 export default function EditorPane({ note, draft, setDraft, setDirty, dirty, saveState, lastSaved, onSave, notebooks,
   onChangeNotebook, onToggleFav, onTogglePin, onTrash, onRestore, onRequestDelete, view, setView,
   focusMode, onToggleFocus, dark, versions, backlinks, attachments, metaLoading, metaError, onRetryMeta, showVersions, setShowVersions,
-  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onCreateNote, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onCopyLocalDraft, onToggleTask, onOpenAI,
+  onRestoreVersion, onUploadAttachment, onDeleteAttachment, onSelectNote, onBackToList, onCreateNote, online, localDraft, onRestoreLocalDraft, onDiscardLocalDraft, onCopyLocalDraft, onToggleTask, onOpenAI,
   ancestors, onChangeIcon, onSetCover, onClearCover, onSaveAsTemplate,
   searchRequest, onClearSearch, syncPending }: {
   note: Note | null; draft: { title: string; content: string; tags: string }; setDraft: (d: { title: string; content: string; tags: string }) => void;
@@ -37,7 +37,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   metaLoading: boolean; metaError: string; onRetryMeta: () => void;
   showVersions: boolean; setShowVersions: (b: boolean) => void; onRestoreVersion: (vid: number) => Promise<boolean>;
   onUploadAttachment: (f: File) => Promise<any>; onDeleteAttachment: (id: number) => void; onSelectNote: (n: any) => void;
-  onCreateNote: () => void; online: boolean;
+  onBackToList: () => void; onCreateNote: () => void; online: boolean;
   localDraft: { title: string; content: string; tags: string; savedAt: number } | null;
   onRestoreLocalDraft: () => boolean; onDiscardLocalDraft: () => boolean; onCopyLocalDraft: () => Promise<boolean>; onToggleTask: (line: number, snapshot: string) => boolean; onOpenAI: () => void;
   ancestors: Ancestor[]; onChangeIcon: (icon: string | null) => void;
@@ -54,12 +54,15 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [recoveryOpen, setRecoveryOpen] = useState(false);
   const [splitRatio, setSplitRatio] = useState(() => readPreference('hn-split-ratio', 50, clampSplit));
-  const [fontSize, setFontSize] = useState(() => readPreference('hn-writing-font', 14, clampFont));
+  const defaultFont = matchMedia('(pointer: coarse)').matches ? 16 : 14;
+  const [fontSize, setFontSize] = useState(() => readPreference('hn-writing-font', defaultFont, clampFont));
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [activeHeading, setActiveHeading] = useState<number | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findIndex, setFindIndex] = useState(0);
+  const [fontToolsOpen, setFontToolsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const findInput = useRef<HTMLInputElement>(null);
   const splitRef = useRef<HTMLDivElement>(null);
   const paneRef = useRef<HTMLElement>(null);
@@ -77,19 +80,23 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const iconAnchorRef = useRef<HTMLDivElement>(null);
   const [diffVersion, setDiffVersion] = useState<NoteVersion | null>(null);
-  const [isDesktop, setIsDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
-  useEffect(() => {
-    const h = () => setIsDesktop(window.innerWidth >= 768);
-    window.addEventListener('resize', h); return () => window.removeEventListener('resize', h);
-  }, []);
+  const [canSplit, setCanSplit] = useState(false);
+  useLayoutEffect(() => {
+    if (!paneRef.current) return;
+    const update = (width: number) => setCanSplit(width >= 780);
+    update(paneRef.current.clientWidth);
+    const observer = new ResizeObserver(([entry]) => update(entry.contentRect.width));
+    observer.observe(paneRef.current);
+    return () => observer.disconnect();
+  }, [note?.id]);
   useEffect(() => {
     setDiffVersion(null); setMenuOpen(false); setIconPickerOpen(false); setRecoveryOpen(false);
   }, [note?.id]);
   useEffect(() => {
-    if (!note || view !== 'split' || !isDesktop || !scrollSync || !editorPort || !previewPort) return;
+    if (!note || view !== 'split' || !canSplit || !scrollSync || !editorPort || !previewPort) return;
     return connectScrollSync(editorPort, previewPort);
-  }, [note?.id, view, isDesktop, scrollSync, editorPort, previewPort]);
-  const split = view === 'split' && isDesktop;
+  }, [note?.id, view, canSplit, scrollSync, editorPort, previewPort]);
+  const split = view === 'split' && canSplit;
   const showEditor = view !== 'preview';
   const showPreview = view === 'preview' || split;
   const jumpToLine = (line: number) => {
@@ -135,7 +142,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   }, [findOpen, matches, safeFindIndex, lineOffsets, showEditor, showPreview, editorPort, previewPort]);
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
-      if (!note || event.defaultPrevented || isDialogActive() ||
+      if (!note || !paneRef.current?.getClientRects().length || event.defaultPrevented || isDialogActive() ||
           (document.activeElement !== document.body && !paneRef.current?.contains(document.activeElement))) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault(); event.stopPropagation(); setFindOpen(true); findInput.current?.focus();
@@ -212,11 +219,11 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
   const onDrop = (e: React.DragEvent) => { e.preventDefault(); if (e.dataTransfer.files.length > 0) void handleFiles(e.dataTransfer.files); };
 
   return (
-    <main ref={paneRef} className="flex-1 flex flex-col overflow-hidden bg-bg min-w-0" style={{ '--hn-writing-font': fontSize + 'px' } as CSSProperties}>
+    <main ref={paneRef} tabIndex={-1} className="hn-editor-pane flex-1 flex flex-col overflow-hidden bg-bg min-w-0 outline-none" aria-label="Ghi chú đang mở" style={{ '--hn-writing-font': fontSize + 'px' } as CSSProperties}>
       {/* Cover image */}
       {cover && (
-        <div className="relative shrink-0 group">
-          <img src={`/api/attachments/${cover.id}/download`} alt="Ảnh bìa" className="w-full h-36 sm:h-44 object-cover" />
+        <div className="hn-editor-cover relative shrink-0 group">
+          <img src={`/api/attachments/${cover.id}/download`} alt="Ảnh bìa" className="w-full h-[clamp(4rem,14dvh,10rem)] object-cover" />
           <div className="absolute right-3 top-3 hidden group-hover:flex gap-1.5">
             <button type="button" onClick={() => coverRef.current?.click()} className="min-h-[32px] px-3 rounded-lg bg-black/60 text-white text-xs font-medium">Đổi ảnh bìa</button>
             <button type="button" onClick={onClearCover} className="min-h-[32px] px-3 rounded-lg bg-black/60 text-white text-xs font-medium inline-flex items-center gap-1"><ImageOff size={13} /> Xóa ảnh bìa</button>
@@ -225,10 +232,10 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       )}
       <input ref={coverRef} type="file" className="hidden" accept="image/*" onChange={async e => { const f = e.target.files?.[0]; if (f) onSetCover(f); e.target.value = ''; }} />
       {/* Header */}
-      <div className="px-4 sm:px-7 pt-4 pb-3 border-b border-line bg-surface shrink-0">
+      <div className="hn-editor-header px-3 sm:px-6 pt-2 pb-2 border-b border-line bg-surface shrink-0">
         <div className="flex items-center gap-2 text-xs text-muted min-h-[30px]">
-          {!focusMode && <button type="button" className="xl:hidden inline-flex items-center gap-1 min-h-[32px] whitespace-nowrap shrink-0" onClick={() => onSelectNote(null)}><ChevronLeft size={14} /> Danh sách</button>}
-          <span className="truncate">
+          {!focusMode && <button type="button" className="lg:hidden inline-flex items-center gap-1 min-h-[44px] px-1.5 rounded-xl text-accentink font-semibold hover:bg-hover whitespace-nowrap shrink-0" onClick={onBackToList}><ChevronLeft size={17} /> Danh sách</button>}
+          <span className="hn-editor-breadcrumb truncate">
             {nbName}
             {parents.map(p => (
               <span key={p.id}>
@@ -240,11 +247,11 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
           </span>
           <span className="ml-auto min-w-0 text-right" aria-live="polite">{savePill}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2 mt-2">
+        <div className="flex items-center gap-1.5 mt-1">
           <div className="relative shrink-0" ref={iconAnchorRef}>
             <button type="button" title="Đổi biểu tượng trang" aria-label="Đổi biểu tượng trang" aria-haspopup="menu" aria-expanded={iconPickerOpen}
               onClick={() => setIconPickerOpen(o => !o)}
-              className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover">
+              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover">
               <PageIcon icon={note.icon} size={22} />
             </button>
             <MenuPopover open={iconPickerOpen} anchorEl={iconAnchorRef.current} onClose={() => setIconPickerOpen(false)} align="left" width={300} label="Biểu tượng trang">
@@ -275,34 +282,35 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
               )}
               <a href={`/api/notes/${note.id}/export`} role="menuitem" className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => setMenuOpen(false)}><Download size={14} /> Export .md</a>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); coverRef.current?.click(); }}><ImagePlus size={14} /> {cover ? 'Đổi ảnh bìa' : 'Thêm ảnh bìa'}</button>
+              {cover && <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onClearCover(); }}><ImageOff size={14} /> Xóa ảnh bìa</button>}
+              <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); setMetadataOpen(v => !v); }}><Tag size={14} /> {metadataOpen ? 'Ẩn sổ và thẻ' : 'Sổ và thẻ'}</button>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setMenuOpen(false); onSaveAsTemplate(); }}><LayoutTemplate size={14} /> Lưu làm mẫu</button>
             </MenuPopover>
           </div>
         </div>
-        <div className="flex items-center gap-2 mt-2 flex-wrap">
-          <button type="button" className="min-h-[36px] px-2 rounded-lg text-xs text-muted hover:bg-hover md:hidden"
-            aria-expanded={metadataOpen} onClick={() => setMetadataOpen(v => !v)}>Notebook / Tags {metadataOpen ? '−' : '+'}</button>
-          <div className={`${metadataOpen ? 'flex' : 'hidden'} md:flex gap-2 flex-wrap flex-1 min-w-0`}>
+        {metadataOpen && <div className="flex gap-2 mt-2 flex-wrap min-w-0">
           <select value={note.notebook_id ?? ''} onChange={e => onChangeNotebook(e.target.value ? Number(e.target.value) : null)} aria-label="Chọn notebook"
             className="min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm focus:border-accent focus:outline-none max-w-[180px]">
             <option value="">Không notebook</option>{notebooks.map(nb => <option key={nb.id} value={nb.id}>{nb.title}</option>)}
           </select>
           <input value={draft.tags} readOnly={!!localDraft} onChange={e => { setDraft({ ...draft, tags: e.target.value }); setDirty(true); }} placeholder="Tags, cách nhau bằng dấu phẩy"
             className="flex-1 min-w-[140px] min-h-[36px] rounded-[10px] border border-line bg-surface px-2.5 text-sm placeholder:text-faint focus:border-accent focus:outline-none" aria-label="Tags" />
-          </div>
-          <SegmentedControl value={!isDesktop && view === 'split' ? 'edit' : view}
-            onChange={setView} ariaLabel="Chế độ xem"
-            options={isDesktop
+          </div>}
+        <div className="hn-editor-actions flex items-center gap-1 mt-1.5 flex-wrap">
+          <SegmentedControl value={!canSplit && view === 'split' ? 'edit' : view}
+            onChange={setView} ariaLabel="Chế độ xem" touch
+            options={canSplit
               ? [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }, { value: 'split' as const, label: 'Chia đôi' }]
               : [{ value: 'edit' as const, label: 'Soạn thảo' }, { value: 'preview' as const, label: 'Xem trước' }]} />
-          <button type="button" title="Mục lục" aria-label="Mục lục" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(v => !v)} className="min-h-[36px] px-2 rounded-lg text-xs inline-flex items-center gap-1 hover:bg-hover"><ListTree size={16}/> <span className="hidden sm:inline">Mục lục</span></button>
-          <button type="button" title="Tìm trong ghi chú (Ctrl+F)" aria-label="Tìm trong ghi chú" aria-expanded={findOpen} onClick={() => setFindOpen(v => !v)} className="min-h-[36px] px-2 rounded-lg hover:bg-hover"><Search size={16}/></button>
-          <div className="inline-flex items-center gap-1 rounded-lg bg-hover" aria-label="Cỡ chữ">
+          <button type="button" title="Mục lục" aria-label="Mục lục" aria-expanded={outlineOpen} onClick={() => setOutlineOpen(v => !v)} className="hn-editor-touch rounded-lg grid place-items-center hover:bg-hover"><ListTree size={18}/></button>
+          <button type="button" title="Tìm trong ghi chú (Ctrl+F)" aria-label="Tìm trong ghi chú" aria-expanded={findOpen} onClick={() => setFindOpen(v => !v)} className="hn-editor-touch rounded-lg grid place-items-center hover:bg-hover"><Search size={18}/></button>
+          <button type="button" title="Cỡ chữ" aria-label="Cỡ chữ" aria-expanded={fontToolsOpen} onClick={() => setFontToolsOpen(v => !v)} className="hn-font-toggle hn-editor-touch rounded-lg text-sm font-semibold place-items-center hover:bg-hover">Aa</button>
+          <div className={`hn-font-tools ${fontToolsOpen ? 'is-open' : ''} items-center gap-1 rounded-lg bg-hover`} role="group" aria-label="Điều chỉnh cỡ chữ">
             <button type="button" title="Giảm cỡ chữ" aria-label="Giảm cỡ chữ" disabled={fontSize <= 12} onClick={() => setFontSize(v => clampFont(v - 1))} className="min-h-[36px] min-w-[32px] grid place-items-center disabled:opacity-40"><Minus size={15}/></button>
-            <button type="button" title="Đặt lại cỡ chữ" aria-label="Đặt lại cỡ chữ" onClick={() => setFontSize(14)} className="min-h-[36px] text-xs tabular-nums">{fontSize}px</button>
+            <button type="button" title="Đặt lại cỡ chữ" aria-label="Đặt lại cỡ chữ" onClick={() => setFontSize(defaultFont)} className="min-h-[36px] text-xs tabular-nums">{fontSize}px</button>
             <button type="button" title="Tăng cỡ chữ" aria-label="Tăng cỡ chữ" disabled={fontSize >= 24} onClick={() => setFontSize(v => clampFont(v + 1))} className="min-h-[36px] min-w-[32px] grid place-items-center disabled:opacity-40"><Plus size={15}/></button>
           </div>
-          {view === 'split' && isDesktop && <button type="button" aria-pressed={scrollSync}
+          {split && <button type="button" aria-pressed={scrollSync}
             title={scrollSync ? 'Tắt đồng bộ cuộn' : 'Bật đồng bộ cuộn'}
             className={`min-h-[36px] inline-flex items-center gap-1.5 px-2 rounded-lg text-xs ${scrollSync ? 'bg-selected text-accentink' : 'text-muted hover:bg-hover'}`}
             onClick={() => { const next = !scrollSync; setScrollSync(next); try { localStorage.setItem('hn-scroll-sync', next ? 'on' : 'off'); } catch {} }}>
@@ -385,19 +393,21 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
         {metaError && <button type="button" className="ml-2 underline min-h-[28px]" onClick={onRetryMeta}>Thử lại</button>}
       </div>}
       {/* Footer */}
-      <div className="border-t border-line bg-surface px-4 sm:px-7 py-2 hn-safe-bottom flex items-center gap-3 flex-wrap text-xs text-muted shrink-0">
+      <div className="hn-editor-footer border-t border-line bg-surface px-3 sm:px-6 hn-safe-bottom flex items-center gap-x-3 flex-wrap text-xs text-muted shrink-0">
         <span>{counts.words} từ · {counts.chars} ký tự</span>
+        <button type="button" onClick={() => { if (detailsOpen) setShowVersions(false); setDetailsOpen(!detailsOpen); }} aria-expanded={detailsOpen} className="hn-details-toggle ml-auto items-center min-h-[44px] px-2 text-accentink font-semibold">Tệp &amp; lịch sử <ChevronDown size={14} className={detailsOpen ? 'rotate-180' : ''} /></button>
+        <div className={`hn-details-tools ${detailsOpen ? 'is-open' : ''} min-w-0 items-center gap-x-3 flex-wrap`}>
         <span className="inline-flex items-center gap-1"><Clock size={12} /> Tạo {fmtDateTime(note.created_at)}</span>
-        <label className="inline-flex items-center gap-1 cursor-pointer text-accentink font-medium min-h-[32px]"><Paperclip size={13} /> Đính kèm ({attachments.length})<input data-testid="note-attachment-upload" aria-label="Tải tệp đính kèm" type="file" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} /></label>
+        <label className="inline-flex items-center gap-1 cursor-pointer text-accentink font-medium min-h-[44px] rounded-lg focus-within:outline-2 focus-within:outline-accent"><Paperclip size={13} /> Đính kèm ({attachments.length})<input data-testid="note-attachment-upload" aria-label="Tải tệp đính kèm" type="file" className="sr-only" onChange={async e => { const f = e.target.files?.[0]; if (f) await handleFiles([f]); e.target.value = ''; }} /></label>
         {attachments.map((a: any) => (
           <span key={a.id} className="inline-flex items-center gap-1 bg-hover rounded-full px-2 py-1 text-xs">
             <a href={`/api/attachments/${a.id}/download`} className="underline truncate max-w-[140px]">{a.original_name}</a>
-            <button type="button" aria-label={`Xóa đính kèm ${a.original_name}`} onClick={() => onDeleteAttachment(a.id)} className="min-w-[20px] min-h-[20px]">×</button>
+            <button type="button" aria-label={`Xóa đính kèm ${a.original_name}`} onClick={() => onDeleteAttachment(a.id)} className="min-w-[44px] min-h-[44px]">×</button>
           </span>
         ))}
-        <button type="button" onClick={() => setShowVersions(!showVersions)} className="inline-flex items-center gap-1 min-h-[32px]"><History size={13} /> Lịch sử ({versions.length})</button>
-        <a href={`/api/notes/${note.id}/export`} className="inline-flex items-center gap-1 text-accentink min-h-[32px]"><Download size={13} /> Export .md</a>
-        <span className="ml-auto hidden xl:inline">Ctrl+S để lưu · Ctrl+K để tìm nhanh</span>
+        <button type="button" onClick={() => setShowVersions(!showVersions)} className="inline-flex items-center gap-1 min-h-[44px]"><History size={13} /> Lịch sử ({versions.length})</button>
+        <a href={`/api/notes/${note.id}/export`} className="inline-flex items-center gap-1 text-accentink min-h-[44px]"><Download size={13} /> Xuất .md</a>
+        </div>
       </div>
       {showVersions && (
         <div className="max-h-48 overflow-auto border-t border-line bg-sidebar p-3 text-sm shrink-0">

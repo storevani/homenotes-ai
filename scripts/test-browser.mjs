@@ -1,11 +1,119 @@
 import assert from 'node:assert/strict';
-import { chromium } from 'playwright';
+import { chromium, devices, webkit } from 'playwright';
 const base=process.env.BASE, nonce=process.env.HOMENOTES_TEST_NONCE;
 if (!nonce || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base || '')) throw Error('Isolated harness required');
 const health=await fetch(base+'/api/health');
 assert.equal(health.headers.get('x-homenotes-test-instance'),nonce);
 assert.equal((await (await fetch(base+'/api/setup-status')).json()).needsSetup,true);
 const browser=await chromium.launch({headless:true});
+const loginMobile=async page=>{
+  await page.goto(base);
+  await page.getByPlaceholder('Username').fill('browser-test');
+  await page.locator('input[type=password]').fill('Browser-test-only-123!');
+  await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();
+};
+const testMobile=async (engine, device, label, tablet=false)=>{
+  const context=await engine.newContext({...devices[device],serviceWorkers:'block'});
+  try {
+    await context.route('**/*', route=>new URL(route.request().url()).origin===base ? route.continue() : route.abort());
+    const page=await context.newPage();
+    page.setDefaultTimeout(10000);
+    const errors=[];
+    page.on('pageerror',error=>errors.push(error.message));
+    await loginMobile(page);
+    const list=page.locator('section[aria-labelledby="hn-note-list-heading"]');
+    const pane=page.getByRole('main',{name:'Ghi chú đang mở'});
+    const menu=page.getByRole('button',{name:'Mở menu',exact:true});
+    const title=page.getByRole('textbox',{name:'Tiêu đề ghi chú'});
+    const source=page.locator('.cm-content');
+    const scroller=page.locator('.cm-scroller');
+    const back=page.getByRole('button',{name:'Danh sách',exact:true});
+    const listNote=name=>list.locator('article').getByRole('button',{name:new RegExp('^'+name)});
+    const noOverflow=()=>page.evaluate(()=>{
+      const width=document.documentElement.clientWidth;
+      return document.documentElement.scrollWidth<=width+1 &&
+        [...document.querySelectorAll('.hn-app-header, .hn-list-header, .hn-editor-header, .hn-editor-footer')]
+          .every(element=>!element.getClientRects().length || element.scrollWidth<=element.clientWidth+1);
+    });
+    await list.waitFor();
+    assert.ok(await noOverflow(),`${label}: list overflow`);
+    await page.getByRole('button',{name:'Tạo ghi chú mới',exact:true}).tap();
+    await title.fill(label);
+    await source.tap();
+    await page.keyboard.insertText('## Bản nháp cảm ứng\n\nGiữ nội dung khi quay lại danh sách.');
+    assert.ok(!(await list.isVisible()));
+    assert.ok((await back.boundingBox()).height>=44);
+    assert.ok((await scroller.boundingBox()).height>=220,`${label}: writing space`);
+    assert.ok(await noOverflow(),`${label}: editor overflow`);
+    if (!tablet) {
+      await page.evaluate(()=>{
+        Object.defineProperty(visualViewport,'height',{configurable:true,value:360});
+        visualViewport.dispatchEvent(new Event('resize'));
+      });
+      await page.waitForFunction(()=>document.querySelector('.hn-workspace')?.clientHeight===360);
+      assert.ok((await scroller.boundingBox()).height>=150,`${label}: writing space with simulated keyboard`);
+      await page.evaluate(()=>{
+        Reflect.deleteProperty(visualViewport,'height');
+        visualViewport.dispatchEvent(new Event('resize'));
+      });
+      await page.waitForFunction(()=>!document.querySelector('.hn-workspace.hn-keyboard'));
+      await page.getByRole('button',{name:'Cỡ chữ',exact:true}).tap();
+      await page.getByRole('button',{name:'Tăng cỡ chữ'}).tap();
+      assert.equal(await page.evaluate(()=>localStorage.getItem('hn-writing-font')),'17');
+      await page.getByRole('button',{name:'Cỡ chữ',exact:true}).tap();
+      await page.getByRole('button',{name:'Tệp & lịch sử',exact:true}).tap();
+      await page.getByRole('button',{name:/^Lịch sử \(/}).waitFor();
+      await page.getByRole('button',{name:'Tệp & lịch sử',exact:true}).tap();
+      const toolbar=page.getByRole('toolbar',{name:'Markdown toolbar'});
+      await toolbar.locator('button').last().scrollIntoViewIfNeeded();
+      assert.ok(await toolbar.evaluate(element=>element.scrollLeft>0),`${label}: toolbar scroll`);
+    }
+    await back.tap();
+    await page.waitForFunction(()=>document.activeElement?.id==='hn-note-list-heading');
+    assert.ok(!(await pane.isVisible()));
+    await listNote(label).tap();
+    await title.waitFor();
+    assert.match(await source.innerText(),/Giữ nội dung/);
+    await menu.focus();
+    await page.keyboard.press('Enter');
+    const drawer=page.getByRole('dialog',{name:'Điều hướng ghi chú'});
+    const close=drawer.getByRole('button',{name:'Đóng menu'});
+    assert.ok(await close.evaluate(element=>element===document.activeElement));
+    await page.keyboard.press('Shift+Tab');
+    assert.ok(await drawer.evaluate(element=>element.contains(document.activeElement)));
+    assert.ok(!(await close.evaluate(element=>element===document.activeElement)));
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({state:'hidden'});
+    assert.ok(await menu.evaluate(element=>element===document.activeElement));
+    await menu.tap();
+    await drawer.getByRole('button',{name:'Yêu thích',exact:true}).tap();
+    await drawer.waitFor({state:'hidden'});
+    await list.getByRole('heading',{name:'Yêu thích',exact:true}).waitFor();
+    assert.ok(!(await pane.isVisible()));
+    await menu.tap();
+    await drawer.getByRole('button',{name:'Ghi chú mới',exact:true}).tap();
+    await drawer.waitFor({state:'hidden'});
+    await page.waitForFunction(()=>document.querySelector('input[aria-label="Tiêu đề ghi chú"]')?.value==='Ghi chú mới');
+    await page.getByRole('tab',{name:'Xem trước',exact:true}).tap();
+    await page.locator('.hn-preview').waitFor();
+    const portrait=page.viewportSize();
+    await page.setViewportSize({width:portrait.height,height:portrait.width});
+    await page.locator('.hn-preview').waitFor();
+    assert.ok(await noOverflow(),`${label}: landscape overflow`);
+    assert.equal(await list.isVisible(),tablet);
+    if (tablet) {
+      const splitTab=page.getByRole('tab',{name:'Chia đôi'});
+      if (portrait.height>=1150) {
+        await splitTab.tap();
+        await page.getByRole('separator',{name:'Tỷ lệ chia đôi'}).waitFor();
+        assert.ok(await source.isVisible());
+        assert.ok(await page.locator('.hn-preview').isVisible());
+      } else await splitTab.waitFor({state:'hidden'});
+    }
+    assert.deepEqual(errors,[],`${label}: uncaught page errors`);
+    console.log(`RESPONSIVE PASS: ${label} (${portrait.width} × ${portrait.height}, landscape too)`);
+  } finally { await context.close(); }
+};
 try {
   const context=await browser.newContext({viewport:{width:1440,height:900},serviceWorkers:'block'});
   await context.route('**/*', route=>new URL(route.request().url()).origin===base ? route.continue() : route.abort());
@@ -147,10 +255,33 @@ try {
     return preview && source && preview.scrollTop>0 && source.scrollTop>0;
   });
   await page.getByRole('button',{name:'Mục lục',exact:true}).click();
+  await page.setViewportSize({width:1024,height:768});
+  assert.ok(await choose('Browser B').isVisible());
+  await divider.waitFor({state:'hidden'});
+  await page.getByRole('button',{name:'Thu gọn danh sách ghi chú'}).click();
+  await divider.waitFor();
   await page.setViewportSize({width:390,height:844});
+  await divider.waitFor({state:'hidden'});
   await page.getByRole('tab',{name:'Xem trước',exact:true}).click();
   assert.ok(await page.locator('.hn-preview').isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
+  await page.getByRole('button',{name:'Danh sách',exact:true}).click();
+  await choose('Browser B').waitFor();
+  await page.getByRole('button',{name:'Mở menu',exact:true}).click();
+  await page.getByRole('dialog',{name:'Điều hướng ghi chú'}).waitFor();
+  await page.setViewportSize({width:1440,height:900});
+  await page.getByRole('dialog',{name:'Điều hướng ghi chú'}).waitFor({state:'hidden'});
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.getByRole('button',{name:'Mở menu',exact:true}).getAttribute('aria-expanded'),'false');
   await context.close();
   console.log('BROWSER EDITOR PASS');
+  await testMobile(browser,'iPhone SE','Chromium iPhone SE');
+  await testMobile(browser,'iPad Mini','Chromium iPad Mini',true);
+  if (process.env.HOMENOTES_TEST_WEBKIT==='1') {
+    const safariEngine=await webkit.launch({headless:true});
+    try {
+      await testMobile(safariEngine,'iPhone 13','WebKit iPhone 13');
+      await testMobile(safariEngine,'iPad Pro 11','WebKit iPad Pro',true);
+    } finally { await safariEngine.close(); }
+  }
 } finally { await browser.close(); }

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import type { Notebook, TagCount, TreeNote, Template } from '../lib/types';
 import { SectionLabel } from './ui';
+import { useDialogFocus } from '../lib/dialogFocus';
 import MenuPopover from './MenuPopover';
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
@@ -68,7 +69,7 @@ function SidebarBody(props: SidebarProps) {
               {isCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
             </button>
           ) : <span className="min-w-[24px]" />}
-          <button type="button" onClick={() => { onSelectNotebook(n.id); setFilter(''); onCloseMobile(); }}
+          <button type="button" onClick={() => onSelectNotebook(n.id)}
             className={`flex-1 min-w-0 text-left px-1.5 py-2 text-sm truncate ${notebookFilter === n.id ? 'text-accentink font-medium' : ''}`}
             style={{ paddingLeft: depth * 12 }}>
             <span className="inline-flex items-center gap-2 min-w-0 max-w-full">
@@ -104,7 +105,7 @@ function SidebarBody(props: SidebarProps) {
       </div>
       {!collapsed && <div className="hn-theme-art" aria-hidden="true" />}
       <div className="relative" ref={newMenuAnchorRef} data-new-menu-anchor>
-        <div className="flex gap-1.5">
+        <div className={`flex gap-1.5 ${collapsed ? 'flex-col' : ''}`}>
           <button type="button" onClick={onCreateNote} title="Ghi chú mới"
             className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-accent hover:brightness-110 active:brightness-95 text-white text-sm font-semibold shadow-[var(--hn-shadow)]">
             <Plus size={16} />{!collapsed && 'Ghi chú mới'}
@@ -134,7 +135,7 @@ function SidebarBody(props: SidebarProps) {
       </div>
       <nav aria-label="Điều hướng chính">
         <SectionLabel>Điều hướng</SectionLabel>
-        <button type="button" className={navItem(notebookFilter === null && filter === '')} onClick={() => { onSelectNotebook(null); setFilter(''); onCloseMobile(); }}><FileText size={16} className="shrink-0 text-muted" />{!collapsed && 'Tất cả ghi chú'}</button>
+        <button type="button" aria-label="Tất cả ghi chú" className={navItem(notebookFilter === null && filter === '' && !tagFilter)} onClick={() => onSelectNotebook(null)}><FileText size={16} className="shrink-0 text-muted" />{!collapsed && 'Tất cả ghi chú'}</button>
         <button type="button" className={navItem(filter === 'recent')} onClick={() => { setFilter('recent'); onCloseMobile(); }}><Clock size={16} className="shrink-0 text-muted" />{!collapsed && 'Gần đây'}</button>
         <button type="button" className={navItem(false)} onClick={() => { onOpenTasks(); onCloseMobile(); }}><ListChecks size={16} className="shrink-0 text-muted" />{!collapsed && 'Task Center'}</button>
         <button type="button" className={navItem(filter === 'favorites')} onClick={() => { setFilter('favorites'); onCloseMobile(); }}><Star size={16} className="shrink-0 text-muted" />{!collapsed && 'Yêu thích'}</button>
@@ -145,7 +146,7 @@ function SidebarBody(props: SidebarProps) {
         <>
           <SectionLabel>Notebooks</SectionLabel>
           <div className="space-y-0.5">{tree(null, 0)}</div>
-          <button type="button" className={`${navItem(notebookFilter === 'unfiled')} mt-1`} onClick={() => { onSelectNotebook('unfiled'); setFilter(''); onCloseMobile(); }}>
+          <button type="button" className={`${navItem(notebookFilter === 'unfiled')} mt-1`} onClick={() => onSelectNotebook('unfiled')}>
             <FileText size={16} className="shrink-0 text-muted" /> Chưa phân loại
             <span className="ml-auto text-xs text-faint">{treeNotes.filter(note => note.notebook_id === null).length}</span>
           </button>
@@ -201,10 +202,10 @@ function SidebarBody(props: SidebarProps) {
         </>
       )}
       <div className="mt-auto pt-4 border-t border-line hn-safe-bottom">
-        <div className="flex items-center gap-2.5 px-1 py-2">
+        <div className={`flex items-center gap-2.5 px-1 py-2 ${collapsed ? 'flex-col' : ''}`}>
           <span className="w-9 h-9 rounded-xl bg-accentsoft text-accentink inline-flex items-center justify-center text-sm font-bold shrink-0">{(user?.username || '?').slice(0, 1).toUpperCase()}</span>
           {!collapsed && <span className="text-sm font-semibold truncate">{user?.username}</span>}
-          <span className="ml-auto flex gap-0.5 shrink-0">
+          <span className={`flex gap-0.5 shrink-0 ${collapsed ? 'flex-col' : 'ml-auto'}`}>
             <button type="button" title="Bảo mật & 2FA" aria-label="Bảo mật và 2FA" onClick={onOpenSecurity} className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><Shield size={16} /></button>
             <button type="button" title="Đăng xuất" aria-label="Đăng xuất" onClick={onLogout} className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><LogOut size={16} /></button>
           </span>
@@ -214,26 +215,29 @@ function SidebarBody(props: SidebarProps) {
   );
 }
 
-export default function Sidebar(props: SidebarProps) {
-  const { mobileOpen, onCloseMobile, collapsed, width } = props;
+export default function Sidebar(props: SidebarProps & { desktop: boolean }) {
+  const { mobileOpen, onCloseMobile, collapsed, width, desktop } = props;
+  const drawerRef = useRef<HTMLElement>(null);
+  useDialogFocus(mobileOpen, drawerRef, onCloseMobile);
   return (
     <>
       {/* Mobile drawer */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden">
+        <div className="fixed inset-x-0 top-0 h-[var(--hn-workspace-height,100dvh)] z-40 xl:hidden">
           <div className="absolute inset-0 bg-black/45 anim-fade-in" onClick={onCloseMobile} />
-          <aside className="hn-sidebar-surface absolute inset-y-0 left-0 w-[280px] max-w-[85vw] shadow-[var(--hn-shadow)] anim-fade-in flex flex-col pt-[env(safe-area-inset-top,0px)]">
-            <div className="flex justify-end p-2 shrink-0">
-              <button type="button" aria-label="Đóng menu" onClick={onCloseMobile} className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] hover:bg-hover"><X size={18} /></button>
+          <aside ref={drawerRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Điều hướng ghi chú" className="hn-sidebar-surface hn-drawer absolute inset-y-0 left-0 w-[320px] max-w-[88vw] shadow-[var(--hn-shadow)] anim-fade-in flex flex-col">
+            <div className="flex items-center justify-between px-4 py-1 shrink-0 border-b border-line">
+              <span className="text-xs font-semibold uppercase tracking-widest text-muted">Điều hướng</span>
+              <button type="button" aria-label="Đóng menu" onClick={onCloseMobile} className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] hover:bg-hover"><X size={19} /></button>
             </div>
-            <div className="flex-1 min-h-0"><SidebarBody {...props} /></div>
+            <div className="flex-1 min-h-0"><SidebarBody {...props} collapsed={false} /></div>
           </aside>
         </div>
       )}
       {/* Desktop */}
-      <aside className="hn-sidebar-surface hidden lg:flex shrink-0 flex-col border-r border-line overflow-hidden" style={{ width: collapsed ? 68 : width }}>
+      {desktop && <aside className="hn-sidebar-surface hidden xl:flex shrink-0 flex-col border-r border-line overflow-hidden" style={{ width: collapsed ? 68 : width, maxWidth: '28vw' }}>
         <SidebarBody {...props} />
-      </aside>
+      </aside>}
     </>
   );
 }

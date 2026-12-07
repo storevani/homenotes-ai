@@ -1,0 +1,15 @@
+# Kiểm thử giao diện HomeNotes
+
+Ngày 2026-12-08 (Asia/Ho_Chi_Minh). Chỉ chạy trên máy phát triển, với server localhost và SQLite tạm. Không ghi dữ liệu production.
+
+| Kiểm tra | Kết quả |
+| --- | --- |
+| `npm run typecheck`, `npm run build` | Pass; Vite vẫn cảnh báo về kích thước các chunk Markdown/Mermaid. |
+| `npm run test:smoke` | Pass: đăng nhập, notebook, ghi chú, tìm kiếm, xuất Markdown, thùng rác. |
+| `npm run test:ux7`, `npm run test:ux8`, `npm run test:draft-durability` | Pass: toàn vẹn ghi chú, điều hướng khi viết và bảo toàn bản nháp. |
+| `HOMENOTES_TEST_WEBKIT=1 npm run test:browser` | Pass: Chromium desktop, iPhone SE (320 × 568), iPad Mini (768 × 1024); WebKit 26.0 iPhone 13 (390 × 664), iPad Pro 11 (834 × 1194). Các thiết bị mô phỏng được thử cả dọc và ngang. |
+| Orca browser | Xem trực tiếp vùng soạn thảo ở 390 × 844 và bố cục desktop 1440 × 900 trên dữ liệu mẫu. |
+
+Browser suite kiểm tra quay về danh sách không mất nội dung đang soạn, tiêu điểm trong drawer và phím Escape, bộ lọc khi đang mở ghi chú, tạo ghi chú từ drawer, nút chạm chính, thao tác cỡ chữ, thanh Markdown cuộn ngang, tệp/lịch sử, xem trước, thu gọn danh sách qua điểm gãy, chia đôi theo chiều rộng pane và không tràn ngang. Luồng desktop kiểm tra thêm chủ đề, tìm trong ghi chú, mục lục và đồng bộ cuộn, cùng các hồi quy lưu nội dung và đính kèm.
+
+Playwright mô phỏng bàn phím bằng cách thu `visualViewport`; chưa kiểm thử bàn phím hệ thống, vùng khuyết màn hình vật lý hoặc chế độ PWA trên iPhone/iPad thật. WebKit tùy chọn cần cài Playwright WebKit và các thư viện hệ điều hành tương ứng.
