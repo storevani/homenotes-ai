@@ -13,3 +13,12 @@ Ngày 2026-12-08 (Asia/Ho_Chi_Minh). Chỉ chạy trên máy phát triển, vớ
 Browser suite kiểm tra quay về danh sách không mất nội dung đang soạn, tiêu điểm trong drawer và phím Escape, bộ lọc khi đang mở ghi chú, tạo ghi chú từ drawer, nút chạm chính, thao tác cỡ chữ, thanh Markdown cuộn ngang, tệp/lịch sử, xem trước, thu gọn danh sách qua điểm gãy, chia đôi theo chiều rộng pane và không tràn ngang. Luồng desktop kiểm tra thêm chủ đề, tìm trong ghi chú, mục lục và đồng bộ cuộn, cùng các hồi quy lưu nội dung và đính kèm.
 
 Playwright mô phỏng bàn phím bằng cách thu `visualViewport`; chưa kiểm thử bàn phím hệ thống, vùng khuyết màn hình vật lý hoặc chế độ PWA trên iPhone/iPad thật. WebKit tùy chọn cần cài Playwright WebKit và các thư viện hệ điều hành tương ứng.
+
+## Kiểm thử lại sau khi vá dependency
+
+- `cross-spawn` 7.1.1, `minimatch` 11.0.10, DOMPurify 3.5.1 và `ws` 8.23.0. Giữ Archiver 8 và không dùng `npm audit fix --force`.
+- `npm ci`, audit toàn bộ, audit production, typecheck và build: pass. Hai lượt audit báo 0 lỗ hổng.
+- Chromium và WebKit: toàn bộ kịch bản desktop, iPhone và iPad trong báo cáo này đều pass sau khi vá.
+- PWA/offline, lưu nháp, UX, roundtrip Markdown (24/24 fixture), kiểm tra cách ly, smoke, hardening, API tính năng (73 kiểm tra), quyền sở hữu, mã hóa TOTP và khả năng khôi phục backup: pass.
+- Phase C: pass, gồm 2FA, mã khôi phục, giới hạn đăng nhập và nâng cấp SQLite từ schema cũ.
+- Chuyển kiểm tra drawer và breakpoint từ khớp chuỗi JSX sang dựa trên kịch bản Playwright đã có; giữ các kiểm tra PWA còn lại.

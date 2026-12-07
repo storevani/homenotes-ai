@@ -62,8 +62,6 @@ assert.doesNotMatch(sidebar, /<PageTree/, 'sidebar must not expand note trees be
 assert.match(sidebar, /Chưa phân loại/, 'sidebar must expose unfiled notes');
 assert.match(sidebar, /hn-sidebar-group/, 'secondary sidebar sections must be collapsible');
 const app = readFileSync(resolve('client/src/App.tsx'), 'utf8');
-assert.match(app, /mobileOpen=\{sidebarOpen\}/, 'mobile sidebar wiring must remain available');
-assert.match(app, /hidden xl:contents/, 'responsive note-list breakpoint must remain available');
 assert.match(app, /hn-app-header/, 'app header must use the PWA safe-area class');
 assert.doesNotMatch(app, /setNoteEditorMode|noteEditorMode|BlockEditor/, 'the active app must never select the legacy block editor');
 assert.doesNotMatch(readFileSync(resolve('client/src/components/EditorPane.tsx'), 'utf8'), /<BlockEditor|Soạn khối/, 'no block editor switch is exposed in the UI');
