@@ -181,11 +181,46 @@ try {
   await box.waitFor(); await box.check();
   await page.waitForFunction(()=>document.querySelector('.cm-content')?.textContent?.includes('- [x] real'));
   assert.ok((await editor.innerText()).includes('- [ ] fake'));
-  // Delay a genuine attachment response after the isolated server commits it.
   // Use the actual note selection buttons, not their action menus.
   const choose = name => page.locator('article').getByRole('button',{name:new RegExp('^'+name)});
+  const noteResponsePath=/\/api\/notes\/\d+$/;
+  const versionsPath=/\/api\/notes\/\d+\/versions$/;
+  const scroller=page.locator('.cm-scroller');
+  const openingStatus=page.getByText('Đang mở ghi chú…',{exact:true});
+  const layout=async()=>{
+    const {y,height}=await scroller.boundingBox();
+    return {top:y,height};
+  };
+  let releaseNote, releaseVersions;
+  const holdNote=new Promise(resolve=>{releaseNote=resolve;});
+  const holdVersions=new Promise(resolve=>{releaseVersions=resolve;});
+  await page.route(noteResponsePath,async route=>{
+    if (route.request().method()!=='GET') return route.continue();
+    await holdNote;
+    return route.continue();
+  });
+  await page.route(versionsPath,async route=>{
+    await holdVersions;
+    return route.continue();
+  });
+  const beforeOpen=await layout();
   await choose('Browser A').click();
+  await openingStatus.waitFor();
+  assert.equal(await title.inputValue(),'Browser B');
+  assert.match(await editor.innerText(),/- \[x\] real/);
+  assert.deepEqual(await layout(),beforeOpen,'slow note request must not move editor');
+  releaseNote();
   await page.waitForFunction(()=>document.querySelector('input[aria-label="Tiêu đề ghi chú"]')?.value==='Browser A');
+  await openingStatus.waitFor({state:'hidden'});
+  assert.equal((await editor.innerText()).trim(),'Alpha');
+  assert.deepEqual(await layout(),beforeOpen,'loading history must not move editor');
+  const versionsFinished=page.waitForResponse(response=>versionsPath.test(response.url()));
+  releaseVersions();
+  assert.ok((await versionsFinished).ok());
+  assert.deepEqual(await layout(),beforeOpen,'finishing history load must not move editor');
+  await page.unroute(noteResponsePath);
+  await page.unroute(versionsPath);
+  // Delay a genuine attachment response after the isolated server commits it.
   let uploaded, release;
   const gotUpload=new Promise(r=>uploaded=r), hold=new Promise(r=>release=r);
   const uploadPath=/\/api\/notes\/\d+\/attachments$/;

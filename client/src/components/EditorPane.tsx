@@ -388,9 +388,9 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
         </div>
       </div>
 
-      {(metaLoading || metaError) && <div role={metaError ? 'alert' : 'status'} className="shrink-0 px-3 py-1.5 border-t border-line text-xs text-muted">
-        {metaError || 'Đang tải lịch sử, liên kết và tệp đính kèm…'}
-        {metaError && <button type="button" className="ml-2 underline min-h-[28px]" onClick={onRetryMeta}>Thử lại</button>}
+      {metaError && <div role="alert" className="shrink-0 px-3 py-1.5 border-t border-line text-xs text-muted">
+        {metaError}
+        <button type="button" className="ml-2 underline min-h-[28px]" onClick={onRetryMeta}>Thử lại</button>
       </div>}
       {/* Footer */}
       <div className="hn-editor-footer border-t border-line bg-surface px-3 sm:px-6 hn-safe-bottom flex items-center gap-x-3 flex-wrap text-xs text-muted shrink-0">
@@ -412,6 +412,7 @@ export default function EditorPane({ note, draft, setDraft, setDirty, dirty, sav
       {showVersions && (
         <div className="max-h-48 overflow-auto border-t border-line bg-sidebar p-3 text-sm shrink-0">
           <p className="font-semibold mb-1">Version history — snapshot lưu khi nội dung/tiêu đề thay đổi:</p>
+          {metaLoading && <p role="status" className="text-muted">Đang tải lịch sử…</p>}
           {!metaLoading && !metaError && versions.length === 0 && <p className="text-muted">Chưa có phiên bản cũ.</p>}
           {versions.map((v) => (
             <div key={v.id} className="flex justify-between gap-2 py-1.5 border-b border-line">

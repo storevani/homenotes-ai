@@ -21,7 +21,7 @@ import LoginView from './components/LoginView';
 import ThemePicker from './components/ThemePicker';
 import { isThemeId, type ThemeId } from './lib/themes';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
-import { Menu, Plus, Search, Palette, PanelLeft, LogOut, MoreHorizontal } from 'lucide-react';
+import { Menu, Plus, Search, Palette, PanelLeft, LogOut, MoreHorizontal, Loader2 } from 'lucide-react';
 
 const CommandPalette = lazy(() => import('./components/CommandPalette'));
 const SecurityPanel = lazy(() => import('./components/SecurityPanel'));
@@ -116,6 +116,15 @@ export default function App() {
   const [notesError, setNotesError] = useState('');
   const [notesCached, setNotesCached] = useState(false);
   const [openingNote, setOpeningNote] = useState<number | null>(null);
+  const [visibleOpeningNote, setVisibleOpeningNote] = useState<number | null>(null);
+  useEffect(() => {
+    if (openingNote === null) {
+      setVisibleOpeningNote(null);
+      return;
+    }
+    const timer = window.setTimeout(() => setVisibleOpeningNote(openingNote), 300);
+    return () => window.clearTimeout(timer);
+  }, [openingNote]);
   const [openError, setOpenError] = useState<{ id: number; query: string; message: string } | null>(null);
   const [metaLoading, setMetaLoading] = useState(false);
   const [metaError, setMetaError] = useState('');
@@ -1286,7 +1295,7 @@ export default function App() {
 
   return (
     <div ref={workspaceRef} className="hn-workspace flex flex-col bg-bg text-ink overflow-hidden">
-      <header className="hn-app-header shrink-0 flex items-center gap-1.5 border-b border-line bg-surface">
+      <header className="hn-app-header relative shrink-0 flex items-center gap-1.5 border-b border-line bg-surface">
         <button type="button" className={`${focusMode ? 'hidden' : 'xl:hidden inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarOpen(true)} aria-label="Mở menu" aria-haspopup="dialog" aria-expanded={sidebarOpen}><Menu size={20} /></button>
         <button type="button" className={`${focusMode ? 'hidden' : 'hidden xl:inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'}><PanelLeft size={18} /></button>
         <div className="min-w-0 flex-1 pl-1 sm:pl-2">
@@ -1318,8 +1327,14 @@ export default function App() {
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm text-danger hover:bg-hover" onClick={() => { setAppMenuOpen(false); void doLogout(); }}><LogOut size={16} /> Đăng xuất</button>
             </MenuPopover>
           </>}
+        <div role="status" className="pointer-events-none absolute top-full right-[max(0.75rem,env(safe-area-inset-right))] z-20 mt-2">
+          {openingNote !== null && openingNote === visibleOpeningNote && (
+            <span className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-xs text-muted shadow-sm">
+              <Loader2 size={14} aria-hidden="true" className="motion-safe:animate-spin" /> Đang mở ghi chú…
+            </span>
+          )}
+        </div>
       </header>
-      {openingNote !== null && <div role="status" className="shrink-0 px-3 py-2 text-xs text-muted bg-surface border-b border-line">Đang mở ghi chú…</div>}
       {openError && <div role="alert" className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 bg-dangersoft text-danger text-xs">
         <span className="flex-1">{openError.message}</span>
         <button type="button" className="underline min-h-[32px]" onClick={() => void selectNoteById(openError.id, openError.query)}>Thử lại</button>

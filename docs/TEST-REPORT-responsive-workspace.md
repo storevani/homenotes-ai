@@ -22,3 +22,8 @@ Playwright mô phỏng bàn phím bằng cách thu `visualViewport`; chưa kiể
 - PWA/offline, lưu nháp, UX, roundtrip Markdown (24/24 fixture), kiểm tra cách ly, smoke, hardening, API tính năng (73 kiểm tra), quyền sở hữu, mã hóa TOTP và khả năng khôi phục backup: pass.
 - Phase C: pass, gồm 2FA, mã khôi phục, giới hạn đăng nhập và nâng cấp SQLite từ schema cũ.
 - Chuyển kiểm tra drawer và breakpoint từ khớp chuỗi JSX sang dựa trên kịch bản Playwright đã có; giữ các kiểm tra PWA còn lại.
+
+## Hồi quy chuyển ghi chú
+
+- Playwright giữ phản hồi mở ghi chú và tải lịch sử để xác nhận vùng viết không đổi vị trí hay chiều cao; ghi chú cũ vẫn hiển thị đến khi ghi chú mới sẵn sàng.
+- Typecheck, build, smoke, UX-7, UX-8 và browser suite Chromium/WebKit đều pass.

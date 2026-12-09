@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
 import { Annotation, EditorState, Compartment, Transaction, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, keymap } from '@codemirror/view';
 import { findLiteralMatches, type FindRequest } from '../lib/writingNavigation';
@@ -55,7 +55,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
   // replaces the doc with a stale React value and corrupts content.
   const lastEmittedRef = useRef(value);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!hostRef.current) return;
     const view = new EditorView({
       state: EditorState.create({
@@ -137,7 +137,7 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
 
   // External edits only (note switch, version restore, preview checklist
   // toggle): replace the doc, preserving the cursor position when possible.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const v = viewRef.current;
     if (v && value !== lastEmittedRef.current) {
       const anchor = Math.min(v.state.selection.main.head, value.length);
