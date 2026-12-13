@@ -8,6 +8,10 @@ const COLUMNS: &str =
     "n.id,n.notebook_id,n.parent_note_id,n.title,substr(n.content,1,1000) content,
  n.icon,n.cover_attachment_id,n.sort_order,n.properties_json,n.is_pinned,n.is_favorite,
  n.deleted_at,n.user_id,n.revision,n.created_at,n.updated_at";
+const ACTIVE_ORDER: &str = " ORDER BY n.is_pinned DESC,n.updated_at DESC LIMIT 200";
+// Unary + preserves SQLite values but disables matching the global ordering
+// index. Otherwise a sparse notebook could scan every live note for the user.
+const NOTEBOOK_ORDER: &str = " ORDER BY +n.is_pinned DESC,n.updated_at DESC LIMIT 200";
 static FTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_]+").unwrap());
 static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]").unwrap());
 static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{\s*date\s*\}\}").unwrap());
@@ -164,7 +168,13 @@ fn list(c: &Connection, r: &Call, uid: i64) -> Result {
             "pinned" => sql.push_str(" AND n.is_pinned=1"),
             _ => (),
         }
-        sql.push_str(" ORDER BY n.is_pinned DESC,n.updated_at DESC LIMIT 200");
+        sql.push_str(
+            if r.query("unfiled") == "1" || !r.query("notebook_id").is_empty() {
+                NOTEBOOK_ORDER
+            } else {
+                ACTIVE_ORDER
+            },
+        );
         all(c, &sql, rusqlite::params_from_iter(args))?
     };
     rows = serialize(c, rows)?;
@@ -702,5 +712,62 @@ mod tests {
         assert!(text(&rows[0]["search_snippet"]).contains("Kiem"));
         assert_eq!(rows, reference);
         assert!(prefix("!@#").is_empty());
+    }
+
+    #[test]
+    fn existing_v7_notes_keep_the_same_first_page_without_a_sort() {
+        use rusqlite::StatementStatus;
+
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Database::open(dir.path().to_owned(), dir.path().join("page.db")).unwrap();
+        let query = format!(
+            "SELECT {COLUMNS} FROM notes n WHERE n.deleted_at IS NULL AND n.user_id=?{ACTIVE_ORDER}"
+        );
+        let page = |c: &Connection| {
+            let mut stmt = c.prepare(&query).unwrap();
+            let rows = stmt
+                .query_map([1], db::object)
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            (
+                rows,
+                stmt.get_status(StatementStatus::Sort),
+                stmt.get_status(StatementStatus::VmStep),
+            )
+        };
+        let db = open();
+        // Simulate an existing v7 database with ties across the page boundary.
+        db.conn
+            .execute_batch(
+                "DROP INDEX idx_notes_active_pin_recent;
+             INSERT INTO users(username,password_hash) VALUES ('owner','test'),('other','test');
+             INSERT INTO notebooks(user_id,title) VALUES (1,'sparse');
+             WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<2000)
+             INSERT INTO notes(user_id,title,content,notebook_id,is_pinned,updated_at)
+             SELECT 1,'Title '||i,'Ghi chú',CASE WHEN i%500=0 THEN 1 END,i%13=0,
+                    datetime('2000-01-01','+'||(i%3)||' seconds') FROM seq;
+             INSERT INTO notes(user_id,title,is_pinned,deleted_at) VALUES
+               (2,'other',1,NULL),(1,'deleted',1,datetime('now'));",
+            )
+            .unwrap();
+        let (before, _, steps_before) = page(&db.conn);
+        drop(db);
+        let db = open();
+        let (after, sorts, steps_after) = page(&db.conn);
+        assert_eq!(after.len(), 200);
+        assert_eq!(after, before);
+        assert_eq!(sorts, 0);
+        assert!(steps_after < steps_before);
+        let notebook = format!(
+            "EXPLAIN QUERY PLAN SELECT {COLUMNS} FROM notes n
+             WHERE n.deleted_at IS NULL AND n.user_id=? AND n.notebook_id=?{NOTEBOOK_ORDER}"
+        );
+        let plan = all(&db.conn, &notebook, [1, 1]).unwrap();
+        assert!(
+            plan.iter()
+                .any(|p| text(&p["detail"]).contains("notebook_id=?")),
+            "{plan:?}"
+        );
     }
 }

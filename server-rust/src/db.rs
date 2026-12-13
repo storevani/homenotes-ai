@@ -109,6 +109,12 @@ fn migrate(c: &mut Connection) -> rusqlite::Result<()> {
         tx.execute_batch(include_str!("../schema/7.sql"))?;
         tx.pragma_update(None, "user_version", 7)?;
     }
+    // Additive for existing v7 files too. A user’s first page can now stop
+    // after 200 live rows in display order, instead of sorting every note.
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_notes_active_pin_recent
+         ON notes(user_id, is_pinned DESC, updated_at DESC) WHERE deleted_at IS NULL;",
+    )?;
     // Optional device-sync metadata is additive, Node v7 remains readable.
     tx.execute_batch(include_str!("../schema/device-sync.sql"))?;
     tx.prepare("SELECT user_id,scope,stamp,total FROM device_sync_state")?;
