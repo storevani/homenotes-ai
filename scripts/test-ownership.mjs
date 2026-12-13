@@ -45,7 +45,7 @@ function createClient() {
       let body = null;
       try { body = bytes.length ? JSON.parse(bytes.toString('utf8')) : null; } catch { body = bytes.toString('utf8'); }
       if (body?.csrfToken) csrf = body.csrfToken;
-      return { status: response.status, body, bytes };
+      return { status: response.status, body, bytes, headers: response.headers };
     },
   };
 }
@@ -53,6 +53,73 @@ function createClient() {
 function ok(condition, message) {
   assert.ok(condition, message);
   console.log('ok:', message);
+}
+
+async function checkPagedNotes(owner, other) {
+  // Seed only this runner's disposable DB. Identical timestamps exercise
+  // tie-breaking, and the rare tag falls outside both old LIMIT windows.
+  const db = new DatabaseSync(path.join(dataDir, 'homenotes.db'));
+  const live = [], trash = [];
+  let foreign;
+  try {
+    const uid = db.prepare("SELECT id FROM users WHERE username='owner'").get().id;
+    const otherId = db.prepare("SELECT id FROM users WHERE username='attacker'").get().id;
+    const add = db.prepare('INSERT INTO notes (user_id,title,updated_at,deleted_at,is_pinned,is_favorite) VALUES (?,?,?,?,?,1)');
+    const tag = db.prepare('INSERT INTO tags (name) VALUES (?)');
+    const link = db.prepare('INSERT INTO note_tags (note_id,tag_id) VALUES (?,?)');
+    db.exec('BEGIN');
+    const common = tag.run('window').lastInsertRowid;
+    const rare = tag.run('needle').lastInsertRowid;
+    const insert = (user, deleted, old, pinned) => {
+      const date = old ? '2000-01-01 00:00:00' : '2020-01-01 00:00:00';
+      const id = Number(add.run(user, 'Windowfixture', date, deleted ? date : null, pinned).lastInsertRowid);
+      link.run(id, common);
+      if (old) link.run(id, rare);
+      return id;
+    };
+    for (let i = 0; i < 205; i++) {
+      live.push(insert(uid, false, i === 0, i === 1 ? 1 : 0));
+      trash.push(insert(uid, true, i === 0, 0));
+    }
+    foreign = insert(otherId, false, true, 0);
+    db.exec('COMMIT');
+  } finally { db.close(); }
+
+  for (const query of ['', '&q=Windowfi', '&filter=favorites', '&unfiled=1', '&filter=trash']) {
+    const page = await owner.req('/api/notes?tag=needle' + query);
+    const expected = query === '&filter=trash' ? trash[0] : live[0];
+    ok(page.status === 200 && page.body.length === 1 && page.body[0].id === expected &&
+      page.body[0].tags.join(',') === 'needle,window', 'tag before LIMIT + all tags: ' + (query || 'live'));
+    if (query.includes('q=')) ok(typeof page.body[0].search_snippet === 'string', 'prefix search still returns context');
+  }
+  const otherPage = await other.req('/api/notes?tag=needle');
+  ok(otherPage.body.length === 1 && otherPage.body[0].id === foreign, 'same tag is scoped to the signed-in user');
+
+  const pinnedFirst = [live[1], ...live.slice(2).reverse(), live[0]];
+  for (const [query, expected, cap] of [
+    ['', pinnedFirst, 200], ['&q=Windowfi', live.slice().reverse(), 100],
+    ['&filter=trash', trash.slice().reverse(), 200], ['&limit=1&filter=pinned', [live[1]], 1],
+    ['&limit=37', pinnedFirst, 37],
+  ]) {
+    const ids = [];
+    let cursor = '';
+    do {
+      const page = await owner.req('/api/notes?tag=window' + query + (cursor ? '&cursor=' + cursor : ''));
+      assert.equal(page.status, 200);
+      assert.equal(page.body.length, Math.min(cap, expected.length - ids.length));
+      ids.push(...page.body.map(n => n.id));
+      cursor = page.headers.get('x-next-cursor');
+      assert.equal(Boolean(cursor), ids.length < expected.length);
+    } while (cursor);
+    assert.deepEqual(ids, expected);
+    ok(true, 'all pages, exact order, no duplicates: ' + (query || 'live'));
+  }
+  const cursor = (await owner.req('/api/notes?tag=window&limit=1')).headers.get('x-next-cursor');
+  ok((await owner.req('/api/notes?tag=needle&cursor=' + cursor)).status === 400, 'reject cursor from different filters');
+  ok((await other.req('/api/notes?tag=window&cursor=' + cursor)).status === 400, 'reject cursor for another account');
+  for (const query of ['cursor=bad', 'limit=0', 'limit=201', 'q=Window&limit=101']) {
+    ok((await owner.req('/api/notes?' + query)).status === 400, 'reject invalid page: ' + query);
+  }
 }
 
 try {
@@ -145,6 +212,7 @@ try {
   ok(response.status === 200 && response.body.parent_note_id === note.body.id && response.body.deleted_at, 'purge does not cross a live branch into its trash');
   response = await owner.req(`/api/attachments/${attachment.body.id}/download`);
   ok(response.status === 200 && response.body === 'owner attachment', 'legacy child retains attachment bytes');
+  await checkPagedNotes(owner, attacker);
   console.log('OWNERSHIP PASS');
 } finally {
   try { await stopTestChild(server); }
