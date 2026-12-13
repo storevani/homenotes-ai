@@ -219,11 +219,22 @@ function wouldCycle(userId: number, noteId: number, newParentId: number | null):
   ) SELECT id FROM sub`, noteId, userId).map(r => r.id);
   return sub.includes(newParentId);
 }
-// All ids in the subtree rooted at `noteId` (itself included), any trash state.
-function subtreeIds(userId: number, noteId: number): number[] {
+// Purge must stop at live branches, including partially restored trees
+// saved by older versions. Other operations visit the entire subtree.
+function subtreeIds(userId: number, noteId: number, trashedOnly = false): number[] {
+  const childFilter = trashedOnly ? ' AND n.deleted_at IS NOT NULL' : '';
   return all<{ id: number }>(`WITH RECURSIVE sub(id) AS (
-    SELECT ? UNION ALL SELECT n.id FROM notes n JOIN sub s ON n.parent_note_id=s.id WHERE n.user_id=?
+    SELECT ? UNION ALL SELECT n.id FROM notes n JOIN sub s ON n.parent_note_id=s.id WHERE n.user_id=?${childFilter}
   ) SELECT id FROM sub`, noteId, userId).map(r => r.id);
+}
+
+function noteWrite<T>(change: () => T): T {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = change();
+    db.exec('COMMIT');
+    return result;
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 // Next sort_order among siblings (children of `parentId` in one notebook),
 // spaced by 1024 so drag-drop moves can land between two siblings.
@@ -839,27 +850,45 @@ app.post('/api/notes/:id/trash', requireAuth, requireCsrf, (req, res) => {
 app.post('/api/notes/:id/restore', requireAuth, requireCsrf, (req, res) => {
   const a = (req as any).auth as Authed;
   const id = Number(req.params.id);
-  if (!noteOf(a.user.id, id)) return res.status(404).json({ error: 'not found' });
-  // Restoring a parent restores its whole subtree (including pages that
-  // were individually trashed before the parent — documented behaviour).
-  const ids = subtreeIds(a.user.id, id);
-  db.prepare(`UPDATE notes SET deleted_at=NULL WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
-  res.json({ ok: true, restored: ids.length });
+  const restored = noteWrite(() => {
+    const n = noteOf(a.user.id, id);
+    if (!n) return null;
+    // Restoring just a branch must not leave its root hidden below a
+    // trashed parent. Keep the notebook and all links inside the branch.
+    if (n.parent_note_id !== null) {
+      const parent = noteOf(a.user.id, n.parent_note_id);
+      if (!parent || parent.deleted_at) {
+        const order = nextSortOrder(a.user.id, n.notebook_id, null);
+        db.prepare('UPDATE notes SET parent_note_id=NULL, sort_order=? WHERE id=?').run(order, id);
+      }
+    }
+    // As before, restore all descendants, even individually trashed pages.
+    const ids = subtreeIds(a.user.id, id);
+    db.prepare(`UPDATE notes SET deleted_at=NULL WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
+    return ids.length;
+  });
+  if (restored === null) return res.status(404).json({ error: 'not found' });
+  res.json({ ok: true, restored });
 });
 app.delete('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
   const a = (req as any).auth as Authed;
   const id = Number(req.params.id);
-  const n = noteOf(a.user.id, id);
-  if (!n) return res.status(404).json({ error: 'not found' });
-  // Original semantics: permanent delete is a no-op unless the note is
-  // already in trash (the UI only offers it from trash).
-  if (!n.deleted_at) return res.json({ ok: true, deleted: 0 });
-  // Permanent delete removes the whole subtree and their attachment files.
-  const ids = subtreeIds(a.user.id, id);
-  const atts = all<any>(`SELECT stored_name FROM attachments WHERE note_id IN (${ids.map(() => '?').join(',')})`, ...ids);
-  db.prepare(`DELETE FROM notes WHERE id IN (${ids.map(() => '?').join(',')})`).run(...ids);
-  for (const a2 of atts) { try { fs.unlinkSync(path.join(ATTACH_DIR, a2.stored_name)); } catch {} }
-  res.json({ ok: true, deleted: ids.length });
+  const result = noteWrite(() => {
+    const n = noteOf(a.user.id, id);
+    if (!n) return null;
+    if (!n.deleted_at) return { deleted: 0, files: [] };
+    // Only delete the contiguous trashed branch. ON DELETE SET NULL
+    // promotes surviving live children to roots without losing their files.
+    const ids = subtreeIds(a.user.id, id, true);
+    const placeholders = ids.map(() => '?').join(',');
+    const files = all<{ stored_name: string }>(`SELECT stored_name FROM attachments WHERE note_id IN (${placeholders})`, ...ids);
+    db.prepare(`DELETE FROM notes WHERE id IN (${placeholders})`).run(...ids);
+    return { deleted: ids.length, files };
+  });
+  if (!result) return res.status(404).json({ error: 'not found' });
+  // Never remove physical files if the database change rolled back.
+  for (const file of result.files) { try { fs.unlinkSync(path.join(ATTACH_DIR, file.stored_name)); } catch {} }
+  res.json({ ok: true, deleted: result.deleted });
 });
 app.get('/api/notes/:id/versions', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;

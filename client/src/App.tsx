@@ -1540,7 +1540,7 @@ export default function App() {
       </Modal>
       <ConfirmDialog open={confirm?.type === 'delete-note'} title="Xóa vĩnh viễn ghi chú?"
         body={<>Ghi chú “{selected?.title}” và các file đính kèm của nó sẽ bị xóa vĩnh viễn và không thể khôi phục.
-          {selected && treeNotes.some(t => t.parent_note_id === selected.id) && <> Các trang con của nó cũng sẽ bị xóa vĩnh viễn cùng lúc.</>}</>}
+          {' '}Các trang con còn thuộc nhánh trong thùng rác và tệp đính kèm của chúng cũng sẽ bị xóa. Các nhánh đã khôi phục được giữ lại.</>}
         confirmLabel="Xóa vĩnh viễn" danger
         onCancel={() => setConfirm(null)}
         onConfirm={async () => {
