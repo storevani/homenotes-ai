@@ -5,6 +5,7 @@ use std::{fs, time::Duration};
 pub struct Database {
     pub conn: Connection,
     pub dir: PathBuf,
+    pub limits: auth::Limits,
 }
 impl Database {
     pub fn open(
@@ -24,7 +25,21 @@ impl Database {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")?;
         migrate(&mut conn)?;
         conn.prepare("SELECT revision FROM notes JOIN notes_fts ON notes_fts.rowid=notes.id WHERE notes_fts MATCH ?")?;
-        Ok(Self { conn, dir })
+        totp::migrate(&conn, &dir)
+            .map_err(|_| "Failed to migrate or verify encrypted TOTP secrets")?;
+        let mut db = Self {
+            conn,
+            dir,
+            limits: auth::Limits::default(),
+        };
+        db.cleanup()
+            .map_err(|_| "Failed to clean up expired sessions")?;
+        Ok(db)
+    }
+    pub fn cleanup(&mut self) -> Result<()> {
+        self.conn.execute_batch("DELETE FROM sessions WHERE datetime(expires_at)<=datetime('now');DELETE FROM totp_challenges WHERE used=1 OR datetime(expires_at)<=datetime('now');")?;
+        self.limits.prune();
+        Ok(())
     }
 }
 // Use the same user_version and guarded column additions as server/src/db.ts.
@@ -174,4 +189,17 @@ mod tests {
             8
         );
     }
+}
+pub fn get(c: &Connection, key: &str) -> Result<String> {
+    Ok(
+        c.query_row("SELECT value FROM settings WHERE key=?", [key], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .unwrap_or_default(),
+    )
+}
+pub fn set(c: &Connection, key: &str, value: &str) -> Result<()> {
+    c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[key,value])?;
+    Ok(())
 }

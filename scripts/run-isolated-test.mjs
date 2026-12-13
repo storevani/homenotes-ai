@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { acquireFreeLoopbackPort, stopTestChild } from './test-isolation.mjs';
+import { acquireFreeLoopbackPort, stopTestChild, spawnTestServer } from './test-isolation.mjs';
 
 const scripts = {
   smoke: 'scripts/smoke.mjs',
@@ -58,7 +58,7 @@ async function run() {
     COOKIE_SECURE: '0',
     BASE: base,
   };
-  server = spawn(process.execPath, ['dist-server/src/index.js'], {
+  server = spawnTestServer({
     cwd: root,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

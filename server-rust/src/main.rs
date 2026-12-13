@@ -1,5 +1,13 @@
+mod ai;
+mod auth;
+mod backup;
+mod crypto;
 mod db;
+mod files;
+mod notes;
+mod proxy;
 mod tasks;
+mod totp;
 
 use axum::{
     Json, Router,
@@ -147,6 +155,35 @@ async fn with_db<T: Send + 'static>(
         .await
         .map_err(|_| internal())?
 }
+fn now() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::macros::format_description!(
+            "[year]-[month]-[day]T[hour]:[minute]:[second].[subsecond digits:3]Z"
+        ))
+        .expect("UTC timestamp")
+}
+fn safe_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+async fn authorize(app: &App, headers: &HeaderMap, write: bool, admin: bool) -> Result<Session> {
+    let req = Call {
+        method: if write { Method::POST } else { Method::GET },
+        headers: headers.clone(),
+        path: String::new(),
+        ids: Fields::new(),
+        query: Fields::new(),
+        body: Value::Null,
+        ip: String::new(),
+    };
+    with_db(app.clone(), move |db| {
+        let user = req.session(&db.conn)?;
+        if admin && !user.admin {
+            return Err(err(403, "admin only"));
+        }
+        Ok(user)
+    })
+    .await
+}
 async fn health(State(app): State<App>) -> Response {
     let ready = with_db(app, |db| {
         db.conn.query_row("SELECT 1", [], |_| Ok(()))?;
@@ -217,19 +254,47 @@ fn dispatch(db: &mut Database, r: &Call) -> Result {
         let count: i64 = c.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
         return ok(json!({"needsSetup":count==0}));
     }
+    match r.path.as_str() {
+        "/api/setup" => return auth::setup(db, r),
+        "/api/login" => return auth::login(db, r),
+        "/api/login/2fa" => return auth::second(db, r),
+        "/api/2fa/setup/start" | "/api/2fa/setup/verify" => return auth::enroll(db, r),
+        _ => (),
+    }
     let user = r.session(c)?;
     match r.route() {
         ("GET", "/api/me") => ok(
             json!({"user":{"id":user.uid,"username":user.row["username"],"email":user.row["email"],"isAdmin":user.admin},"csrfToken":user.row["csrf_token"]}),
         ),
         ("GET", "/api/tasks") => tasks::list(c, user.uid),
-        _ => Err(missing()),
+        (
+            _,
+            "/api/logout"
+            | "/api/logout-all"
+            | "/api/change-password"
+            | "/api/sessions"
+            | "/api/admin/require-2fa"
+            | "/api/2fa/status"
+            | "/api/2fa/disable"
+            | "/api/2fa/recovery/regenerate",
+        ) => auth::account(db, r, &user),
+        _ => notes::handle(db, r, user.uid),
     }
 }
 
-async fn secure(req: axum::extract::Request, next: Next) -> Response {
+async fn secure(mut req: axum::extract::Request, next: Next) -> Response {
+    if let Some(ConnectInfo(peer)) = req.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
+        let ip = proxy::forwarded(
+            peer.ip(),
+            req.headers_mut(),
+            setting("TRUST_PROXY", "").trim(),
+        );
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::new(ip, peer.port())));
+    }
     let api = req.uri().path().starts_with("/api/");
     let mut response = next.run(req).await;
+    let success = response.status().is_success();
     let h = response.headers_mut();
     for (name, value) in [
         ("x-content-type-options", "nosniff"),
@@ -250,7 +315,26 @@ async fn secure(req: axum::extract::Request, next: Next) -> Response {
         h.insert(name, HeaderValue::from_static(value));
     }
     if api {
-        h.insert("cache-control", HeaderValue::from_static("no-store"));
+        h.entry("cache-control")
+            .or_insert(HeaderValue::from_static("no-store"));
+    } else if success {
+        h.entry("cache-control")
+            .or_insert(HeaderValue::from_static("public, max-age=0"));
+    }
+    match h.get("content-type").and_then(|v| v.to_str().ok()) {
+        Some("application/json") => {
+            h.insert(
+                "content-type",
+                HeaderValue::from_static("application/json; charset=utf-8"),
+            );
+        }
+        Some("text/html" | "text/html; charset=utf-8") => {
+            h.insert(
+                "content-type",
+                HeaderValue::from_static("text/html; charset=UTF-8"),
+            );
+        }
+        _ => (),
     }
     response
 }
@@ -267,8 +351,25 @@ async fn fallback(uri: Uri) -> Response {
 }
 fn routes() -> Router<App> {
     Router::new()
+        .merge(notes::routes())
+        .merge(files::routes())
+        .merge(ai::routes())
+        .merge(backup::routes())
         .route("/api/health", get(health))
         .route("/api/setup-status", get(api))
+        .route("/api/setup", post(api))
+        .route("/api/login", post(api))
+        .route("/api/login/2fa", post(api))
+        .route("/api/logout", post(api))
+        .route("/api/logout-all", post(api))
+        .route("/api/sessions", get(api))
+        .route("/api/change-password", post(api))
+        .route("/api/2fa/status", get(api))
+        .route("/api/2fa/setup/start", post(api))
+        .route("/api/2fa/setup/verify", post(api))
+        .route("/api/2fa/disable", post(api))
+        .route("/api/2fa/recovery/regenerate", post(api))
+        .route("/api/admin/require-2fa", get(api).post(api))
         .route("/api/me", get(api))
         .route("/api/tasks", get(api))
         .fallback_service(ServeDir::new("dist-client").fallback(get(fallback)))
@@ -302,6 +403,16 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| dir.join("homenotes.db"));
     let db = Arc::new(Mutex::new(Database::open(dir, path)?));
+    backup::schedule(db.clone());
+    let cleanup = db.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+            if with_db(cleanup.clone(), Database::cleanup).await.is_err() {
+                eprintln!("Session cleanup failed");
+            }
+        }
+    });
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
     println!("HomeNotes listening on {}", listener.local_addr()?);
     axum::serve(
