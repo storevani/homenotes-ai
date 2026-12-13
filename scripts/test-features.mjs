@@ -213,6 +213,34 @@ check(trashList.status === 200 && trashList.body.filter((item) => [parent.body.i
 const restored = await req(`/api/notes/${parent.body.id}/restore`, { method: 'POST', body: '{}' });
 check(restored.status === 200 && restored.body.restored === 2, 'restore nested note subtree');
 
+// Restore just one branch while its parent and sibling remain in Trash.
+const trashRoot = await req('/api/notes', { method: 'POST', body: JSON.stringify({ title: 'Trash root', notebook_id: notebookA.body.id }) });
+const makeChild = (parentId, title) => req('/api/notes', { method: 'POST', body: JSON.stringify({ parent_note_id: parentId, title }) });
+const recovered = await makeChild(trashRoot.body.id, 'Recover me');
+const nested = await makeChild(recovered.body.id, 'Keep my parent');
+const sibling = await makeChild(trashRoot.body.id, 'Remove me');
+const keptFile = new FormData();
+keptFile.append('file', new Blob(['preserved bytes'], { type: 'text/plain' }), 'keep.txt');
+const kept = await req(`/api/notes/${recovered.body.id}/attachments`, { method: 'POST', body: keptFile });
+check(kept.status === 201, 'attach file to recoverable branch');
+const trashBranch = await req(`/api/notes/${trashRoot.body.id}/trash`, { method: 'POST' });
+check(trashBranch.body.trashed === 4, 'trash parent, both children and grandchild');
+const restoreBranch = await req(`/api/notes/${recovered.body.id}/restore`, { method: 'POST' });
+check(restoreBranch.body.restored === 2, 'restore selected branch only');
+const recoveredTree = await req('/api/notes/tree');
+check(recoveredTree.body.some(n => n.id === recovered.body.id && n.parent_note_id === null && n.notebook_id === notebookA.body.id), 'restored child is a root in the same notebook before purge');
+check(recoveredTree.body.some(n => n.id === nested.body.id && n.parent_note_id === recovered.body.id), 'restore keeps live branch structure');
+const purge = await req(`/api/notes/${trashRoot.body.id}`, { method: 'DELETE' });
+check(purge.status === 200 && purge.body.deleted === 2, 'purge removes only parent and trashed sibling');
+check((await req(`/api/notes/${sibling.body.id}`)).status === 404, 'trashed sibling removed');
+check((await req(`/api/notes/${nested.body.id}`)).status === 200, 'restored grandchild survives purge');
+const keptDownload = await req(`/api/attachments/${kept.body.id}/download`);
+check(keptDownload.status === 200 && keptDownload.text === 'preserved bytes', 'restored attachment still downloads after purge');
+const retrash = await req(`/api/notes/${nested.body.id}/trash`, { method: 'POST' });
+check(retrash.body.trashed === 1, 'trash only grandchild');
+await req(`/api/notes/${nested.body.id}/restore`, { method: 'POST' });
+check((await req(`/api/notes/${nested.body.id}`)).body.parent_note_id === recovered.body.id, 'restoring under a live parent keeps the link');
+
 const disposable = await req('/api/notes', { method: 'POST', body: JSON.stringify({ title: 'Disposable' }) });
 await req(`/api/notes/${disposable.body.id}/trash`, { method: 'POST', body: '{}' });
 const permanent = await req(`/api/notes/${disposable.body.id}`, { method: 'DELETE', body: '{}' });

@@ -126,6 +126,25 @@ try {
 
   response = await owner.req(`/api/notes/${note.body.id}`);
   ok(response.status === 200 && response.body.content === 'private v2', 'owner note unchanged after IDOR attempts');
+
+  // Recreate an older DB's partial restore: a live child still points to a
+  // trashed parent. A separately trashed grandchild must stay recoverable.
+  const oldRoot = await owner.req('/api/notes', { method: 'POST', body: JSON.stringify({ title: 'Legacy root' }) });
+  const oldLeaf = await owner.req('/api/notes', { method: 'POST', body: JSON.stringify({ title: 'Legacy leaf', parent_note_id: note.body.id }) });
+  await owner.req(`/api/notes/${oldRoot.body.id}/trash`, { method: 'POST' });
+  await owner.req(`/api/notes/${oldLeaf.body.id}/trash`, { method: 'POST' });
+  const legacy = new DatabaseSync(path.join(dataDir, 'homenotes.db'));
+  try {
+    legacy.prepare('UPDATE notes SET parent_note_id=? WHERE id=?').run(oldRoot.body.id, note.body.id);
+  } finally { legacy.close(); }
+  response = await owner.req(`/api/notes/${oldRoot.body.id}`, { method: 'DELETE' });
+  ok(response.status === 200 && response.body.deleted === 1, 'legacy purge stops at a live child');
+  response = await owner.req(`/api/notes/${note.body.id}`);
+  ok(response.status === 200 && response.body.parent_note_id === null && !response.body.deleted_at, 'legacy live child becomes a root');
+  response = await owner.req(`/api/notes/${oldLeaf.body.id}`);
+  ok(response.status === 200 && response.body.parent_note_id === note.body.id && response.body.deleted_at, 'purge does not cross a live branch into its trash');
+  response = await owner.req(`/api/attachments/${attachment.body.id}/download`);
+  ok(response.status === 200 && response.body === 'owner attachment', 'legacy child retains attachment bytes');
   console.log('OWNERSHIP PASS');
 } finally {
   try { await stopTestChild(server); }
