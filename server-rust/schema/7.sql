@@ -1,0 +1,11 @@
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_totp_challenges_hash ON totp_challenges(challenge_hash);
+CREATE INDEX IF NOT EXISTS idx_totp_challenges_expires ON totp_challenges(expires_at);
+CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON recovery_codes(user_id, used);
+CREATE INDEX IF NOT EXISTS idx_notes_user_live_updated ON notes(user_id, deleted_at, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_notes_user_notebook ON notes(user_id, notebook_id, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_note_tags_tag ON note_tags(tag_id, note_id);
+CREATE INDEX IF NOT EXISTS idx_note_versions_note ON note_versions(note_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_attachments_note ON attachments(note_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_backlinks_target ON backlinks(target_note_id, source_note_id);

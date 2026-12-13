@@ -1,0 +1,31 @@
+[package]
+name = "homenotes-server"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", features = ["multipart"] }
+tokio = { version = "1", features = ["macros","rt-multi-thread","signal","fs","net","time"] }
+tower-http = { version = "0.6", features = ["fs"] }
+rusqlite = { version = "0.37", features = ["bundled","backup"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+sha2 = "0.10"
+sha1 = "0.10"
+hmac = "0.12"
+rand = "0.8"
+hex = "0.4"
+base64 = "0.22"
+data-encoding = "2"
+argon2 = "0.5"
+scrypt = "0.11"
+subtle = "2"
+aes-gcm = "0.10"
+percent-encoding = "2"
+qrcode = { version = "0.14", default-features = false }
+png = "0.17"
+time = { version = "0.3", features = ["formatting","macros"] }
+
+[dev-dependencies]
+tempfile = "3"
