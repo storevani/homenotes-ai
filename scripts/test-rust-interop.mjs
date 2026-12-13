@@ -1,7 +1,7 @@
 // Stop before switching runtimes; the same disposable v7 database, attachment
 // directory and server key follow the user from one implementation to the other.
 import { strict as assert } from 'node:assert';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,6 +124,63 @@ async function roundtrip(source, target) {
   } finally { db.close(); }
   console.log(source + ' → ' + target + ' → ' + source + ': PASS, including encrypted backup/restore');
 }
+async function recovery(sample) {
+  await stopTestChild(server); server = null;
+  cookie = csrf = '';
+  const file = path.join(root, 'export.json');
+  const output = path.join(root, 'recovered');
+  const title = '../khôi phục? 😃';
+  const body = 'Trọn vẹn\n\n**Markdown**\n'.repeat(100);
+  const draft = { noteId: 1, title, content: 'đang sửa' };
+  const archive = {
+    format: 'homenotes-device-v1', savedAt: new Date().toISOString(), draftsIncomplete: false,
+    notes: [{ ...sample[0], title, content: body }, sample[1], { ...sample[2], title },
+      { ...sample[3], content: 'manual\0only' }],
+    drafts: [draft, draft], backups: [draft], activeEdit: draft,
+  };
+  const run = () => spawnSync(process.execPath, ['scripts/recover-device-copy.mjs', file, output],
+    { encoding: 'utf8', env: {}, timeout: 15_000 });
+  for (const invalid of [{ ...archive, format: 'future' }, { ...archive, notes: [sample[0],sample[0]] }]) {
+    fs.writeFileSync(file, JSON.stringify(invalid));
+    assert.equal(run().status, 1);
+    assert.ok(!fs.existsSync(output));
+  }
+  fs.truncateSync(file, 129 * 1024 * 1024);
+  assert.equal(run().status, 1);
+  assert.ok(!fs.existsSync(output));
+  fs.writeFileSync(file, JSON.stringify(archive));
+  const converted = run();
+  assert.equal(converted.status, 0, converted.stderr);
+  assert.equal(run().status, 1, 'must refuse an existing target');
+  assert.ok(fs.existsSync(path.join(output, 'COMPLETE.txt')));
+  for (const [group, count] of [['drafts-queued',2],['drafts-editor',1],['drafts-local',1],['trash',1],['manual',1]]) {
+    assert.equal(fs.readdirSync(path.join(output,group)).length, count);
+  }
+  const part = path.join(output, 'notes-0001');
+  const names = fs.readdirSync(part).sort();
+  assert.equal(names.length, 2);
+  assert.ok(names.every(name => !name.includes('..') && name.endsWith('.md')));
+  assert.equal(fs.readFileSync(path.join(part, names[0]),'utf8'), body);
+
+  await start('rust', path.join(root, 'recovery'), true);
+  await request('POST', 'setup', credentials);
+  await request('POST', 'login', credentials);
+  async function uploadFolder() {
+    const form = new FormData();
+    for (const name of names) form.append('files', new Blob([fs.readFileSync(path.join(part, name))]),name);
+    form.append('paths', JSON.stringify(names.map(name => 'notes-0001/' + name)));
+    return request('POST', 'import/folder', form, 201);
+  }
+  const imported = await uploadFolder();
+  assert.equal(imported.notesCreated, 2);
+  assert.equal(imported.firstNote.content, body);
+  assert.notEqual((await uploadFolder()).rootNotebookId, imported.rootNotebookId);
+  const copy = await request('GET', 'sync/notes');
+  assert.equal(copy.total, 4);
+  assert.deepEqual(copy.notes.map(n => n.content), [body,sample[2].content,body,sample[2].content]);
+  console.log('DEVICE RECOVERY PASS: offline CLI, separate trash and drafts, input guards, repeat folder import');
+}
+
 async function sync() {
   cookie = csrf = '';
   const dir = path.join(root, 'sync');
@@ -224,6 +281,7 @@ async function sync() {
   assert.notEqual(rollback.snapshot, after.snapshot);
   assert.equal(rollback.total, 1003);
   console.log('DEVICE SYNC API PASS: 1,003 notes, 11 pages, owner, two sessions, 409/412, trash, purge, restart and Node rollback');
+  await recovery(all);
 }
 try {
   await sync();
