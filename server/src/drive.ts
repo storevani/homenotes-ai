@@ -10,13 +10,14 @@
 // - FakeDriveProvider: in-memory provider used by tests only.
 import fs from 'node:fs';
 import path from 'node:path';
-import { BACKUP_DIR } from './backup.js';
+import { BACKUP_DIR, sha256Hex } from './backup.js';
 
 export interface DriveFileInfo { id: string; name: string; size: number; createdAt: string; }
 export interface StorageProvider {
   name: string;
   upload(fileName: string, data: Buffer): Promise<string>;
   download(remoteId: string): Promise<Buffer>;
+  verifyUpload?(remoteId: string, data: Buffer): Promise<boolean>;
   list(): Promise<DriveFileInfo[]>;
   remove(remoteId: string): Promise<void>;
 }
@@ -158,6 +159,14 @@ export class GoogleDriveProvider implements StorageProvider {
     const j = await r.json();
     if (!j.id) throw new Error('google drive upload failed: no file id returned');
     return j.id as string;
+  }
+  async verifyUpload(remoteId: string, data: Buffer): Promise<boolean> {
+    // Compare the encrypted .hnbak bytes, not the plaintext manifest hash.
+    // If Drive cannot supply a checksum yet, fail closed and keep old copies.
+    const r = await this.api(`/drive/v3/files/${encodeURIComponent(remoteId)}?fields=id,size,sha256Checksum,trashed`);
+    const file = await r.json();
+    return file.id === remoteId && file.trashed === false && Number(file.size) === data.length
+      && file.sha256Checksum === sha256Hex(data);
   }
   async download(remoteId: string): Promise<Buffer> {
     const r = await this.api(`/drive/v3/files/${encodeURIComponent(remoteId)}?alt=media`);

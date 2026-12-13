@@ -67,7 +67,8 @@ export default function BackupPanel({ open, onClose, toast }: { open: boolean; o
       const r = await apiPost('/api/backup/create', { passphrase });
       setCreated(r);
       setPassphrase('');
-      toast('Đã tạo backup mã hóa' + (r.driveError ? ' (lưu local; upload Drive lỗi)' : ''));
+      if (r.driveError) toast('Đã lưu trên máy chủ, chưa xác minh được bản trên Drive.', 'err');
+      else toast(r.driveFileId ? 'Đã lưu trên máy chủ và xác minh trên Drive.' : 'Đã lưu bản sao trên máy chủ.');
       load();
     } catch (e: any) { setErr(e.message); }
     finally { setBusy(false); }
@@ -137,7 +138,7 @@ export default function BackupPanel({ open, onClose, toast }: { open: boolean; o
       setDeleteFor(null);
       toast('Đã xóa bản backup');
       load();
-    } catch (e: any) { setErr(e.message); }
+    } catch (e: any) { setDeleteFor(null); setErr(e.message); load(); }
     finally { setBusy(false); }
   }
   async function doDriveSetup() {
@@ -169,9 +170,20 @@ export default function BackupPanel({ open, onClose, toast }: { open: boolean; o
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-4 text-sm">
-          <div className="border border-line rounded-[10px] px-3 py-2.5"><div className="text-xs text-muted">Google Drive</div><b>{drive?.connected ? 'Đã kết nối' : 'Chưa kết nối'}</b>{drive?.email ? <div className="text-xs text-muted truncate">{drive.email}</div> : null}</div>
-          <div className="border border-line rounded-[10px] px-3 py-2.5"><div className="text-xs text-muted">Lần backup thành công</div><b>{status?.lastOk ? fmtDateTime(status.lastOk) : 'Chưa có'}</b></div>
-          <div className="border border-line rounded-[10px] px-3 py-2.5"><div className="text-xs text-muted">Lịch tự động</div><b>{status?.schedule === 'off' ? 'Tắt' : status?.schedule === '6h' ? 'Mỗi 6 giờ' : status?.schedule === 'daily' ? 'Hằng ngày' : status?.schedule === 'weekly' ? 'Hằng tuần' : `Tùy chỉnh ${status?.customMinutes} phút`}</b>{status?.lastError ? <div className="text-xs text-danger mt-0.5">Lỗi gần nhất: {status.lastError}</div> : null}</div>
+          <div className="border border-line rounded-[10px] px-3 py-2.5">
+            <div className="text-xs text-muted">Google Drive · {drive?.connected ? 'Đã kết nối' : 'Chưa kết nối'}</div>
+            <b>{status?.drive?.lastOk ? 'Đã xác minh: ' + fmtDateTime(status.drive.lastOk) : 'Chưa có bản đã xác minh'}</b>
+            {drive?.email && <div className="text-xs text-muted truncate">{drive.email}</div>}
+            {status?.drive?.lastError && <p role="alert" className="text-xs text-danger mt-1">{status.drive.lastError}</p>}
+            {status?.drive?.retentionError && <p className="text-xs text-danger mt-1">{status.drive.retentionError}</p>}
+          </div>
+          <div className="border border-line rounded-[10px] px-3 py-2.5">
+            <div className="text-xs text-muted">Lần lưu thành công trên máy chủ</div>
+            <b>{status?.lastOk ? fmtDateTime(status.lastOk) : 'Chưa có'}</b>
+            {status?.lastError && <p role="alert" className="text-xs text-danger mt-1">{status.lastError}</p>}
+            {status?.retentionError && <p className="text-xs text-danger mt-1">{status.retentionError}</p>}
+          </div>
+          <div className="border border-line rounded-[10px] px-3 py-2.5"><div className="text-xs text-muted">Lịch tự động</div><b>{status?.schedule === 'off' ? 'Tắt' : status?.schedule === '6h' ? 'Mỗi 6 giờ' : status?.schedule === 'daily' ? 'Hằng ngày' : status?.schedule === 'weekly' ? 'Hằng tuần' : `Tùy chỉnh ${status?.customMinutes} phút`}</b></div>
         </div>
 
         <h3 className="font-semibold text-sm mt-6">Backup ngay</h3>
@@ -203,8 +215,8 @@ export default function BackupPanel({ open, onClose, toast }: { open: boolean; o
             <p className="text-sm font-medium flex items-center gap-1.5"><ShieldCheck size={16} className="text-success" /> Đã tạo backup {created.fileName} ({fmtSize(created.size)})</p>
             <p className="text-xs text-muted mt-1">{countsLabel(JSON.stringify(created.counts))} · checksum {String(created.checksum).slice(0, 16)}…</p>
             <a href={`/api/backup/${created.id}/download`} className="inline-flex items-center gap-1.5 mt-2 min-h-[36px] px-3 rounded-[10px] bg-accent text-white text-sm font-medium"><Download size={15} /> Tải file .hnbak về</a>
-            {created.driveFileId && <span className="text-xs text-muted ml-2">Đã upload lên Drive.</span>}
-            {created.driveError && <span className="text-xs text-danger ml-2">Upload Drive lỗi: {created.driveError}</span>}
+            {created.driveFileId && <span className="text-xs text-muted ml-2">Đã xác minh trên Drive.</span>}
+            {created.driveError && <span className="text-xs text-danger ml-2">{created.driveError}</span>}
           </div>
         )}
 
@@ -224,11 +236,11 @@ export default function BackupPanel({ open, onClose, toast }: { open: boolean; o
               <input type="number" min={15} max={43200} className={inputCls} value={sched.customMinutes} onChange={e => setSched({ ...sched, customMinutes: Number(e.target.value) })} />
             </Field>
           )}
-          <Field label="Giữ tối đa (bản, tối thiểu 3)">
+          <Field label="Số bản giữ ở mỗi nơi (3–100)">
             <input type="number" min={3} max={100} className={inputCls} value={sched.retention} onChange={e => setSched({ ...sched, retention: Number(e.target.value) })} />
           </Field>
         </div>
-        <p className="text-xs text-muted mt-1.5">Lịch chạy trong tiến trình server; sau khi restart server sẽ tự lên lịch lại và chạy bù nếu lỡ lịch. Retention chỉ xóa bản cũ nhất vượt giới hạn, không bao giờ xóa hết.</p>
+        <p className="text-xs text-muted mt-1.5">Máy chủ và Drive giữ bản sao riêng. Drive chỉ dọn bản cũ khi đã xác minh đủ số bản mới hơn. Nếu tải lên hoặc xác minh thất bại, các bản cũ trên Drive vẫn được giữ lại.</p>
         <button type="button" disabled={busy} onClick={doSaveSchedule} className="mt-2 min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium disabled:opacity-60">Lưu lịch</button>
 
         <h3 className="font-semibold text-sm mt-6">Khóa backup tự động</h3>
@@ -241,21 +253,31 @@ export default function BackupPanel({ open, onClose, toast }: { open: boolean; o
           {status?.autoKeySet && <button type="button" onClick={async () => { await apiPost('/api/backup/auto-key/clear', {}); toast('Đã xóa khóa backup tự động'); load(); }} className="min-h-[40px] px-4 rounded-[10px] bg-hover text-sm font-medium">Xóa khóa</button>}
         </div>
 
-        <h3 className="font-semibold text-sm mt-6">Lịch sử backup ({history.length})</h3>
+        <h3 className="font-semibold text-sm mt-6">Lịch sử backup ({history.length}{status?.count > history.length ? '/' + status.count : ''})</h3>
+        {history.some(b => b.storage === 'drive') && (
+          <label className="block text-xs text-muted mt-2">Khôi phục từ tệp .hnbak đã tải về
+            <input type="file" accept=".hnbak" className="block mt-1 w-full" onChange={e => { const file = e.target.files?.[0]; if (file) { setRestoreFor(null); setRestoreFile(file); setRestorePass(''); setErr(''); } e.target.value = ''; }} />
+          </label>
+        )}
         {history.length === 0 && <p className="text-sm text-muted mt-2">Chưa có bản backup nào. Hãy bấm “Backup ngay” ở trên.</p>}
         <div className="space-y-2 mt-2">
           {history.map((b: any) => (
             <div key={b.id} className="border border-line rounded-[10px] px-3 py-2.5">
               <div className="flex items-center gap-2 text-sm flex-wrap">
                 <b className="truncate">{b.file_name}</b>
-                <span className="text-xs text-muted ml-auto shrink-0">{fmtSize(b.size)} · {b.storage}{b.drive_file_id ? ' · Drive' : ''}</span>
+                <span className="text-xs text-muted ml-auto shrink-0">{fmtSize(b.size)} · {b.storage === 'drive' ? 'Chỉ trên Drive' : b.drive_file_id ? 'Máy chủ + Drive' : 'Máy chủ'}</span>
               </div>
-              <p className="text-xs text-muted mt-0.5">{fmtDateTime(b.created_at)} · {countsLabel(b.counts_json)} · {b.status}</p>
+              <p className="text-xs text-muted mt-0.5">{fmtDateTime(b.created_at)} · {countsLabel(b.counts_json)}</p>
+              {b.drive_file_id && <p className="text-xs text-muted mt-1">{b.status === 'drive_verified' ? 'Đã xác minh trên Drive' : 'Chưa xác minh trên Drive'}{!drive?.connected ? ' · Kết nối lại Drive để xóa.' : ''}</p>}
               <div className="flex gap-1.5 mt-2 flex-wrap">
-                <a href={`/api/backup/${b.id}/download`} className="min-h-[36px] px-3 rounded-[10px] bg-hover text-sm inline-flex items-center gap-1.5"><Download size={14} /> Tải xuống</a>
-                <button type="button" onClick={() => { setVerifyFor(b); setVerifyPass(''); setVerifyResult(null); setErr(''); }} className="min-h-[36px] px-3 rounded-[10px] bg-hover text-sm inline-flex items-center gap-1.5"><ShieldCheck size={14} /> Xác minh</button>
-                <button type="button" onClick={() => { setRestoreFor(b); setRestoreFile(null); setRestorePass(''); setErr(''); }} className="min-h-[36px] px-3 rounded-[10px] bg-hover text-sm inline-flex items-center gap-1.5"><RefreshCw size={14} /> Khôi phục</button>
-                <button type="button" onClick={() => setDeleteFor(b)} className="min-h-[36px] px-3 rounded-[10px] bg-dangersoft text-danger text-sm inline-flex items-center gap-1.5"><Trash2 size={14} /> Xóa</button>
+                {b.storage === 'drive' ? (
+                  <p className="text-xs text-muted self-center">Tải tệp .hnbak từ Google Drive để khôi phục.</p>
+                ) : <>
+                  <a href={`/api/backup/${b.id}/download`} className="min-h-[36px] px-3 rounded-[10px] bg-hover text-sm inline-flex items-center gap-1.5"><Download size={14} /> Tải xuống</a>
+                  <button type="button" onClick={() => { setVerifyFor(b); setVerifyPass(''); setVerifyResult(null); setErr(''); }} className="min-h-[36px] px-3 rounded-[10px] bg-hover text-sm inline-flex items-center gap-1.5"><ShieldCheck size={14} /> Xác minh</button>
+                  <button type="button" onClick={() => { setRestoreFor(b); setRestoreFile(null); setRestorePass(''); setErr(''); }} className="min-h-[36px] px-3 rounded-[10px] bg-hover text-sm inline-flex items-center gap-1.5"><RefreshCw size={14} /> Khôi phục</button>
+                </>}
+                <button type="button" disabled={busy || (b.drive_file_id && !drive?.connected)} onClick={() => setDeleteFor(b)} className="min-h-[36px] px-3 rounded-[10px] bg-dangersoft text-danger text-sm inline-flex items-center gap-1.5 disabled:opacity-50"><Trash2 size={14} /> Xóa</button>
               </div>
             </div>
           ))}
@@ -328,7 +350,7 @@ export default function BackupPanel({ open, onClose, toast }: { open: boolean; o
       </Modal>
 
       <ConfirmDialog open={!!deleteFor} title="Xóa bản backup?"
-        body={<>Bản backup “{deleteFor?.file_name}” sẽ bị xóa khỏi server và Drive (nếu có). Không thể hoàn tác. Lưu ý: không thể xóa bản backup cuối cùng còn lại.</>}
+        body={<>Bản backup “{deleteFor?.file_name}” sẽ bị xóa khỏi {deleteFor?.storage === 'drive' ? 'Google Drive' : deleteFor?.drive_file_id ? 'máy chủ và Google Drive' : 'máy chủ'}. Không thể hoàn tác. Không thể xóa bản cuối cùng trên máy chủ.</>}
         confirmLabel="Xóa backup" danger
         onCancel={() => setDeleteFor(null)} onConfirm={doDelete} />
     </>

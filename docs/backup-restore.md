@@ -37,9 +37,18 @@
   failure notices (toast + history). Restore có modal xác nhận cảnh báo
   dữ liệu hiện tại sẽ bị thay thế; restore vào DB tạm, verify xong mới
   swap, thất bại thì giữ nguyên DB cũ.
-- **Retention:** mặc định giữ 7 bản, tối thiểu giữ 3 bản, KHÔNG BAO GIỜ
-  tự xóa hết; chỉ xóa bản cũ nhất vượt retention. Xóa tay từ chối xóa bản
-  cuối cùng còn lại.
+- **Giữ bản sao:** mỗi nơi giữ riêng từ 3 đến 100 bản (mặc định 7).
+  Cả thao tác thủ công và lịch tự động đều dọn bản trên máy chủ sau khi
+  lưu cục bộ. Chỉ dọn Drive sau khi tải lên thành công và đối chiếu được
+  kích thước, SHA-256 của tệp mã hóa với [thông tin tệp trên Drive](https://developers.google.com/workspace/drive/api/reference/rest/v3/files).
+  Bản cũ chưa xác minh không được tính vào số bản an toàn để dọn. Vì vậy
+  Drive có thể tạm giữ nhiều hơn giới hạn. Khi lỗi xóa, mã tệp vẫn được
+  giữ để thử lại sau lần tải lên và xác minh thành công tiếp theo.
+- **Trạng thái:** `lastOk` và `lastError` của `/api/backup/status` chỉ
+  phản ánh lưu cục bộ; `drive.lastOk`, `drive.lastError` phản ánh xác minh
+  tải lên. `retentionError` báo lỗi dọn riêng ở từng nơi. Để khôi phục bản
+  chỉ còn trên Drive, tải tệp về rồi chọn tệp .hnbak trong lịch sử backup.
+  Không thể xóa thủ công bản cuối cùng trên máy chủ.
 - **Google Drive:** interface `StorageProvider` + `LocalProvider` +
   `GoogleDriveProvider` (OAuth2, scope least-privilege `drive.file`,
   thư mục "HomeNotes AI Backups"). Code đầy đủ nhưng CHƯA test với tài
