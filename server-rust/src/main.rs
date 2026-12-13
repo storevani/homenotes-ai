@@ -6,6 +6,7 @@ mod db;
 mod files;
 mod notes;
 mod proxy;
+mod sync;
 mod tasks;
 mod totp;
 
@@ -129,6 +130,7 @@ impl Call {
         {
             return Err(err(403, "csrf"));
         }
+        sync::check_scope(c, self, int(&session["user_id"]))?;
         Ok(Session {
             uid: int(&session["user_id"]),
             sid: int(&session["id"]),
@@ -263,9 +265,12 @@ fn dispatch(db: &mut Database, r: &Call) -> Result {
     }
     let user = r.session(c)?;
     match r.route() {
-        ("GET", "/api/me") => ok(
-            json!({"user":{"id":user.uid,"username":user.row["username"],"email":user.row["email"],"isAdmin":user.admin},"csrfToken":user.row["csrf_token"]}),
-        ),
+        ("GET", "/api/me") => {
+            let mut identity = json!({"id":user.uid,"username":user.row["username"],"email":user.row["email"],"isAdmin":user.admin});
+            sync::identify(c, r, user.uid, &mut identity)?;
+            ok(json!({"user":identity,"csrfToken":user.row["csrf_token"]}))
+        }
+        ("GET", "/api/sync/status" | "/api/sync/notes") => sync::read(c, r, &user),
         ("GET", "/api/tasks") => tasks::list(c, user.uid),
         (
             _,
@@ -371,6 +376,8 @@ fn routes() -> Router<App> {
         .route("/api/2fa/recovery/regenerate", post(api))
         .route("/api/admin/require-2fa", get(api).post(api))
         .route("/api/me", get(api))
+        .route("/api/sync/status", get(api))
+        .route("/api/sync/notes", get(api))
         .route("/api/tasks", get(api))
         .fallback_service(ServeDir::new("dist-client").fallback(get(fallback)))
         .layer(DefaultBodyLimit::max(5 * 1024 * 1024))

@@ -1,19 +1,21 @@
-const CACHE_VERSION = 'homenotes-shell-v6';
-const SHELL_FILES = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png'];
+const CACHE_VERSION = 'homenotes-shell-v7';
+const SHELL_FILES = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png', /* bundled assets */];
 
 async function cacheCurrentShell() {
   const cache = await caches.open(CACHE_VERSION);
   const response = await fetch('/', { cache: 'no-store' });
   if (!response.ok) throw new Error('app shell unavailable');
   const html = await response.clone().text();
-  await cache.put('/', response);
   const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(match => match[1]);
-  await Promise.all([...SHELL_FILES.slice(1), ...assets].map(async url => {
-    try {
-      const asset = await fetch(url, { cache: 'no-store' });
-      if (asset.ok) await cache.put(url, asset);
-    } catch {}
+  // Do not activate a worker with a partial JS shell: the previous worker
+  // may be the only way to open the local archive during a server outage.
+  if (!assets.some(url => url.endsWith('.js'))) throw new Error('app script missing');
+  await Promise.all([...new Set([...SHELL_FILES.slice(1), ...assets])].map(async url => {
+    const asset = await fetch(url, { cache: 'no-store' });
+    if (!asset.ok) throw new Error('shell asset unavailable');
+    await cache.put(url, asset);
   }));
+  await cache.put('/', response);
 }
 
 self.addEventListener('install', event => {
@@ -23,7 +25,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key !== CACHE_VERSION).map(key => caches.delete(key)));
+    await Promise.all(keys.filter(key => key.startsWith('homenotes-shell-') && key !== CACHE_VERSION).map(key => caches.delete(key)));
     await self.clients.claim();
   })());
 });
@@ -37,11 +39,11 @@ self.addEventListener('fetch', event => {
   if (request.mode === 'navigate') {
     event.respondWith((async () => {
       try {
-        const fresh = await fetch(request);
-        if (fresh.ok) (await caches.open(CACHE_VERSION)).put('/', fresh.clone());
-        return fresh;
+        const fresh = await fetch(request, { signal: AbortSignal.timeout(8000) });
+        if (fresh.status < 500) return fresh;
+        return (await caches.match('/', { cacheName: CACHE_VERSION })) || fresh;
       } catch {
-        return (await caches.match('/')) || Response.error();
+        return (await caches.match('/', { cacheName: CACHE_VERSION })) || Response.error();
       }
     })());
     return;

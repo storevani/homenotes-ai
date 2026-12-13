@@ -1,14 +1,17 @@
 import { submitQuickCaptureSafely } from './lib/uxSafety';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
+import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf, setExpectedScope } from './lib/api';
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor, TaskItem, NoteVersion } from './lib/types';
 import { sortNotes } from './lib/types';
 import {
   cacheLocalDraft, cacheOfflineData, cacheOfflineNote, cacheOfflineUser, clearOfflineUser, clearSyncedOfflineCache, countLocalDraftBackups, canReadOfflineDraftQueue,
-  getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, getOfflineUser, persistOfflineDraft, hasDivergentLocalBackup, canFinalizeOfflineDraft,
+  getLocalDraft, getOfflineData, getOfflineDrafts, bindOfflineUser, getOfflineUser, persistOfflineDraft, hasDivergentLocalBackup, canFinalizeOfflineDraft,
   removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, sameDraftContent, type OfflineDraft, type LocalDraftBackup,
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
+import DeviceCopyPanel from './components/DeviceCopyPanel';
+import { clearDeviceCopy, copyInfo, deviceError, deviceNote, recordAcknowledgement, exportCopy, readCopy, recoveryOwner,
+  sameOwner, serverUnavailable, type DeviceOwner } from './lib/deviceCopy';
 import MenuPopover from './components/MenuPopover';
 import { recoveryMatches, canRestoreRecovery } from './lib/recovery';
 import { RequestGate } from './lib/requestGate';
@@ -86,6 +89,26 @@ function ResizeHandle({ onResize }: { onResize: (dx: number) => void }) {
 export default function App() {
   const { theme, setTheme, dark } = useTheme();
   const [user, setUser] = useState<any>(null);
+  const [deviceOpen, setDeviceOpen] = useState(false);
+  const [oldOwner, setOldOwner] = useState<DeviceOwner | null>(null);
+  const activeUser = useRef<DeviceOwner | null>(null);
+  function bindDeviceSession(account: DeviceOwner) {
+    activeUser.current = account;
+    setExpectedScope(account.syncScope, async (note, created) => {
+      if (!sameOwner(account, activeUser.current)) return;
+      try { await recordAcknowledgement(account, note, created); }
+      catch (error) {
+        if (sameOwner(account, activeUser.current)) {
+          toastMsg('Máy chủ đã lưu nhưng bản sao trên thiết bị chưa cập nhật. ' + deviceError(error), 'err');
+        }
+      }
+    });
+  }
+  function startSession(account: DeviceOwner, csrf: string) {
+    bindDeviceSession(account);
+    setOldOwner(null);
+    setUser(account); setCsrf(csrf); cacheOfflineUser(account);
+  }
   const [needsSetup, setNeedsSetup] = useState(false);
   const [authErr, setAuthErr] = useState('');
   const [setupForm, setSetupForm] = useState({ username: '', password: '' });
@@ -347,7 +370,7 @@ export default function App() {
       try { savedId = Number(localStorage.getItem('hn-selected-id')); } catch {}
       const id = sorted.some(n => n.id === savedId) ? savedId : sorted[0].id;
       try {
-        const note = cached ? getOfflineNote(userId, id) : await apiGet('/api/notes/' + id);
+        const note = cached ? await deviceNote(user, id) : await apiGet('/api/notes/' + id);
         if (!current() || !openGate.current.isCurrent(selection) || openingRef.current || selectedIdRef.current || !note) return;
         if (!cached && userId) cacheOfflineNote(userId, note);
         cachedSelectionRef.current = cached ? note.id : null;
@@ -368,7 +391,23 @@ export default function App() {
       void tryAutoOpen(sorted, false);
     } catch (error: any) {
       if (!current()) return;
-      const cached = userId ? getOfflineData<Note[]>(userId, cacheKey) : null;
+      let cached = userId ? getOfflineData<Note[]>(userId, cacheKey) : null;
+      if (user?.syncScope && serverUnavailable(error)) {
+        const archive = await readCopy(user).catch(() => null);
+        if (!current()) return;
+        if (archive) {
+          const drafts = new Map(getOfflineDrafts(userId).map(d => [d.noteId, d]));
+          cached = archive.notes.filter(n =>
+            (!!n.deleted_at === (filter === 'trash')) &&
+            (notebookFilter === null || n.notebook_id === (notebookFilter === 'unfiled' ? null : notebookFilter)) &&
+            (!tagFilter || n.tags.includes(tagFilter)) &&
+            (filter !== 'favorites' || n.is_favorite) && (filter !== 'pinned' || n.is_pinned)
+          ).map(n => {
+            const queued = drafts.get(n.id);
+            return queued ? { ...n, title: queued.title, content: queued.content } : n;
+          });
+        }
+      }
       if (cached) {
         const sorted = sortNotes(cached, filter === 'recent' ? 'updated' : sort);
         loadedListKey.current = listKey;
@@ -376,22 +415,33 @@ export default function App() {
         void tryAutoOpen(sorted, true);
       } else setNotesError('Không tải được ghi chú: ' + (error?.message || 'Lỗi kết nối'));
     } finally { if (current()) setNotesLoading(false); }
-  }, [tagFilter, notebookFilter, filter, sort, userId, listKey]);
+  }, [tagFilter, notebookFilter, filter, sort, userId, listKey, user]);
 
   useEffect(() => {
     const sessionEpoch = sessionEpochRef.current;
     (async () => {
       try {
-        const me = await apiGet('/api/me');
-        if (sessionEpoch !== sessionEpochRef.current) return;
-        setUser(me.user); setCsrf(me.csrfToken); cacheOfflineUser(me.user);
-      } catch {
-        if (sessionEpoch !== sessionEpochRef.current) return;
-        if (!navigator.onLine) {
-          const cachedUser = getOfflineUser();
-          if (cachedUser) { setUser(cachedUser); setSyncPending(getOfflineDrafts(Number(cachedUser.id)).length); return; }
+        const me = await api('/api/me', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+        if (sessionEpoch !== sessionEpochRef.current || activeUser.current) return;
+        startSession(me.user, me.csrfToken);
+      } catch (error) {
+        if (sessionEpoch !== sessionEpochRef.current || activeUser.current) return;
+        const cached = getOfflineUser();
+        const down = serverUnavailable(error);
+        let setup = false;
+        if (!down) {
+          try { setup = (await apiGet('/api/setup-status')).needsSetup; } catch {}
         }
-        try { const s = await apiGet('/api/setup-status'); if (sessionEpoch === sessionEpochRef.current) setNeedsSetup(s.needsSetup); } catch {}
+        if (sessionEpoch !== sessionEpochRef.current || activeUser.current) return;
+        setNeedsSetup(setup);
+        if (!cached || (!down && !setup)) return;
+        const archive = await recoveryOwner(cached).catch(() => null);
+        if (sessionEpoch !== sessionEpochRef.current || activeUser.current) return;
+        if (archive && (setup || !sameOwner(cached, archive))) { setOldOwner(archive); return; }
+        if (down && (!navigator.onLine || archive)) {
+          bindOfflineUser(cached); bindDeviceSession(cached);
+          setUser(cached); setSyncPending(getOfflineDrafts(Number(cached.id)).length);
+        }
       }
     })();
   }, []);
@@ -559,8 +609,8 @@ export default function App() {
     try {
       const me = await apiGet('/api/me');
       if (sessionEpoch !== sessionEpochRef.current) return;
-      if (Number(me.user?.id) !== userId) throw new Error('Tài khoản đã đổi. Không đồng bộ hàng đợi của người dùng khác.');
-      setCsrf(me.csrfToken); setUser(me.user); cacheOfflineUser(me.user);
+      if (!sameOwner(user, me.user)) throw new Error('Tài khoản đã đổi. Không đồng bộ hàng đợi của người dùng khác.');
+      startSession(me.user, me.csrfToken);
       for (const item of pending) {
         if (sessionEpoch !== sessionEpochRef.current) return;
         const editVersion = editVersionRef.current;
@@ -743,13 +793,13 @@ export default function App() {
       const r = await apiPost('/api/login', loginForm);
       if (r.needs2fa) { setLoginChallenge(r.challenge); setLoginStep('2fa'); return; }
       if (r.needsSetup2fa) { setLoginChallenge(r.challenge); setLoginStep('setup2fa'); return; }
-      setUser(r.user); setCsrf(r.csrfToken); cacheOfflineUser(r.user);
+      startSession(r.user, r.csrfToken);
     } catch (err: any) { setAuthErr(err.message); }
     finally { setAuthBusy(false); }
   }
   async function doLogin2fa(e: React.FormEvent) {
     e.preventDefault(); setAuthErr(''); setAuthBusy(true);
-    try { const r = await apiPost('/api/login/2fa', { challenge: loginChallenge, code: loginCode }); setUser(r.user); setCsrf(r.csrfToken); cacheOfflineUser(r.user); setLoginStep('password'); setLoginCode(''); }
+    try { const r = await apiPost('/api/login/2fa', { challenge: loginChallenge, code: loginCode }); startSession(r.user, r.csrfToken); setLoginStep('password'); setLoginCode(''); }
     catch (err: any) { setAuthErr(err.message); }
     finally { setAuthBusy(false); }
   }
@@ -778,7 +828,7 @@ export default function App() {
       const r = await api('/api/2fa/setup/verify', { method: 'POST', headers, body: JSON.stringify({ code: setupCode }) });
       setRecoveryCodes(r.recoveryCodes); setSetupData(null); setSetupCode('');
       if (r.user) {
-        setUser(r.user); setCsrf(r.csrfToken); cacheOfflineUser(r.user); setLoginStep('password'); setLoginChallenge('');
+        startSession(r.user, r.csrfToken); setLoginStep('password'); setLoginChallenge('');
         // The login screen unmounts once the user is set, so the fresh
         // recovery codes would never be seen — open Security to show them.
         setSecurityOpen(true);
@@ -815,7 +865,17 @@ export default function App() {
     setPaletteOpen(false); setTemplatesOpen(false); setTaskCenterOpen(false);
     setQuickCaptureOpen(false); setRenameNb(null);
     noteRevisions.current.clear();
+    activeUser.current = null;
+    setExpectedScope(); setCsrf(''); setOldOwner(null); setDeviceOpen(false);
     setUser(null);
+  }
+  async function clearDeviceSession() {
+    clearOfflineUser();
+    const account = user;
+    if (userId) clearSyncedOfflineCache(userId);
+    clearSessionUi();
+    try { await clearDeviceCopy(account); }
+    catch { toastMsg('Không thể xác nhận đã xóa bản sao trên thiết bị. Kiểm tra dữ liệu trang web trước khi rời máy.', 'err'); }
   }
   async function doLogout() {
     if (!(await flushPendingSave())) return;
@@ -825,12 +885,16 @@ export default function App() {
       toastMsg('Không thể xác minh các bản nháp trên thiết bị. Đã hủy đăng xuất để tránh mất dữ liệu.', 'err');
       return;
     }
-    if ((pending > 0 || backups > 0) && !window.confirm('Còn ' + pending + ' bản nháp chờ đồng bộ và ' + Math.max(0, backups) + ' bản sao dự phòng. Đăng xuất sẽ giữ chúng trên thiết bị này. Tiếp tục?')) return;
+    const hasCopy = user.syncScope && await copyInfo(user).then(Boolean).catch(() => false);
+    const notice = [
+      hasCopy ? 'Đăng xuất sẽ xóa bản sao ghi chú trên thiết bị. Chọn Hủy để xuất JSON trước.' : '',
+      pending || backups ? 'Vẫn giữ ' + pending + ' bản nháp chờ đồng bộ và ' + backups + ' bản sao dự phòng trên thiết bị này.' : '',
+    ].filter(Boolean).join(' ');
+    if (notice && !window.confirm(notice + ' Tiếp tục đăng xuất?')) return;
     // Invalidate in-flight responses before revoking the session.
     sessionEpochRef.current++;
     try { await apiPost('/api/logout', {}); } catch {}
-    if (userId) clearSyncedOfflineCache(userId);
-    clearOfflineUser(); clearSessionUi();
+    await clearDeviceSession();
   }
   // Resolve only the exact queued mutation the user saw. A newer backup,
   // a changed queue or an active edit must never be dismissed by a stale click.
@@ -994,14 +1058,21 @@ export default function App() {
       }
       if (!(await flushPendingSave()) || !current()) return;
       const origin = scope(), version = editVersionRef.current;
-      const n = online ? await apiGet(`/api/notes/${id}`) : getOfflineNote(userId, id);
+      let fromDevice = !online;
+      let n: Note | null;
+      try { n = fromDevice ? await deviceNote(user, id) : await apiGet(`/api/notes/${id}`); }
+      catch (error) {
+        if (!serverUnavailable(error)) throw error;
+        fromDevice = true;
+        n = await deviceNote(user, id);
+      }
       if (!current()) return;
       if (!scopeCurrent(origin) || editVersionRef.current !== version) {
         toastMsg('Ghi chú vừa thay đổi. Hãy thử mở lại để không mất nội dung.', 'err'); return;
       }
       if (!n) throw new Error('Ghi chú chưa có trên thiết bị. Hãy mở một lần khi có mạng.');
-      if (online && userId) cacheOfflineNote(userId, n);
-      cachedSelectionRef.current = online ? null : n.id;
+      if (!fromDevice && userId) cacheOfflineNote(userId, n);
+      cachedSelectionRef.current = fromDevice ? n.id : null;
       showNote(n);
       const query = searchQuery.trim();
       setSearchTarget(query ? { noteId: id, query, nonce: Date.now() } : null);
@@ -1282,6 +1353,11 @@ export default function App() {
   if (!user) {
     return (
       <>
+        {oldOwner && <button type="button" className="fixed top-3 right-3 z-50 rounded-xl bg-accent px-4 py-3 text-sm text-white" onClick={async () => {
+          if (!window.confirm('Máy chủ đã thay đổi hoặc không phản hồi. Xuất bản sao cũ chỉ trên thiết bị riêng này?')) return;
+          try { await exportCopy(oldOwner, undefined, () => !activeUser.current); }
+          catch (e) { toastMsg(deviceError(e), 'err'); }
+        }}>Xuất bản sao cũ</button>}
         <LoginView needsSetup={needsSetup} loginStep={loginStep} setLoginStep={setLoginStep}
           setupForm={setupForm} setSetupForm={setSetupForm} loginForm={loginForm} setLoginForm={setLoginForm}
           loginCode={loginCode} setLoginCode={setLoginCode} setupData={setupData} setupCode={setupCode} setSetupCode={setSetupCode}
@@ -1295,6 +1371,9 @@ export default function App() {
 
   return (
     <div ref={workspaceRef} className="hn-workspace flex flex-col bg-bg text-ink overflow-hidden">
+      <DeviceCopyPanel key={user.syncScope || userId} user={user} open={deviceOpen} close={() => setDeviceOpen(false)}
+        edit={dirty && selected ? { noteId: selected.id, baseRevision: selected.revision, ...draft } : undefined}
+        openNote={id => { void selectNoteById(id); }} />
       <header className="hn-app-header relative shrink-0 flex items-center gap-1.5 border-b border-line bg-surface">
         <button type="button" className={`${focusMode ? 'hidden' : 'xl:hidden inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarOpen(true)} aria-label="Mở menu" aria-haspopup="dialog" aria-expanded={sidebarOpen}><Menu size={20} /></button>
         <button type="button" className={`${focusMode ? 'hidden' : 'hidden xl:inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'}><PanelLeft size={18} /></button>
@@ -1323,6 +1402,7 @@ export default function App() {
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setThemePickerOpen(true); }}>
                 <Palette size={17} /> Chọn giao diện
               </button>
+              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setDeviceOpen(true); }}>Bản sao trên thiết bị</button>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); void openSecurity(); }}>Bảo mật &amp; 2FA</button>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm text-danger hover:bg-hover" onClick={() => { setAppMenuOpen(false); void doLogout(); }}><LogOut size={16} /> Đăng xuất</button>
             </MenuPopover>
@@ -1564,15 +1644,15 @@ export default function App() {
         onCancel={() => setConfirm(null)}
         onConfirm={async () => { if (!confirm || confirm.type !== 'delete-notebook') return; await apiDel(`/api/notebooks/${confirm.nb.id}`); setConfirm(null); if (notebookFilter === confirm.nb.id) setNotebookFilter(null); loadAll(); loadNotes(); toastMsg('Đã xóa notebook'); }} />
       <ConfirmDialog open={confirm?.type === 'disable-2fa'} title="Tắt 2FA?"
-        body="Tắt 2FA sẽ xóa secret và recovery codes, đồng thời đăng xuất tất cả thiết bị (kể cả thiết bị này). Bạn sẽ phải đăng nhập lại."
+        body="Tắt 2FA sẽ xóa secret và recovery codes, đăng xuất tất cả thiết bị và xóa bản sao trên thiết bị này. Hãy hủy để xuất JSON trước. Bạn sẽ phải đăng nhập lại."
         confirmLabel="Tắt 2FA" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { setConfirm(null); setSecErr(''); try { if (!(await flushPendingSave())) return; const r = await apiPost('/api/2fa/disable', disableForm); if (r.loggedOut) { if (userId) clearSyncedOfflineCache(userId); clearOfflineUser(); clearSessionUi(); setSecurityOpen(false); toastMsg('Đã tắt 2FA, hãy đăng nhập lại.'); } } catch (err: any) { setSecErr(err.message); } }} />
+        onConfirm={async () => { setConfirm(null); setSecErr(''); try { if (!(await flushPendingSave())) return; const r = await apiPost('/api/2fa/disable', disableForm); if (r.loggedOut) { await clearDeviceSession(); setSecurityOpen(false); toastMsg('Đã tắt 2FA, hãy đăng nhập lại.'); } } catch (err: any) { setSecErr(err.message); } }} />
       <ConfirmDialog open={confirm?.type === 'logout-all'} title="Đăng xuất tất cả thiết bị?"
-        body="Tất cả phiên đăng nhập, kể cả phiên hiện tại, sẽ bị thu hồi. Bạn sẽ phải đăng nhập lại."
+        body="Tất cả phiên sẽ bị thu hồi. Bản sao trên thiết bị này sẽ bị xóa, nháp chờ gửi vẫn được giữ. Hãy hủy để xuất JSON trước."
         confirmLabel="Đăng xuất tất cả" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { setConfirm(null); try { if (!(await flushPendingSave())) return; await apiPost('/api/logout-all', {}); if (userId) clearSyncedOfflineCache(userId); clearOfflineUser(); clearSessionUi(); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }} />
+        onConfirm={async () => { setConfirm(null); try { if (!(await flushPendingSave())) return; await apiPost('/api/logout-all', {}); await clearDeviceSession(); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }} />
 
       <Modal open={!!renameNb} onClose={() => setRenameNb(null)} title="Đổi tên notebook">
         <input className={inputCls} value={renameNb?.title ?? ''} onChange={e => renameNb && setRenameNb({ ...renameNb, title: e.target.value })}

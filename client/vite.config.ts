@@ -1,8 +1,21 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: 'homenotes-offline-shell',
+    apply: 'build',
+    // A never-opened editor can request lazy dialogs while the backend is
+    // down. Cache their hashed chunks too, without executing them on startup.
+    generateBundle(_, bundle) {
+      const paths = Object.keys(bundle).filter(name => /\.(?:js|css)$/.test(name))
+        .sort().map(name => JSON.stringify('/' + name));
+      const source = readFileSync(new URL('./public/sw.js', import.meta.url), 'utf8')
+        .replace('/* bundled assets */', paths.join(', '));
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source });
+    },
+  }],
   root: 'client',
   build: {
     outDir: '../dist-client',
