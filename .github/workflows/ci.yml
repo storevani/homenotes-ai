@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, chore/phase1-ci-isolated-tests, fix/ux1-safe-writing-flows, feat/ux3-scroll-sync-responsive, fix/ux7-editor-integrity]
+    branches: [main, migration/rust-backend, chore/phase1-ci-isolated-tests, fix/ux1-safe-writing-flows, feat/ux3-scroll-sync-responsive, fix/ux7-editor-integrity]
   push:
     branches: [main]
 

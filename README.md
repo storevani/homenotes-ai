@@ -5,6 +5,7 @@ Monolith đơn giản, ít tài nguyên: React + TypeScript + Vite + Tailwind (f
 Express + TypeScript + SQLite (node:sqlite) + FTS5 (backend), Docker Compose.
 
 > [Backend Rust thử nghiệm, kiểm thử và rollback](server-rust/README.md). Node vẫn là mặc định.
+> [Lưu ghi chú trên từng thiết bị, đọc khi máy chủ tắt và khôi phục Markdown](docs/DEVICE-SYNC.md).
 
 ## Trạng thái — v0.8.6 hardening — 2026-11-09
 - ✅ Phase A: kiến trúc, schema, API, docs nền tảng.

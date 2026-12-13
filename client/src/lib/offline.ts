@@ -42,12 +42,53 @@ function writeJson(key: string, value: unknown): boolean {
   } catch { return false; }
 }
 
+// Keep the old namespace for its first account. A different installation can
+// reuse the same numeric ID; never replay the first account's pending writes
+// into the replacement or delete them when the new account logs out.
+const namespaces = new Map<number, string>();
 function scoped(userId: number, name: string): string {
-  return 'hn-offline-' + userId + '-' + name;
+  return (namespaces.get(userId) || 'hn-offline-' + userId + '-') + name;
 }
-
+function hasUnboundData(userId: number) {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith('hn-offline-' + userId + '-') || k?.startsWith('hn-draft-')) return true;
+    }
+    return false;
+  } catch { return true; }
+}
+export function hasUnverifiedDrafts(userId: number) {
+  const prefix = 'hn-offline-' + userId + '-';
+  if (readJson<string>('hn-device-owner-' + userId) !== 'legacy') return false;
+  try {
+    const old = readQueueForWrite(userId, prefix + 'sync-queue');
+    if (!old || Object.keys(old).length) return true;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(prefix + 'draft-') || k?.startsWith('hn-draft-')) return true;
+    }
+    return false;
+  } catch { return true; }
+}
+export function bindOfflineUser(user: { id: number; username: string; syncScope?: string }) {
+  const key = 'hn-device-owner-' + user.id;
+  let bound = readJson<string>(key);
+  const identity = user.syncScope || 'legacy';
+  if (!bound && user.syncScope) {
+    // Older queues have no trustworthy server identity. Reserve their keys
+    // for the previous installation; never auto-adopt them on first sign-in.
+    const first = hasUnboundData(user.id) ? 'legacy' : identity;
+    if (writeJson(key, first)) bound = first;
+  }
+  const useOriginal = bound ? bound === identity : !user.syncScope;
+  if (useOriginal) namespaces.delete(user.id);
+  else namespaces.set(user.id, 'hn-scoped-' + user.id + '-' + identity + '-');
+}
 export function cacheOfflineUser(user: any): void {
-  if (user?.id) writeJson(USER_KEY, user);
+  if (!user?.id) return;
+  bindOfflineUser(user);
+  writeJson(USER_KEY, { id: user.id, username: user.username, syncScope: user.syncScope });
 }
 
 export function getOfflineUser(): any | null {
@@ -110,9 +151,9 @@ export function getOfflineNote(userId: number, noteId: number): Note | null {
   } : cached;
 }
 
-function readQueueForWrite(userId: number): Record<string, OfflineDraft> | null {
+function readQueueForWrite(userId: number, key = queueKey(userId)): Record<string, OfflineDraft> | null {
   try {
-    const raw = localStorage.getItem(queueKey(userId));
+    const raw = localStorage.getItem(key);
     if (raw === null) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
@@ -135,6 +176,7 @@ export function cacheLocalDraft(userId: number, noteId: number, draft: LocalDraf
 export function getLocalDraft(userId: number, noteId: number): LocalDraftBackup | null {
   const current = readJson<LocalDraftBackup>(localDraftKey(userId, noteId));
   if (current) return current;
+  if (namespaces.has(userId)) return null;
   const legacyKey = 'hn-draft-' + noteId;
   const legacy = readJson<LocalDraftBackup>(legacyKey);
   if (legacy) {
@@ -252,4 +294,48 @@ export function removeOfflineDraft(userId: number, noteId: number): boolean {
   if (!drafts) return false;
   delete drafts[String(noteId)];
   return writeJson(key, drafts);
+}
+
+// Export is read-only. Do not migrate legacy drafts or mutate a recovery copy
+// when the user only asks to download the archive.
+export function readDraftArchive(userId: number, scope: string | undefined, versions: [number, number][]) {
+  const binding = readJson<string>('hn-device-owner-' + userId);
+  const prefix = scope ? binding === scope ? 'hn-offline-' + userId + '-' : 'hn-scoped-' + userId + '-' + scope + '-' : scoped(userId, '');
+  const drafts: OfflineDraft[] = [];
+  const backups: (LocalDraftBackup & { noteId: number; cachedRevision?: number })[] = [];
+  const committed = new Map(versions);
+  const queue = readQueueForWrite(userId, prefix + 'sync-queue');
+  let incomplete = queue === null;
+  const valid = (value: LocalDraftBackup | OfflineDraft | null) => value && typeof value.title === 'string' &&
+    typeof value.tags === 'string' && typeof value.content === 'string';
+  for (const d of Object.values(queue ?? {})) {
+    if (!valid(d) || !Number.isSafeInteger(d.noteId)) { incomplete = true; continue; }
+    const { noteId, title, content, tags, queuedAt, baseRevision } = d;
+    drafts.push({ noteId, title, content, tags, queuedAt, baseRevision });
+  }
+  try {
+    const backupPrefix = prefix + 'draft-';
+    const recentPrefix = prefix + 'note-';
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      // The server can disappear just after acknowledging an edit, before
+      // the next verified pull. Keep that newer cache as a separate backup.
+      if (key?.startsWith(recentPrefix)) {
+        const recent = readJson<Note>(key);
+        if (recent && key === recentPrefix + recent.id && Number.isSafeInteger(recent.revision) &&
+            recent.revision > (committed.get(recent.id) ?? Infinity) &&
+            typeof recent.title === 'string' && typeof recent.content === 'string' && Array.isArray(recent.tags)) {
+          backups.push({ noteId: recent.id, title: recent.title, content: recent.content,
+            tags: recent.tags.join(', '), savedAt: Date.parse(recent.updated_at) || 0, cachedRevision: recent.revision });
+        }
+      }
+      if (!key?.startsWith(backupPrefix)) continue;
+      const noteId = Number(key.slice(backupPrefix.length));
+      const item = readJson<LocalDraftBackup>(key);
+      if (!item || !valid(item) || !Number.isSafeInteger(noteId)) { incomplete = true; continue; }
+      const { title, content, tags, savedAt } = item;
+      backups.push({ noteId, title, content, tags, savedAt });
+    }
+  } catch { incomplete = true; }
+  return { drafts, backups, incomplete };
 }

@@ -1,7 +1,8 @@
 # Backend Rust (chạy thử độc lập)
 
 Nhánh này chuyển API của bản 1.0.0 ở `ba19e5b` sang Axum, Tokio và
-SQLite có FTS5. React, PWA và hợp đồng API trên `main` không đổi.
+SQLite có FTS5. Giữ API cũ; bổ sung [bản sao ghi chú trên thiết bị](../docs/DEVICE-SYNC.md)
+qua React/PWA và hai API đồng bộ của Rust.
 `npm start`, `Dockerfile` và Compose mặc định vẫn dùng Node. Không có
 proxy sang Node trong tiến trình Rust. Node 24 dùng để build frontend,
 chạy test đối chiếu và chạy công cụ khôi phục ngoại tuyến hiện có.
@@ -45,6 +46,7 @@ npm run test:phase-c
 npm run test:pwa-offline
 npm run test:browser
 node scripts/test-rust-interop.mjs
+node scripts/test-device-sync-browser.mjs
 ```
 
 Các lệnh trên tự khởi tạo dữ liệu giả và máy chủ cục bộ riêng. Không đặt

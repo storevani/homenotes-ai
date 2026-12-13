@@ -1,7 +1,7 @@
 name: Rust backend parity
 on:
   pull_request:
-    branches: [main]
+    branches: [main, migration/rust-backend]
     paths:
       - 'server-rust/**'
       - 'server/src/**'
@@ -62,6 +62,7 @@ jobs:
           npx --no-install playwright install --with-deps chromium
           npm run test:pwa-offline
           npm run test:browser
+          node scripts/test-device-sync-browser.mjs
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -91,5 +92,6 @@ jobs:
         run: |
           npm ci
           npm run build:server
+          set -o pipefail
           node scripts/bench-rust.mjs | tee "$RUNNER_TEMP/bench.txt"
           cat "$RUNNER_TEMP/bench.txt" >> "$GITHUB_STEP_SUMMARY"
