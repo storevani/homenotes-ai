@@ -5,6 +5,12 @@ cd "$(dirname "$0")/.."
 
 ROOT="$(mktemp -d -t hn-phase-c.XXXXXXXX)"
 SRV_PID=""
+unset DB_PATH
+case "${HOMENOTES_TEST_BACKEND:-node}" in
+  node) server=(node dist-server/src/index.js) ;;
+  rust) server=(server-rust/target/debug/homenotes-server) ;;
+  *) echo "Unknown HOMENOTES_TEST_BACKEND" >&2; exit 2 ;;
+esac
 export NODE_ENV=test
 export HOMENOTES_TEST_NONCE="$(node -e "process.stdout.write(require('node:crypto').randomBytes(24).toString('hex'))")"
 export HOMENOTES_TEST_RUN_ROOT="$ROOT"
@@ -44,7 +50,7 @@ start_server() {
   PORT="$(free_port)"
   export PORT
   export BASE="http://127.0.0.1:$PORT"
-  DATA_DIR="$data_dir" node dist-server/src/index.js &
+  DATA_DIR="$data_dir" "${server[@]}" &
   SRV_PID=$!
   local headers=""
   local ready=0

@@ -74,7 +74,11 @@ const testMobile=async (engine, device, label, tablet=false)=>{
     await listNote(label).tap();
     await title.waitFor();
     assert.match(await source.innerText(),/Giữ nội dung/);
+    // showNote focuses the compact editor on the next animation frame.
+    // Confirm that handoff before moving keyboard focus to the drawer opener.
+    await page.waitForFunction(()=>document.activeElement?.matches('.hn-editor-pane'));
     await menu.focus();
+    assert.ok(await menu.evaluate(element=>element===document.activeElement));
     await page.keyboard.press('Enter');
     const drawer=page.getByRole('dialog',{name:'Điều hướng ghi chú'});
     const close=drawer.getByRole('button',{name:'Đóng menu'});

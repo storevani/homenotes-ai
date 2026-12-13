@@ -4,8 +4,8 @@
 //   BASE=http://127.0.0.1:3101 node scripts/test-phase-c.mjs
 // The migration section starts its own server on PORT+1 with a DB built
 // from the REAL Phase B migration SQL (git show <phase-b>:server/src/db.ts).
-import { spawn, execFileSync } from 'node:child_process';
-import { assertLoopbackTestUrl, requireIsolatedTestTarget, stopTestChild } from './test-isolation.mjs';
+import { execFileSync } from 'node:child_process';
+import { assertLoopbackTestUrl, requireIsolatedTestTarget, stopTestChild, spawnTestServer } from './test-isolation.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -326,7 +326,7 @@ console.log('--- Flow C: migration from Phase B DB ---');
   const port2 = String(process.env.HOMENOTES_TEST_MIG_PORT || '');
   const base2 = assertLoopbackTestUrl('http://127.0.0.1:' + port2);
   if (!/^\d+$/.test(port2) || port2 === new URL(BASE).port) throw new Error('Invalid migration test port');
-  const child = spawn('node', ['dist-server/src/index.js'], {
+  const child = spawnTestServer({
     cwd: WORKSPACE, env: { ...process.env, NODE_ENV: 'test', HOMENOTES_TEST_NONCE: NONCE, DATA_DIR: migDir, PORT: port2, HOST: '127.0.0.1' }, stdio: 'ignore',
   });
   try {

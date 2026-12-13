@@ -1,0 +1,95 @@
+name: Rust backend parity
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'server-rust/**'
+      - 'server/src/**'
+      - 'scripts/**'
+      - 'client/**'
+      - 'Dockerfile.rust'
+      - 'docker-compose.rust.yml'
+      - '.github/workflows/rust.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-parity-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      HOMENOTES_TEST_BACKEND: rust
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Build the existing frontend and Node compatibility target
+        run: |
+          npm ci
+          npm run build
+      - name: Build and test Rust
+        working-directory: server-rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+          cargo fmt --check
+          cargo build --locked
+          cargo test --locked
+      - name: Isolated HTTP, data and rollback tests
+        run: |
+          node scripts/test-isolation-guards.mjs
+          npm run test:smoke
+          npm run test:hardening
+          npm run test:features
+          npm run test:ownership
+          npm run test:totp-encryption
+          npm run test:backup-portability
+          npm run test:phase-c
+          node scripts/test-rust-interop.mjs
+      - name: Browser and PWA
+        run: |
+          npx --no-install playwright install --with-deps chromium
+          npm run test:pwa-offline
+          npm run test:browser
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build opt-in runtime and check fresh startup
+        run: |
+          docker compose -f docker-compose.rust.yml config --quiet
+          docker build --file Dockerfile.rust --tag homenotes-rust:test .
+          id=$(docker run --rm -d -p 127.0.0.1::3000 homenotes-rust:test)
+          trap 'docker stop "$id" >/dev/null || true' EXIT
+          origin="http://$(docker port "$id" 3000/tcp)"
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$origin/api/health" | jq -e '.ok == true and .db == "sqlite"'
+          curl -fsS "$origin/api/setup-status" | jq -e '.needsSetup == true'
+          curl -fsS "$origin/" | grep -q 'id="root"'
+          test "$(docker exec "$id" id -u)" != 0
+          ! docker exec "$id" sh -c 'command -v node'
+          mkdir -p server-rust/target/release
+          docker cp "$id:/usr/local/bin/homenotes-server" server-rust/target/release/
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Compare Node with the release binary on identical synthetic data
+        run: |
+          npm ci
+          npm run build:server
+          node scripts/bench-rust.mjs | tee "$RUNNER_TEMP/bench.txt"
+          cat "$RUNNER_TEMP/bench.txt" >> "$GITHUB_STEP_SUMMARY"

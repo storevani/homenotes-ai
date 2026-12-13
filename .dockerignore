@@ -14,3 +14,5 @@ data
 *.hnbak
 *.log
 docs/TEST-REPORT*.md
+
+server-rust/target

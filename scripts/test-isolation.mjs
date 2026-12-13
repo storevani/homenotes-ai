@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 // Safety guard for tests that mutate API state. Never send test writes to an
 // existing server, even when that server is bound to localhost.
 import { createServer } from 'node:net';
@@ -62,4 +63,16 @@ export async function requireIsolatedTestTarget(base, { requireEmpty = true } = 
     throw new Error('Refusing writes: the test database is not empty');
   }
   return origin;
+}
+
+// Both backends use the same nonce and empty-database checks. Never inherit
+// an explicit DB_PATH: the disposable DATA_DIR alone selects this test DB.
+export function spawnTestServer(options) {
+  const { DB_PATH, ...env } = options.env;
+  const backend = process.env.HOMENOTES_TEST_BACKEND || 'node';
+  if (backend === 'rust') {
+    return spawn('server-rust/target/debug/homenotes-server', [], { ...options, env });
+  }
+  if (backend !== 'node') throw new Error('Unknown HOMENOTES_TEST_BACKEND');
+  return spawn(process.execPath, ['dist-server/src/index.js'], { ...options, env });
 }

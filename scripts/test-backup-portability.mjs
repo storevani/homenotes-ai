@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { acquireFreeLoopbackPort, stopTestChild } from './test-isolation.mjs';
+import { acquireFreeLoopbackPort, stopTestChild, spawnTestServer } from './test-isolation.mjs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Secret, TOTP } from 'otpauth';
@@ -25,7 +25,7 @@ let serverLog = '';
 
 async function start(dataDir, key) {
   serverLog = '';
-  server = spawn('node', ['dist-server/src/index.js'], {
+  server = spawnTestServer({
     env: { ...process.env, NODE_ENV: 'test', HOMENOTES_TEST_NONCE: nonce, COOKIE_SECURE: '0', TRUST_PROXY: '', DATA_DIR: dataDir, HOMENOTES_SERVER_KEY: key, PORT: String(port), HOST: '127.0.0.1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
