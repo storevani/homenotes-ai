@@ -63,6 +63,7 @@ fn session(c: &Connection, r: &Call, u: &Value, mut body: Value) -> Result {
         r.get::<_, bool>(0)
     })?;
     body["user"] = json!({"id":uid,"username":u["username"],"isAdmin":admin});
+    sync::identify(c, r, uid, &mut body["user"])?;
     body["csrfToken"] = Value::from(csrf);
     cookie(send(200, body), &token)
 }
