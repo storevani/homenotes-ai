@@ -6,12 +6,13 @@ import { fmtRelative, plainPreview } from '../lib/types';
 import { SkeletonList, EmptyState } from './ui';
 import { PageIcon } from './PageIcon';
 
-export default function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse }: {
+export default function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, loadingMore, onLoadMore, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse }: {
   notes: Note[]; loading: boolean; error: string; cached: boolean; onRetry: () => void; selectedId: number | null; onSelect: (n: Note) => void; filterLabel: string;
   notebooks: Notebook[]; notebookFilter: number | 'unfiled' | null; onSelectNotebook: (id: number | 'unfiled' | null) => void;
   sort: 'updated' | 'created' | 'title'; setSort: (s: 'updated' | 'created' | 'title') => void;
   onCreateNote: () => void; onTogglePin: (n: Note) => void; onToggleFav: (n: Note) => void; onTrash: (n: Note) => void;
   width: number; onCollapse: () => void;
+  loadingMore: boolean; onLoadMore?: () => void;
 }) {
   const [menuNote, setMenuNote] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
@@ -88,6 +89,12 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
             </article>
           );
         })}
+        {onLoadMore && (
+          <button type="button" onClick={onLoadMore} disabled={loadingMore}
+            className="w-full min-h-[44px] mb-3 rounded-xl border border-line text-sm font-medium text-accentink hover:bg-hover disabled:opacity-60">
+            {loadingMore ? 'Đang tải…' : 'Tải thêm ghi chú'}
+          </button>
+        )}
       </div>
     </section>
   );

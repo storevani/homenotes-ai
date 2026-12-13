@@ -33,6 +33,19 @@ DATA_DIR=./data PORT=3000 node dist-server/src/index.js
 ```
 Dev frontend riêng: `npm run dev:server` (tsx) + Vite dev server port 5173 (proxy /api).
 
+## Phân trang danh sách ghi chú
+
+Ở cuối danh sách, bấm **Tải thêm ghi chú** để xem trang kế tiếp. Bộ lọc
+thẻ áp dụng trên toàn bộ kết quả trước khi phân trang. Thứ tự hiển thị
+được áp dụng cho các trang đã tải; bản lưu ngoại tuyến của danh sách
+chỉ giữ trang đầu.
+
+`GET /api/notes` vẫn trả về mảng JSON. Mỗi trang tối đa 200 ghi chú,
+hoặc 100 nếu có truy vấn tìm kiếm `q`. Có thể yêu cầu ít hơn bằng `limit`.
+Nếu có header `X-Next-Cursor`, truyền giá trị này trong tham số `cursor`
+của lần gọi tiếp theo và giữ nguyên các bộ lọc. Không có header này nghĩa
+là đã hết kết quả. Sau khi sửa dữ liệu, tải lại từ trang đầu để cập nhật.
+
 ## Import thư mục Joplin
 
 Trong sidebar chọn **Công cụ → Import thư mục Joplin**, sau đó chọn thư mục export

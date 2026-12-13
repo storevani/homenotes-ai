@@ -1,6 +1,6 @@
 import { submitQuickCaptureSafely } from './lib/uxSafety';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf } from './lib/api';
+import { ApiError, api, apiGet, apiPost, apiPut, apiDel, getNotesPage, setCsrf } from './lib/api';
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor, TaskItem, NoteVersion } from './lib/types';
 import { sortNotes } from './lib/types';
 import {
@@ -113,6 +113,8 @@ export default function App() {
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' }>({ msg: '', kind: 'ok' });
   const [notesLoading, setNotesLoading] = useState(true);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [notesError, setNotesError] = useState('');
   const [notesCached, setNotesCached] = useState(false);
   const [openingNote, setOpeningNote] = useState<number | null>(null);
@@ -326,7 +328,7 @@ export default function App() {
     return chain;
   }, [selected, treeNotes]);
 
-  const loadNotes = useCallback(async () => {
+  const loadNotes = useCallback(async (cursor?: string) => {
     // A response for an earlier filter/account cannot update the visible list.
     if (listKeyRef.current !== listKey) return;
     const request = listGate.current.begin();
@@ -338,6 +340,9 @@ export default function App() {
     else if (notebookFilter !== null) params.set('notebook_id', String(notebookFilter));
     if (filter && filter !== 'recent') params.set('filter', filter);
     const cacheKey = 'notes-' + (params.toString() || 'all');
+    if (cursor) params.set('cursor', cursor);
+    else setNextCursor(null);
+    setLoadingMore(!!cursor);
     if (loadedListKey.current !== listKey) { setNotesLoading(true); setNotes([]); }
     setNotesError(''); setNotesCached(false);
     const tryAutoOpen = async (sorted: Note[], cached: boolean) => {
@@ -359,15 +364,30 @@ export default function App() {
       }
     };
     try {
-      const data = await apiGet('/api/notes?' + params.toString());
+      const { notes: data, nextCursor } = await getNotesPage(params);
       if (!current()) return;
-      const sorted = sortNotes(data, filter === 'recent' ? 'updated' : sort);
+      setNextCursor(nextCursor);
+      const order = filter === 'recent' ? 'updated' : sort;
+      if (cursor) {
+        // Keep the offline cache bounded to page one. An edit between
+        // requests may move a note across the cursor; never show it twice.
+        setNotes(previous => {
+          const ids = new Set(previous.map(n => n.id));
+          return sortNotes([...previous, ...data.filter(n => !ids.has(n.id))], order);
+        });
+        return;
+      }
+      const sorted = sortNotes(data, order);
       loadedListKey.current = listKey;
       setNotes(sorted);
       if (userId) cacheOfflineData(userId, cacheKey, sorted);
       void tryAutoOpen(sorted, false);
     } catch (error: any) {
       if (!current()) return;
+      if (cursor) {
+        toastMsg('Không tải được thêm ghi chú. Hãy thử lại.', 'err');
+        return;
+      }
       const cached = userId ? getOfflineData<Note[]>(userId, cacheKey) : null;
       if (cached) {
         const sorted = sortNotes(cached, filter === 'recent' ? 'updated' : sort);
@@ -375,8 +395,8 @@ export default function App() {
         setNotes(sorted); setNotesCached(true);
         void tryAutoOpen(sorted, true);
       } else setNotesError('Không tải được ghi chú: ' + (error?.message || 'Lỗi kết nối'));
-    } finally { if (current()) setNotesLoading(false); }
-  }, [tagFilter, notebookFilter, filter, sort, userId, listKey]);
+    } finally { if (current()) { setNotesLoading(false); setLoadingMore(false); } }
+  }, [tagFilter, notebookFilter, filter, sort, userId, listKey, toastMsg]);
 
   useEffect(() => {
     const sessionEpoch = sessionEpochRef.current;
@@ -795,6 +815,7 @@ export default function App() {
     listGate.current.invalidate(); openGate.current.invalidate(); metaGate.current.invalidate();
     openingRef.current = false; loadedListKey.current = ''; cachedSelectionRef.current = null;
     setNotesError(''); setNotesCached(false); setNotesLoading(true);
+    setNextCursor(null); setLoadingMore(false);
     setOpeningNote(null); setOpenError(null); setMetaLoading(false); setMetaError('');
     saveSeq.current++;
     editVersionRef.current++;
@@ -1375,6 +1396,7 @@ export default function App() {
             <div className={`${selected && !listRequested ? 'hidden' : 'contents'} ${noteListCollapsed ? 'lg:hidden' : 'lg:contents'}`}>
               <NoteList notes={notes} notebooks={notebooks} notebookFilter={notebookFilter}
                 onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); }}
+                loadingMore={loadingMore} onLoadMore={nextCursor && loadedListKey.current === listKey ? () => void loadNotes(nextCursor) : undefined}
                 loading={notesLoading || (loadedListKey.current !== listKey && !notesError)} error={notesError} cached={notesCached} onRetry={() => void loadNotes()} selectedId={selected?.id ?? null} width={noteListWidth}
                 onSelect={n => { selectNoteById(n.id); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
                 onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
