@@ -118,6 +118,19 @@ pub fn prefix(q: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+// Put the FTS cursor on the outside of the join. With SQLite 3.50 the
+// ordinary inner join can instead walk idx_notes_user_live_updated and
+// start a fresh FTS query for each candidate. Keep the rowid equality,
+// owner/trash constraints and projected snippet identical to Node.
+fn search_sql() -> String {
+    format!(
+        "SELECT {COLUMNS},snippet(notes_fts,-1,'','',' … ',24) search_snippet
+        FROM notes_fts f CROSS JOIN notes n ON f.rowid=n.id
+        WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=?
+        ORDER BY n.updated_at DESC LIMIT 100"
+    )
+}
+
 fn list(c: &Connection, r: &Call, uid: i64) -> Result {
     let q = r.query("q").trim();
     let tag = r.query("tag");
@@ -127,8 +140,7 @@ fn list(c: &Connection, r: &Call, uid: i64) -> Result {
         if q.is_empty() {
             return ok(json!([]));
         }
-        all(c,&format!("SELECT {COLUMNS},snippet(notes_fts,-1,'','',' … ',24) search_snippet
-        FROM notes n JOIN notes_fts f ON f.rowid=n.id WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=? ORDER BY n.updated_at DESC LIMIT 100"),params![q,uid])?
+        all(c, &search_sql(), params![q, uid])?
     } else if filter == "trash" {
         all(
             c,
@@ -651,4 +663,44 @@ pub fn routes() -> Router<App> {
         .route("/api/notes/{id}/trash", post(api))
         .route("/api/notes/{id}/restore", post(api))
         .route("/api/notes/{id}/export", get(api))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefix_search_drives_from_fts_without_changing_the_top_100() {
+        let d = tempfile::tempdir().unwrap();
+        let db = Database::open(d.path().to_owned(), d.path().join("search.db")).unwrap();
+        let c = &db.conn;
+        c.execute_batch("INSERT INTO users(username,password_hash) VALUES ('one','test'),('other','test');
+            WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<1000)
+            INSERT INTO notes(title,content,user_id,updated_at)
+            SELECT 'Kiem tra '||i,'Nội dung tìm kiếm. '||i,1,datetime('2000-01-01','+'||i||' seconds') FROM seq;
+            INSERT INTO notes(title,user_id,deleted_at) VALUES ('Kiem foreign',2,NULL),('Kiem deleted',1,datetime('now'));").unwrap();
+        let query = prefix("ki");
+        let sql = search_sql();
+        let plan = all(c, &format!("EXPLAIN QUERY PLAN {sql}"), params![query, 1]).unwrap();
+        // Guard against repeated rowid-constrained MATCH probes, without
+        // asserting planner-specific numeric cost or the exact index name.
+        assert!(
+            text(&plan[0]["detail"]).contains("VIRTUAL TABLE"),
+            "{plan:?}"
+        );
+        let old = format!(
+            "SELECT {COLUMNS},snippet(notes_fts,-1,'','',' … ',24) search_snippet
+            FROM notes n JOIN notes_fts f ON f.rowid=n.id
+            WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=?
+            ORDER BY n.updated_at DESC LIMIT 100"
+        );
+        let rows = all(c, &sql, params![query, 1]).unwrap();
+        let reference = all(c, &old, params![query, 1]).unwrap();
+        assert_eq!(rows.len(), 100);
+        assert_eq!(rows[0]["id"], 1000);
+        assert_eq!(rows[99]["id"], 901);
+        assert!(text(&rows[0]["search_snippet"]).contains("Kiem"));
+        assert_eq!(rows, reference);
+        assert!(prefix("!@#").is_empty());
+    }
 }
