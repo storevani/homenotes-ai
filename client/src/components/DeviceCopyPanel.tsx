@@ -82,7 +82,7 @@ export default function DeviceCopyPanel({ user, open, close, edit, openNote }: {
     readCopy(owner).then(copy => {
       if (!active) return;
       setNotes(copy?.notes ?? []);
-      if ((copy?.info.savedAt ?? null) !== (info?.savedAt ?? null)) setInfo(copy?.info ?? null);
+      setInfo(copy?.info ?? null);
     }).catch(e => { if (active) setProblem(deviceError(e)); });
     return () => { active = false; };
   }, [open, owner, syncScope, info?.savedAt]);
@@ -112,6 +112,7 @@ export default function DeviceCopyPanel({ user, open, close, edit, openNote }: {
     <div className="space-y-4 text-sm leading-relaxed">
       <div className="rounded-xl border border-line bg-bg p-4">
         <p className="font-semibold">{info ? info.total + ' ghi chú · ' + fmtDateTime(info.savedAt) : 'Lưu ghi chú để đọc khi máy chủ không hoạt động'}</p>
+        {!!info?.createdSincePull?.length && <p className="mt-1 text-muted">Đã lưu thêm {info.createdSincePull.length} ghi chú mới trên máy này sau lần đồng bộ toàn bộ gần nhất.</p>}
         <p className="mt-1 text-muted">Gồm nội dung Markdown, thẻ và thùng rác. Không tải tệp đính kèm, lịch sử hay khóa đăng nhập.</p>
         <p className="mt-1 text-muted">Chỉ dùng trên thiết bị riêng. Bản sao không mã hóa, cập nhật khi ứng dụng đang mở. Đăng xuất hoặc xóa dữ liệu trình duyệt sẽ xóa bản sao.</p>
         {info && !persistent && <p className="mt-2 text-warning">Trình duyệt chưa đảm bảo lưu lâu dài. Hãy xuất JSON để giữ một bản độc lập.</p>}

@@ -10,7 +10,7 @@ import {
 } from './lib/offline';
 import Sidebar from './components/Sidebar';
 import DeviceCopyPanel from './components/DeviceCopyPanel';
-import { clearDeviceCopy, copyInfo, deviceError, deviceNote, exportCopy, readCopy, recoveryOwner,
+import { clearDeviceCopy, copyInfo, deviceError, deviceNote, recordAcknowledgement, exportCopy, readCopy, recoveryOwner,
   sameOwner, serverUnavailable, type DeviceOwner } from './lib/deviceCopy';
 import MenuPopover from './components/MenuPopover';
 import { recoveryMatches, canRestoreRecovery } from './lib/recovery';
@@ -92,10 +92,21 @@ export default function App() {
   const [deviceOpen, setDeviceOpen] = useState(false);
   const [oldOwner, setOldOwner] = useState<DeviceOwner | null>(null);
   const activeUser = useRef<DeviceOwner | null>(null);
-  function startSession(account: DeviceOwner, csrf: string) {
+  function bindDeviceSession(account: DeviceOwner) {
     activeUser.current = account;
+    setExpectedScope(account.syncScope, async (note, created) => {
+      if (!sameOwner(account, activeUser.current)) return;
+      try { await recordAcknowledgement(account, note, created); }
+      catch (error) {
+        if (sameOwner(account, activeUser.current)) {
+          toastMsg('Máy chủ đã lưu nhưng bản sao trên thiết bị chưa cập nhật. ' + deviceError(error), 'err');
+        }
+      }
+    });
+  }
+  function startSession(account: DeviceOwner, csrf: string) {
+    bindDeviceSession(account);
     setOldOwner(null);
-    setExpectedScope(account.syncScope);
     setUser(account); setCsrf(csrf); cacheOfflineUser(account);
   }
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -428,8 +439,7 @@ export default function App() {
         if (sessionEpoch !== sessionEpochRef.current || activeUser.current) return;
         if (archive && (setup || !sameOwner(cached, archive))) { setOldOwner(archive); return; }
         if (down && (!navigator.onLine || archive)) {
-          activeUser.current = cached;
-          bindOfflineUser(cached); setExpectedScope(cached.syncScope);
+          bindOfflineUser(cached); bindDeviceSession(cached);
           setUser(cached); setSyncPending(getOfflineDrafts(Number(cached.id)).length);
         }
       }

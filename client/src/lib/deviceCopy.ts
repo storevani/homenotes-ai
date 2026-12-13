@@ -7,10 +7,16 @@ import type { Note } from './types';
 export type DeviceOwner = { id: number; username: string; syncScope?: string };
 type Identity = { userId: number; username: string; scope: string };
 type Status = Identity & { snapshot: string; total: number };
-export type CopyInfo = Status & { savedAt: string; versions: [number, number][] };
+export type CopyInfo = Status & {
+  savedAt: string; versions: [number, number][];
+  // Only exact, acknowledged POSTs since the last verified snapshot. A
+  // missing ID in an arbitrary cache could just as easily be a purged note.
+  createdSincePull?: number[];
+};
 type Slot = { generation: string; info: CopyInfo | null };
 const mismatch = 'Tài khoản hoặc máy chủ đã thay đổi. Bản sao cũ được giữ riêng và không bị ghi đè.';
 const incomplete = 'Bản tải chưa đầy đủ hoặc dữ liệu đã thay đổi. Hãy đồng bộ lại.';
+const generation = () => Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
 const changed = 'Bản sao đã thay đổi ở tab khác. Hãy mở lại bảng này.';
 const unavailable = 'Không mở được bộ nhớ thiết bị. Kiểm tra dung lượng và quyền lưu dữ liệu.';
 const fail = (message: string): never => { throw new Error(message); };
@@ -98,7 +104,7 @@ export async function clearDeviceCopy(owner: DeviceOwner, expected?: CopyInfo) {
   await transact(owner, true, (slot, tx) => {
     if (expected && expected.savedAt !== slot.info?.savedAt) fail(changed);
     tx.objectStore('notes').delete(keys(owner.id));
-    tx.objectStore('copies').put({ generation: crypto.randomUUID(), info: null }, owner.id);
+    tx.objectStore('copies').put({ generation: generation(), info: null }, owner.id);
     return () => undefined;
   });
 }
@@ -133,6 +139,33 @@ function decodeNote(value: Note & { user_id?: number }, uid: number): Note {
     is_favorite, is_pinned, deleted_at, created_at, updated_at, properties_json, cover_attachment_id };
 }
 
+// The full POST response is sufficient; requiring a follow-up GET loses a
+// newly created note precisely when the server fails after acknowledging it.
+// Keep it in the same atomic replica, never in the unsent draft queue.
+export async function recordAcknowledgement(owner: DeviceOwner, value: Note, created: boolean) {
+  if (!owner.syncScope || !globalThis.indexedDB) return;
+  await transact(owner, true, ({ info }, tx) => {
+    const done = () => undefined;
+    if (!info || !sameOwner(owner, getOfflineUser())) return done;
+    const localIds = info.createdSincePull ?? [];
+    const tracked = localIds.includes(value.id);
+    if (!created && !tracked) return done;
+    const note = decodeNote(value, owner.id);
+    const versions = new Map(info.versions);
+    const prior = versions.get(note.id);
+    // A full pull or another tab may have already committed this response.
+    if (prior !== undefined && (!tracked || prior >= note.revision)) return done;
+    versions.set(note.id, note.revision);
+    const next: CopyInfo = {
+      ...info, versions: [...versions].sort(([a], [b]) => a - b), total: versions.size,
+      createdSincePull: tracked ? localIds : [...localIds, note.id],
+    };
+    tx.objectStore('notes').put(note, [owner.id, note.id]);
+    tx.objectStore('copies').put({ generation: generation(), info: next }, owner.id);
+    return done;
+  });
+}
+
 export async function pullCopy(
   owner: DeviceOwner, signal: AbortSignal, manual: boolean,
   progress: (received: number, total: number) => void,
@@ -153,7 +186,7 @@ export async function pullCopy(
     return data;
   };
   const { scope, userId, username, snapshot, total } = await page('status');
-  if (original.info?.snapshot === snapshot && original.info.total === total) return original.info;
+  if (original.info?.snapshot === snapshot && original.info.total === total && !original.info.createdSincePull?.length) return original.info;
   progress(0, total);
   const notes: Note[] = [];
   const seen = new Set<string>();
@@ -191,7 +224,7 @@ export async function pullCopy(
     const store = tx.objectStore('notes');
     store.delete(keys(userId));
     for (const note of notes) store.put(note, [userId, note.id]);
-    tx.objectStore('copies').put({ generation: crypto.randomUUID(), info }, userId);
+    tx.objectStore('copies').put({ generation: generation(), info }, userId);
     return () => undefined;
   });
   return info;

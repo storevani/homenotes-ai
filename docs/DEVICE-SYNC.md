@@ -36,7 +36,10 @@ phiên từ xa để xóa dữ liệu đã lưu ở thiết bị đang ngoại t
   trong thùng rác, ID cha/notebook và revision. Bản nháp chờ gửi, bản
   dự phòng cục bộ và nội dung đang sửa (nếu có) được lưu riêng trong JSON.
   Kiểm tra các bản này trước khi chọn nội dung cần giữ. Chỉ các dữ liệu
-  đã tới thiết bị mới có thể khôi phục.
+  đã tới thiết bị mới có thể khôi phục. Khi đã bật bản sao, trình duyệt
+  lưu ngay ghi chú mới do chính máy đó tạo khi nhận đủ phản hồi, không
+  đợi lần tải toàn bộ tiếp theo. Sau khi nhập hàng loạt, cần chọn **Đồng bộ
+  ngay**: API nhập thư mục chỉ trả nội dung đầy đủ của ghi chú đầu tiên.
 - Có thể sửa ghi chú đã có trên máy và giữ bản nháp chờ đồng bộ. Khi
   máy chủ cũ hoạt động trở lại, xung đột phiên bản phải được giải quyết
   thay vì tự lấy lần ghi cuối cùng. Không hỗ trợ tạo mới hoàn toàn ngoại
