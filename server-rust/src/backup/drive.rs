@@ -278,7 +278,10 @@ async fn token(client: &Value, params: &[(&str, &str)], refresh: Option<&str>) -
         .as_i64()
         .filter(|t| (1..=86400).contains(t))
         .unwrap_or(3600);
-    let refresh = result["refresh_token"].as_str().filter(|v| !v.is_empty()).or(refresh);
+    let refresh = result["refresh_token"]
+        .as_str()
+        .filter(|v| !v.is_empty())
+        .or(refresh);
     let mut value = json!({"access_token":result["access_token"],"expires_at":millis()+ttl*1000});
     if let Some(s) = refresh {
         value["refresh_token"] = json!(s);
@@ -363,11 +366,19 @@ pub(super) async fn upload(app: App, name: &str) -> Result<Option<String>> {
     let client = http()?;
     let path = app.lock().await.dir.join("backups").join(name);
     let data = tokio::fs::read(path).await?;
-    upload_bytes(&client, API, &bearer, name, data).await.map(Some)
+    upload_bytes(&client, API, &bearer, name, data)
+        .await
+        .map(Some)
 }
 
 // Keep the network boundary separate so tests can use only a loopback fake.
-async fn upload_bytes(client: &Client, api: &str, bearer: &str, name: &str, data: Vec<u8>) -> Result<String> {
+async fn upload_bytes(
+    client: &Client,
+    api: &str,
+    bearer: &str,
+    name: &str,
+    data: Vec<u8>,
+) -> Result<String> {
     let parent = folder(client, api, bearer).await?;
     let expected_size = data.len();
     let checksum = sha256(&data);
@@ -395,7 +406,7 @@ async fn upload_bytes(client: &Client, api: &str, bearer: &str, name: &str, data
 }
 pub(super) async fn remove(app: App, remote: &str) -> Result<()> {
     let bearer = access(app).await?.ok_or_else(failed)?;
-    delete_file(&http()?,API,&bearer,remote).await
+    delete_file(&http()?, API, &bearer, remote).await
 }
 
 async fn delete_file(client: &Client, api: &str, bearer: &str, remote: &str) -> Result<()> {
@@ -410,5 +421,90 @@ async fn delete_file(client: &Client, api: &str, bearer: &str, remote: &str) -> 
         Ok(())
     } else {
         Err(failed())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A loopback stand-in, never a configurable provider URL in production.
+    // Include arbitrary octets, not only valid UTF-8, in the encrypted part.
+    const DATA: &[u8] = b"HNB1\x00\xff\x07\x12";
+    async fn fake_upload(h: HeaderMap, Query(q): Query<Fields>, bytes: Bytes) -> Json<Value> {
+        assert_eq!(h["authorization"], "Bearer synthetic");
+        assert_eq!(q["uploadType"], "multipart");
+        assert!(q["fields"].contains("sha256Checksum"));
+        let boundary = h["content-type"]
+            .to_str()
+            .unwrap()
+            .strip_prefix("multipart/related; boundary=")
+            .unwrap();
+        let prefix =
+            format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n");
+        let mid = format!("\r\n--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n");
+        let suffix = format!("\r\n--{boundary}--\r\n");
+        let body = bytes
+            .strip_prefix(prefix.as_bytes())
+            .unwrap()
+            .strip_suffix(suffix.as_bytes())
+            .unwrap();
+        let index = body
+            .windows(mid.len())
+            .position(|w| w == mid.as_bytes())
+            .unwrap();
+        let meta: Value = serde_json::from_slice(&body[..index]).unwrap();
+        assert_eq!(meta["parents"], json!(["folder_1"]));
+        let uploaded = &body[index + mid.len()..];
+        assert_eq!(uploaded, DATA);
+        let hash = if meta["name"] == "ok.hnbak" {
+            sha256(uploaded)
+        } else {
+            sha256(b"bad")
+        };
+        Json(json!({"id":"remote-1","size":uploaded.len().to_string(),"sha256Checksum":hash}))
+    }
+
+    #[tokio::test]
+    async fn drive_upload_verifies_bytes_and_delete_checks_success() {
+        let app = Router::new()
+            .route(
+                "/drive/v3/files",
+                get(|| async { Json(json!({"files":[]})) }).post(
+                    |Json(m): Json<Value>| async move {
+                        assert_eq!(m, json!({"name":FOLDER,"mimeType":FOLDER_TYPE}));
+                        Json(json!({"id":"folder_1"}))
+                    },
+                ),
+            )
+            .route("/upload/drive/v3/files", post(fake_upload))
+            .route(
+                "/drive/v3/files/remote-1",
+                axum::routing::delete(|| async { StatusCode::NO_CONTENT }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let api = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let id = upload_bytes(&client, &api, "synthetic", "ok.hnbak", DATA.to_vec())
+            .await
+            .unwrap();
+        assert_eq!(id, "remote-1");
+        assert!(
+            upload_bytes(&client, &api, "synthetic", "bad.hnbak", DATA.to_vec())
+                .await
+                .is_err()
+        );
+        delete_file(&client, &api, "synthetic", &id).await.unwrap();
+        assert!(
+            delete_file(&client, &api, "synthetic", "unknown")
+                .await
+                .is_err()
+        );
+        task.abort();
     }
 }

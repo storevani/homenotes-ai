@@ -1,0 +1,14 @@
+# Standalone rehearsal only. Deliberately separate from the production volume.
+services:
+  homenotes-rust:
+    build:
+      context: .
+      dockerfile: Dockerfile.rust
+    ports:
+      - "127.0.0.1:${RUST_TEST_PORT:-3300}:3000"
+    volumes:
+      - rust-rehearsal:/app/data
+    init: true
+    stop_grace_period: 20s
+volumes:
+  rust-rehearsal:

@@ -1,0 +1,30 @@
+# Standalone opt-in build; no Node runtime or production entrypoint change.
+FROM node:24-bookworm AS ui
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY client ./client
+COPY tsconfig.client.json ./
+RUN npm run build:client
+
+FROM rust:1-bookworm AS server
+WORKDIR /build
+COPY server-rust/Cargo.toml server-rust/Cargo.lock ./
+COPY server-rust/schema ./schema
+COPY server-rust/src ./src
+RUN cargo build --release --locked
+
+FROM debian:bookworm-slim
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates wget \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system app && useradd --system --gid app --no-create-home app \
+    && install -d -o app -g app /app/data
+COPY --from=ui /build/dist-client ./dist-client
+COPY --from=server /build/target/release/homenotes-server /usr/local/bin/homenotes-server
+ENV HOST=0.0.0.0 PORT=3000 DATA_DIR=/app/data NODE_ENV=production
+USER app
+VOLUME ["/app/data"]
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD wget -qO- http://127.0.0.1:3000/api/health || exit 1
+CMD ["homenotes-server"]
