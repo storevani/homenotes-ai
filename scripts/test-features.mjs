@@ -250,6 +250,11 @@ check(missing.status === 404, 'permanently deleted note is gone');
 
 const backup = await req('/api/backup/create', { method: 'POST', body: JSON.stringify({ passphrase: BACKUP_PASSPHRASE }) });
 check(backup.status === 201 && backup.body.counts.notes >= 4, 'create encrypted backup');
+const healthAfterBackup = await req('/api/backup/status');
+check(healthAfterBackup.body.lastOk === backup.body.createdAt && healthAfterBackup.body.lastError === null, 'manual backup reports local success');
+check(healthAfterBackup.body.drive.lastOk === null && healthAfterBackup.body.drive.lastError === null, 'disconnected Drive does not report a successful upload');
+const lastBackupDelete = await req(`/api/backup/${backup.body.id}`, { method: 'DELETE' });
+check(lastBackupDelete.status === 400, 'cannot delete the last remaining local backup');
 const verifyBackup = await req(`/api/backup/${backup.body.id}/verify`, { method: 'POST', body: JSON.stringify({ passphrase: BACKUP_PASSPHRASE }) });
 check(verifyBackup.status === 200 && verifyBackup.body.ok === true, 'verify encrypted backup');
 const backupDownload = await req(`/api/backup/${backup.body.id}/download`);
