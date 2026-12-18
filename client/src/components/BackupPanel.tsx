@@ -170,10 +170,15 @@ export default function BackupPanel({ open, onClose, toast }: { open: boolean; o
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 mt-4 text-sm">
           <div className="border border-line rounded-[10px] px-3 py-2.5"><div className="text-xs text-muted">Google Drive</div><b>{drive?.connected ? 'Đã kết nối' : 'Chưa kết nối'}</b>{drive?.email ? <div className="text-xs text-muted truncate">{drive.email}</div> : null}</div>
-          <div className="border border-line rounded-[10px] px-3 py-2.5"><div className="text-xs text-muted">Lần backup thành công</div><b>{status?.lastOk ? fmtDateTime(status.lastOk) : 'Chưa có'}</b></div>
+          <div className="border border-line rounded-[10px] px-3 py-2.5"><div className="text-xs text-muted">Bản sao trên máy chủ</div><b>{status?.lastOk ? fmtDateTime(status.lastOk) : 'Chưa có'}</b></div>
           <div className="border border-line rounded-[10px] px-3 py-2.5"><div className="text-xs text-muted">Lịch tự động</div><b>{status?.schedule === 'off' ? 'Tắt' : status?.schedule === '6h' ? 'Mỗi 6 giờ' : status?.schedule === 'daily' ? 'Hằng ngày' : status?.schedule === 'weekly' ? 'Hằng tuần' : `Tùy chỉnh ${status?.customMinutes} phút`}</b>{status?.lastError ? <div className="text-xs text-danger mt-0.5">Lỗi gần nhất: {status.lastError}</div> : null}</div>
         </div>
 
+        {status && <div role="status" className="mt-3 text-sm">
+          {status.schedule === 'off' && <p className="text-warning">Chưa bật sao lưu tự động.</p>}
+          <p>Google Drive đã tải về và đối chiếu: {status.driveVerified ? fmtDateTime(status.driveVerified) : 'Chưa xác minh'}</p>
+          {status.driveError && <p className="text-danger">{status.driveError}</p>}
+        </div>}
         <h3 className="font-semibold text-sm mt-6">Backup ngay</h3>
         <p className="text-xs text-muted mt-1">Nhập passphrase (≥8 ký tự), hoặc bấm “Tạo recovery key” để hệ thống sinh một khóa — khóa chỉ hiện một lần, hãy lưu ngoài server.</p>
         <div className="flex gap-2 mt-2 flex-wrap">

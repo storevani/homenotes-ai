@@ -1,12 +1,12 @@
-# Bản sao ghi chú trên thiết bị (Rust, thử nghiệm)
+# Bản sao ghi chú trên thiết bị (Node và Rust)
 
 **Bật trên từng thiết bị trước khi máy chủ gặp sự cố.** Tính năng này giữ một
-bản văn bản của tài khoản trong trình duyệt. Máy chủ Rust vẫn là nơi nhận
+bản văn bản của tài khoản trong trình duyệt. Máy chủ vẫn là nơi nhận
 và phân phối thay đổi. Hai máy không tự đồng bộ với nhau khi máy chủ tắt.
 
 ## Bật và kiểm tra
 
-1. Dùng [bản Rust](../server-rust/README.md) qua HTTPS hoặc localhost.
+1. Dùng Node hoặc [bản Rust](../server-rust/README.md) qua HTTPS hoặc localhost.
    Đăng nhập cùng tài khoản trên từng máy riêng, không dùng cửa sổ ẩn danh.
 2. Trong **Menu ứng dụng → Bản sao trên thiết bị**, chọn
    **Lưu bản sao trên thiết bị**. Đợi hoàn tất. Kiểm tra số ghi chú, giờ
@@ -20,7 +20,11 @@ và phân phối thay đổi. Hai máy không tự đồng bộ với nhau khi m
    mở lại khi tắt mạng trên thiết bị thử. Cài đặt service worker thành công
    và còn bộ nhớ trình duyệt mới giúp mở lại trang khi máy chủ mất kết nối.
 
-**Bản sao và JSON không mã hóa.** Chỉ dùng trên thiết bị cá nhân. Đây
+**Bản sao mới và ghi chú mới chờ gửi dùng AES-256-GCM.** Bản cũ được
+thay bằng bản mã hóa sau khi tải lại đầy đủ. Khóa không xuất được lưu
+cùng hồ sơ trình duyệt; mã chạy trong cùng trang vẫn dùng được khóa.
+Cache và nháp được mã hóa bằng XChaCha20-Poly1305. Nếu chuyển đổi thất bại,
+dữ liệu cũ có thể vẫn ở dạng rõ. JSON xuất ra không mã hóa. Chỉ dùng trên máy riêng. Đây
 không phải mã hóa đầu cuối hay bản sao lưu toàn bộ máy chủ. Trình duyệt
 có thể thu hồi dung lượng. Đăng xuất, xóa dữ liệu trang hoặc đổi trình
 duyệt có thể làm mất quyền truy cập bản sao. Không dựa vào việc thu hồi
@@ -42,9 +46,15 @@ phiên từ xa để xóa dữ liệu đã lưu ở thiết bị đang ngoại t
   ngay**: API nhập thư mục chỉ trả nội dung đầy đủ của ghi chú đầu tiên.
 - Có thể sửa ghi chú đã có trên máy và giữ bản nháp chờ đồng bộ. Khi
   máy chủ cũ hoạt động trở lại, xung đột phiên bản phải được giải quyết
-  thay vì tự lấy lần ghi cuối cùng. Không hỗ trợ tạo mới hoàn toàn ngoại
-  tuyến, sao chép tệp đính kèm, lịch sử, thông tin đăng nhập hay chat AI.
+  thay vì tự lấy lần ghi cuối cùng. Bản sao không gồm tệp đính kèm,
+  lịch sử, thông tin đăng nhập hay chat AI.
   Cần bản sao lưu `.hnbak` riêng để khôi phục đầy đủ hơn.
+- Trên Node, chọn **Menu ứng dụng → Ghi chú ngoại tuyến** hoặc bấm tạo
+  khi mất mạng. Bấm **Lưu trên thiết bị** trước khi đóng trang. Mở lại
+  cùng tài khoản để gửi tự động. Xem nội dung chờ gửi trong menu này;
+  chúng chưa thuộc bản xuất JSON. Không xóa dữ liệu trình duyệt.
+  `POST /api/sync/create` dùng mã riêng cho mỗi lần tạo, không nhân đôi
+  khi nhận lại yêu cầu. Không chuyển hàng đợi sang máy chủ mới sau restore.
 
 ## Chuyển JSON thành Markdown khi không có máy chủ
 
@@ -80,20 +90,21 @@ node scripts/recover-device-copy.mjs "homenotes-2026-12-13.json" "ghi-chu-khoi-p
   `nextCursor`. Gửi lại con trỏ trong `cursor` cho đến khi gặp `null`.
   Thứ tự ID tăng, 1–100 ghi chú/trang, dừng sau ghi chú làm văn bản đạt
   khoảng 2 MiB; không cắt nội dung một ghi chú lớn. Mỗi trang đọc ghi chú
-  và thẻ trong một giao dịch, không giữ khóa giữa các yêu cầu.
+  và thẻ, không giữ khóa giữa các yêu cầu.
 - Mỗi thay đổi nội dung, di chuyển, thẻ, thùng rác hoặc xóa hẳn đều
   đổi dấu phiên bản trong cùng giao dịch SQLite. Con trỏ gắn với tài khoản,
-  phiên bản, vị trí và tiến trình. Khi con trỏ hết hạn (`409 SYNC_RESTART`),
+  phiên bản và vị trí. Khi con trỏ hết hạn (`409`),
   tải lại từ đầu. Trình duyệt kiểm tra chủ sở hữu, thứ tự, số lượng và
   dấu phiên bản trước khi thay thế bằng một giao dịch IndexedDB. Không
   thay bản cũ nếu tải thiếu, hết dung lượng hoặc tab khác đã cập nhật.
 - Ghi qua API đã có, với CSRF và `expected_revision` (`409 NOTE_CONFLICT`).
   Nếu gửi `X-HomeNotes-Sync-Scope` không khớp, Rust trả
   `412 SYNC_SCOPE_CHANGED`. Không tự chuyển hàng đợi sang tài khoản mới.
-- SQLite chỉ bổ sung bảng `device_sync_state`, trigger và chỉ mục vào
-  schema 7 sau kiểm tra phiên bản. Không ghi lại nội dung cũ hay thay đổi
+- SQLite bổ sung `device_sync_state`, trigger và trên Node thêm bảng
+  `offline_creations`. Không ghi lại nội dung cũ hay thay đổi
   định dạng `.hnbak`. ID định danh tồn tại sau khởi động lại. Dựng DB mới
   hoặc khôi phục `.hnbak` thay hàng người dùng, nên định danh mới khác
   kể cả khi trùng ID và tên. Sao chép **nguyên tệp SQLite** thì giữ cả
   định danh cũ; không chạy hai bản sao cùng lúc. Trước khi quay lại Node,
-  xuất bản sao từng máy và dừng Rust. Node không cung cấp API bản sao.
+  xuất bản sao từng máy và dừng Rust. Trước khi nâng cấp Node cũ, gửi
+  hết nháp cũ: nháp chưa có định danh máy chủ sẽ được giữ riêng, không tự gửi.

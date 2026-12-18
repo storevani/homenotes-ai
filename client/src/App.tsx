@@ -24,9 +24,11 @@ import LoginView from './components/LoginView';
 import ThemePicker from './components/ThemePicker';
 import { isThemeId, type ThemeId } from './lib/themes';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
+import OfflineInbox from './components/OfflineInbox';
+import { pending as pendingCreations } from './lib/deviceVault';
 import { Menu, Plus, Search, Palette, PanelLeft, LogOut, MoreHorizontal, Loader2 } from 'lucide-react';
 
-const CommandPalette = lazy(() => import('./components/CommandPalette'));
+import CommandPalette from './components/CommandPalette';
 const SecurityPanel = lazy(() => import('./components/SecurityPanel'));
 const BackupPanel = lazy(() => import('./components/BackupPanel'));
 const AIPanel = lazy(() => import('./components/AIPanel'));
@@ -90,6 +92,7 @@ export default function App() {
   const { theme, setTheme, dark } = useTheme();
   const [user, setUser] = useState<any>(null);
   const [deviceOpen, setDeviceOpen] = useState(false);
+  const [inboxOpen, setInboxOpen] = useState(false);
   const [oldOwner, setOldOwner] = useState<DeviceOwner | null>(null);
   const activeUser = useRef<DeviceOwner | null>(null);
   function bindDeviceSession(account: DeviceOwner) {
@@ -251,6 +254,20 @@ export default function App() {
   const syncRunning = useRef(false);
   const syncConflictBlocked = useRef(false);
   const userId = Number(user?.id || 0);
+  const openCapture = useCallback(() => {
+    if (!online && user?.offlineCreate) setInboxOpen(true);
+    else setQuickCaptureOpen(true);
+  }, [online, user?.offlineCreate]);
+  useEffect(() => {
+    if (!userId) return;
+    const url = new URL(window.location.href);
+    const action = url.searchParams.get('action');
+    if (action === 'capture') openCapture();
+    else if (action === 'search') setPaletteOpen(true);
+    else return;
+    url.searchParams.delete('action');
+    window.history.replaceState(window.history.state, '', url);
+  }, [userId, openCapture]);
   const workspaceRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const workspace = workspaceRef.current, viewport = window.visualViewport;
@@ -436,9 +453,11 @@ export default function App() {
         setNeedsSetup(setup);
         if (!cached || (!down && !setup)) return;
         const archive = await recoveryOwner(cached).catch(() => null);
+        const hasCreations = down && cached.offlineCreate && cached.syncScope &&
+          await pendingCreations(cached.syncScope).then(items => items.length > 0).catch(() => false);
         if (sessionEpoch !== sessionEpochRef.current || activeUser.current) return;
         if (archive && (setup || !sameOwner(cached, archive))) { setOldOwner(archive); return; }
-        if (down && (!navigator.onLine || archive)) {
+        if (down && (!navigator.onLine || archive || hasCreations)) {
           bindOfflineUser(cached); bindDeviceSession(cached);
           setUser(cached); setSyncPending(getOfflineDrafts(Number(cached.id)).length);
         }
@@ -774,12 +793,12 @@ export default function App() {
     const h = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isDialogActive()) return;
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); setPaletteOpen(o => !o); }
-      else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); setQuickCaptureOpen(true); }
+      else if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); openCapture(); }
       else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { if (selected) { e.preventDefault(); saveNote(); } }
       else if (e.key === 'Escape') { if (focusMode) setFocusMode(false); else if (sidebarOpen) setSidebarOpen(false); }
     };
     window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
-  }, [selected, saveNote, focusMode, sidebarOpen]);
+  }, [selected, saveNote, focusMode, sidebarOpen, openCapture]);
 
   async function doSetup(e: React.FormEvent) {
     e.preventDefault(); setAuthErr(''); setAuthBusy(true);
@@ -1016,7 +1035,11 @@ export default function App() {
   }
   async function createNote() {
     const sessionEpoch = sessionEpochRef.current;
-    if (!online) { toastMsg('Tạo ghi chú mới cần mạng. Bạn vẫn có thể sửa ghi chú đã mở trước đó.', 'err'); return; }
+    if (!online) {
+      if (user?.offlineCreate) setInboxOpen(true);
+      else toastMsg('Máy chủ này chưa hỗ trợ tạo ghi chú ngoại tuyến.', 'err');
+      return;
+    }
     if (!(await flushPendingSave())) return;
     if (sessionEpoch !== sessionEpochRef.current) return;
     const navigation = navigationSnapshot();
@@ -1025,7 +1048,10 @@ export default function App() {
       if (sessionEpoch !== sessionEpochRef.current) return;
       await loadNotes(); loadTree(); if (sessionEpoch !== sessionEpochRef.current) return;
       if (navigationCurrent(navigation)) { cachedSelectionRef.current = null; showNote(n); setSearchTarget(null); } toastMsg('Đã tạo ghi chú');
-    } catch (err: any) { toastMsg('Không tạo được ghi chú: ' + err.message, 'err'); }
+    } catch (err: any) {
+      if (user?.offlineCreate && serverUnavailable(err)) setInboxOpen(true);
+      else toastMsg('Không tạo được ghi chú: ' + err.message, 'err');
+    }
   }
   async function createQuickCapture(value: { title: string; content: string; notebook_id: number | null }): Promise<boolean> {
     const sessionEpoch = sessionEpochRef.current;
@@ -1371,6 +1397,9 @@ export default function App() {
 
   return (
     <div ref={workspaceRef} className="hn-workspace flex flex-col bg-bg text-ink overflow-hidden">
+      {user.offlineCreate && user.syncScope && <OfflineInbox key={user.syncScope} user={user} open={inboxOpen}
+        close={() => setInboxOpen(false)} show={() => setInboxOpen(true)} online={online}
+        refresh={() => { void loadNotes(); void loadTree(); }} />}
       <DeviceCopyPanel key={user.syncScope || userId} user={user} open={deviceOpen} close={() => setDeviceOpen(false)}
         edit={dirty && selected ? { noteId: selected.id, baseRevision: selected.revision, ...draft } : undefined}
         openNote={id => { void selectNoteById(id); }} />
@@ -1385,7 +1414,7 @@ export default function App() {
             className="min-h-[40px] px-2.5 rounded-[10px] bg-warningsoft text-warning text-xs font-medium"
             aria-label="Mở lại xung đột đồng bộ">Xung đột · Xem lại</button>
         )}
-        {!focusMode && <>
+        {!focusMode && <div className={selected && !listRequested ? 'contents' : 'hidden lg:contents'}>
         <button type="button" onClick={() => setPaletteOpen(true)} title="Tìm kiếm / Command Palette (Ctrl+K)" aria-label="Tìm kiếm"
           className="min-h-[44px] hidden sm:flex items-center gap-2 px-3 rounded-xl border border-line bg-surface text-sm text-muted hover:border-linestrong hover:text-ink">
           <Search size={15} /><span className="hidden md:inline">Tìm trong ghi chú…</span><kbd className="hidden md:inline text-[11px] px-1.5 py-0.5 rounded bg-bg border border-line">Ctrl K</kbd>
@@ -1393,7 +1422,7 @@ export default function App() {
         <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Tìm kiếm" className="sm:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover"><Search size={19} /></button>
         <button type="button" onClick={createNote} aria-label="Tạo ghi chú mới" title="Ghi chú mới"
           className="min-w-[44px] min-h-[44px] sm:px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent hover:brightness-110 text-white text-sm font-semibold"><Plus size={18} /><span className="hidden sm:inline">Ghi chú mới</span></button>
-        </>}
+        </div>}
         {focusMode ? <button type="button" className="min-h-[40px] px-2.5 text-sm rounded-lg bg-hover shrink-0" onClick={() => setFocusMode(false)}>Thoát Focus</button> :
           <>
             <button ref={appMenuAnchor} type="button" onClick={() => setAppMenuOpen(v => !v)} aria-label="Menu ứng dụng" aria-haspopup="menu" aria-expanded={appMenuOpen}
@@ -1402,6 +1431,7 @@ export default function App() {
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setThemePickerOpen(true); }}>
                 <Palette size={17} /> Chọn giao diện
               </button>
+              {user.offlineCreate && <button type="button" role="menuitem" className="w-full flex items-center p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setInboxOpen(true); }}>Ghi chú ngoại tuyến</button>}
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setDeviceOpen(true); }}>Bản sao trên thiết bị</button>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); void openSecurity(); }}>Bảo mật &amp; 2FA</button>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm text-danger hover:bg-hover" onClick={() => { setAppMenuOpen(false); void doLogout(); }}><LogOut size={16} /> Đăng xuất</button>
@@ -1454,6 +1484,8 @@ export default function App() {
           <>
             <div className={`${selected && !listRequested ? 'hidden' : 'contents'} ${noteListCollapsed ? 'lg:hidden' : 'lg:contents'}`}>
               <NoteList notes={notes} notebooks={notebooks} notebookFilter={notebookFilter}
+                onSearch={() => setPaletteOpen(true)} onLibrary={() => setSidebarOpen(true)}
+                onCapture={openCapture}
                 onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); }}
                 loading={notesLoading || (loadedListKey.current !== listKey && !notesError)} error={notesError} cached={notesCached} onRetry={() => void loadNotes()} selectedId={selected?.id ?? null} width={noteListWidth}
                 onSelect={n => { selectNoteById(n.id); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
@@ -1543,11 +1575,11 @@ export default function App() {
         note={selected ? { ...selected, title: draft.title, content: draft.content } : null}
         notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />}
 
-      {paletteOpen && <CommandPalette open onClose={() => setPaletteOpen(false)}
+      {paletteOpen && <CommandPalette open user={user} onClose={() => setPaletteOpen(false)}
         onSelectNote={(n, query) => { selectNoteById(n.id, query); }} onCreateNote={createNote}
-        onQuickCapture={() => setQuickCaptureOpen(true)} onOpenTasks={() => setTaskCenterOpen(true)}
-        onGoFilter={f => { setFilter(f); setNotebookFilter(null); }}
-        onGoNotebook={id => { setNotebookFilter(id); setFilter(''); }}
+        onQuickCapture={openCapture} onOpenTasks={() => setTaskCenterOpen(true)}
+        onGoFilter={f => { setFilter(f); setNotebookFilter(null); setTagFilter(''); showNoteList(); }}
+        onGoNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); showNoteList(); }}
         onSetTheme={setTheme} onOpenSecurity={openSecurity} notebooks={notebooks} />}
 
       {securityOpen && <SecurityPanel open onClose={() => { setSecurityOpen(false); setRecoveryCodes(null); setSetupData(null); setSetupCode(''); }} secStatus={secStatus} secSessions={secSessions}

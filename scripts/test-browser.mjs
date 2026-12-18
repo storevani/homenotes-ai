@@ -36,6 +36,12 @@ const testMobile=async (engine, device, label, tablet=false)=>{
           .every(element=>!element.getClientRects().length || element.scrollWidth<=element.clientWidth+1);
     });
     await list.waitFor();
+    const dock = list.getByRole('navigation',{name:'Thao tác nhanh'});
+    await dock.waitFor();
+    assert.equal(await dock.getByRole('button').count(),4);
+    assert.ok(await dock.evaluate(element=>element.scrollWidth<=element.clientWidth+1));
+    await dock.getByRole('button',{name:'Tìm kiếm'}).tap();
+    await page.getByRole('dialog',{name:'Command Palette'}).getByRole('button',{name:'Đóng'}).tap();
     assert.ok(await noOverflow(),`${label}: list overflow`);
     await page.getByRole('button',{name:'Tạo ghi chú mới',exact:true}).tap();
     await title.fill(label);

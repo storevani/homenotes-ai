@@ -5,7 +5,7 @@ import {
   getLocalDraft, getOfflineData, getOfflineDrafts, getOfflineNote, hasDivergentLocalBackup, canReadOfflineDraftQueue,
   canFinalizeOfflineDraft,
   persistOfflineDraft, queueOfflineDraft, removeOfflineDraft, removeOfflineDraftIfUnchanged,
-  removeLocalDraft, removeLocalDraftIfMatching, sameDraftContent,
+  removeLocalDraft, removeLocalDraftIfMatching, sameDraftContent, unlockCache,
 } from '../client/src/lib/offline.ts';
 
 const values = new Map<string, string>();
@@ -31,6 +31,9 @@ Object.defineProperty(globalThis, 'localStorage', {
   },
 });
 
+const secret = crypto.getRandomValues(new Uint8Array(32));
+assert.equal(cacheLocalDraft(7, 20, { title: 'A', content: 'protected', tags: '', savedAt: 1 }),false);
+unlockCache(secret);
 const initial = { noteId: 20, title: 'A', content: 'first', tags: '', baseRevision: 4 };
 const sampleCachedNote = {
   id: 20, notebook_id: null, parent_note_id: null, title: 'Old', content: 'old cache',
@@ -41,6 +44,11 @@ const sampleCachedNote = {
 
 assert.equal(cacheLocalDraft(7, 20, { title: 'A', content: 'backup', tags: '', savedAt: 1 }), true);
 assert.equal(getLocalDraft(7, 20)?.content, 'backup');
+const encrypted = values.get('hn-offline-7-draft-20')!;
+assert.ok(encrypted.startsWith('hn1:') && !encrypted.includes('backup'));
+values.set('hn-offline-7-draft-21',encrypted);
+assert.equal(getLocalDraft(7,21),null);
+values.delete('hn-offline-7-draft-21');
 assert.equal(countLocalDraftBackups(7), 1);
 assert.equal(removeLocalDraftIfMatching(7, 20, { title: 'A', content: 'other', tags: '' }), 'changed',
   'a different recovery copy must not be cleared after an async response');

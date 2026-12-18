@@ -17,7 +17,7 @@ const base = 'http://127.0.0.1:' + port;
 const temp = await mkdtemp(join(tmpdir(), 'hn-device-'));
 const nonce = randomBytes(32).toString('hex');
 const credentials = { username: 'local-device-test', password: randomBytes(24).toString('hex') };
-Object.assign(process.env, { NODE_ENV: 'test', HOMENOTES_TEST_NONCE: nonce, HOMENOTES_TEST_BACKEND: 'rust' });
+Object.assign(process.env, { NODE_ENV: 'test', HOMENOTES_TEST_NONCE: nonce, HOMENOTES_TEST_BACKEND: process.env.HOMENOTES_TEST_BACKEND || 'rust' });
 const child = spawnTestServer({ env: {
   NODE_ENV: 'test', HOMENOTES_TEST_NONCE: nonce, HOMENOTES_SERVER_KEY: randomBytes(32).toString('hex'),
   DATA_DIR: join(temp, 'synthetic'), PORT: String(port), HOST: '127.0.0.1', COOKIE_SECURE: '0',
@@ -58,7 +58,7 @@ try {
     if (child.exitCode !== null) break;
     try { await requireIsolatedTestTarget(base); ready = true; break; } catch { await delay(100); }
   }
-  assert(ready, 'Fresh nonce-verified Rust server required');
+  assert(ready, 'Fresh nonce-verified server required');
   browser = await chromium.launch({ headless: true, executablePath: process.env.TEST_CHROMIUM_PATH || undefined });
   const writer = await browser.newContext();
   const reader = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -93,6 +93,12 @@ try {
   const saved = await download(page);
   assert.equal(saved.notes.length, baseline.total);
   assert.equal(saved.notes.find(n => n.id === note.id).content, original);
+  assert(await page.evaluate(async () => {
+    const db = await new Promise(resolve => { const req = indexedDB.open('hn-device-v1'); req.onsuccess = () => resolve(req.result); });
+    const rows = await new Promise(resolve => { const req = db.transaction('notes').objectStore('notes').getAll(); req.onsuccess = () => resolve(req.result); });
+    db.close();
+    return rows.length > 100 && rows.every(row => row.ciphertext instanceof ArrayBuffer && !row.title && !row.content);
+  }));
   assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
   console.log('PASS: independent devices, pagination, untruncated Markdown, mobile UI and local export');
 
@@ -124,6 +130,37 @@ try {
 
   // Never permit a new full pull to hide a lost-create crash window.
   await button(panel, 'Đóng').click();
+  if (process.env.HOMENOTES_TEST_BACKEND === 'node') {
+    await reader.setOffline(true);
+    await page.goto(base+'/?action=capture');
+    const inbox = page.getByRole('dialog',{name:'Ghi chú ngoại tuyến'});
+    await inbox.waitFor();
+    assert.equal(new URL(page.url()).search,'');
+    await button(inbox,'Đóng').click();
+    await button(page,'Tạo ghi chú mới').click();
+    await page.getByLabel('Tiêu đề ngoại tuyến').fill('Offline unique');
+    await page.getByLabel('Nội dung ngoại tuyến').fill('Survives reload');
+    await button(page,'Lưu trên thiết bị').click();
+    await page.getByText('Chờ gửi · Offline unique').waitFor();
+    await page.reload({ waitUntil:'domcontentloaded' });
+    await button(page,'1 ghi chú trên máy chờ gửi').waitFor();
+    const sending = page.waitForResponse(response => response.url() === base + '/api/sync/create');
+    await reader.setOffline(false);
+    const sent = await sending;
+    assert.equal(sent.status(),200);
+    const result = await sent.json();
+    const data = sent.request().postDataJSON();
+    const scoped = { ...headers, 'X-HomeNotes-Sync-Scope': baseline.scope };
+    const retry = await writer.request.post(base+'/api/sync/create',{data,headers:scoped});
+    assert.equal((await retry.json()).note.id,result.note.id);
+    assert.equal(result.note.content,'Survives reload');
+    assert.equal((await writer.request.post(base+'/api/sync/create',{data:{...data,content:'Changed'},headers:scoped})).status(),409);
+    assert.equal((await writer.request.post(base+'/api/sync/create',{data,headers:{...scoped,'X-HomeNotes-Sync-Scope':'wrong'}})).status(),412);
+    await button(page,'1 ghi chú trên máy chờ gửi').waitFor({state:'hidden'});
+    await page.reload();
+    await button(page,'Menu ứng dụng').waitFor();
+    console.log('PASS: encrypted device copy, offline creation across reload, retry, collision and scope checks');
+  }
   await page.route('**/api/sync/**', req => req.abort());
   await page.keyboard.press('Control+Shift+n');
   const capture = page.getByRole('dialog', { name: 'Ghi chú nhanh' });
@@ -150,6 +187,12 @@ try {
   await page.unroute('**/api/sync/**');
   await page.reload({ waitUntil: 'domcontentloaded' });
   assert.equal(await page.evaluate(() => navigator.onLine), true);
+  await button(page,'Tìm kiếm').click();
+  const palette = page.getByRole('dialog',{name:'Command Palette'});
+  await palette.getByRole('textbox').fill('het ghi chu');
+  await palette.getByText('Bản sao trên thiết bị · 1 kết quả').waitFor();
+  await palette.getByRole('button',{name:/Ghi chú thiết bị A/}).waitFor();
+  await button(palette,'Đóng').click();
   const offline = await open(page);
   const afterCrash = await download(page);
   const recovered = afterCrash.notes.find(n => n.id === fresh.id);
@@ -171,7 +214,8 @@ try {
   await page.getByRole('textbox', { name: 'Tiêu đề ghi chú' }).fill('Đang sửa khi máy chủ tắt');
   await page.keyboard.press('Control+s');
   await page.waitForFunction(() => Object.keys(localStorage).some(k =>
-    k.endsWith('-sync-queue') && localStorage.getItem(k)?.includes('Đang sửa khi máy chủ tắt')));
+    k.endsWith('-sync-queue') && localStorage.getItem(k)?.startsWith('hn1:')));
+  assert(!await page.evaluate(() => JSON.stringify(localStorage).includes('Đang sửa khi máy chủ tắt')));
   await open(page);
   const withDraft = await download(page, true);
   assert.equal(withDraft.drafts.find(d => d.noteId === note.id)?.baseRevision, note.revision);

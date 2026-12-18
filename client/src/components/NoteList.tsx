@@ -1,12 +1,22 @@
-import { useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import MenuPopover from './MenuPopover';
-import { Pin, Star, SearchX, Trash2, PanelLeftClose, Folder, MoreHorizontal } from 'lucide-react';
+import { Pin, Star, SearchX, Trash2, PanelLeftClose, Folder, MoreHorizontal, Search, SquarePen, Library } from 'lucide-react';
 import type { Note, Notebook } from '../lib/types';
 import { fmtRelative, plainPreview } from '../lib/types';
 import { SkeletonList, EmptyState } from './ui';
-import { PageIcon } from './PageIcon';
+function dateGroup(value: string, today: Date) {
+  const date = new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z');
+  const day = (time: Date) => Date.UTC(time.getFullYear(),time.getMonth(),time.getDate());
+  const age = (day(today) - day(date)) / 86400000;
+  if (age <= 0) return 'Hôm nay';
+  if (age === 1) return 'Hôm qua';
+  if (age < 7) return 'Trong tuần qua';
+  if (age < 30) return 'Trong tháng qua';
+  return 'Trước đó';
+}
 
-export default function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse }: {
+export default function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse, onSearch, onLibrary, onCapture }: {
+  onSearch: () => void; onLibrary: () => void; onCapture: () => void;
   notes: Note[]; loading: boolean; error: string; cached: boolean; onRetry: () => void; selectedId: number | null; onSelect: (n: Note) => void; filterLabel: string;
   notebooks: Notebook[]; notebookFilter: number | 'unfiled' | null; onSelectNotebook: (id: number | 'unfiled' | null) => void;
   sort: 'updated' | 'created' | 'title'; setSort: (s: 'updated' | 'created' | 'title') => void;
@@ -15,11 +25,17 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
 }) {
   const [menuNote, setMenuNote] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+  const rows = useMemo(() => {
+    const today = new Date();
+    const ordered = sort === 'title' ? notes : [...notes.filter(note => note.is_pinned), ...notes.filter(note => !note.is_pinned)];
+    return ordered.map(note => ({ note, group: sort === 'title' ? '' : note.is_pinned ? 'Đã ghim' : dateGroup(sort === 'created' ? note.created_at : note.updated_at, today) }));
+  }, [notes, sort]);
   return (
     <section aria-labelledby="hn-note-list-heading" className="w-full lg:w-[min(var(--nl-w),36vw)] xl:w-[min(var(--nl-w),28vw)] shrink-0 flex flex-col bg-surface lg:border-r border-line overflow-hidden" style={{ ['--nl-w' as any]: `${width}px` }}>
       <div className="hn-list-header px-4 pt-4 pb-3 border-b border-line/80 shrink-0">
         <div className="flex items-center gap-1 mb-2">
           <h2 id="hn-note-list-heading" tabIndex={-1} className="font-display text-[27px] leading-tight font-semibold tracking-tight truncate flex-1">{filterLabel}</h2>
+          {!loading && !error && <span className="text-xs tabular-nums text-muted bg-hover rounded-full px-2 py-1">{notes.length}</span>}
           <button type="button" onClick={onCollapse} aria-label="Thu gọn danh sách ghi chú" title="Thu gọn danh sách ghi chú" className="hidden lg:grid place-items-center min-h-[44px] min-w-[44px] rounded-xl text-muted hover:bg-hover"><PanelLeftClose size={17} /></button>
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
@@ -51,10 +67,16 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
           <EmptyState icon={<SearchX size={20} />} title="Không có ghi chú nào"
             body="Thử đổi bộ lọc, từ khóa tìm kiếm, hoặc tạo ghi chú mới để bắt đầu."
             action={<div className="flex flex-wrap justify-center gap-2"><button type="button" onClick={onCreateNote} className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium">Ghi chú mới</button><button type="button" onClick={() => onSelectNotebook(null)} className="min-h-[40px] px-3 rounded-lg bg-hover text-sm">Xem tất cả</button></div>} />
-        ) : notes.map(n => {
+        ) : rows.map(({note: n, group}, index) => {
           const selected = n.id === selectedId;
           return (
-            <article key={n.id}
+            <Fragment key={n.id}>
+            {group && group !== rows[index-1]?.group && <h3 className="hn-date-group">{group}</h3>}
+            <article onContextMenu={event => {
+              const button = event.currentTarget.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+              if (!button) return;
+              event.preventDefault(); setAnchor(button); setMenuNote(n.id);
+            }}
               className={`group relative rounded-2xl px-3.5 py-3.5 mb-2 border transition-[background-color,border-color,box-shadow] ${selected ? 'bg-selected/70 border-accent/40 shadow-[inset_3px_0_0_var(--hn-accent)]' : 'bg-surface border-transparent hover:border-line hover:shadow-[0_4px_16px_rgba(30,48,37,0.06)]'}`}>
               <div className="flex items-start gap-2">
                 <button type="button" onClick={() => onSelect(n)} aria-current={selected ? 'true' : undefined}
@@ -86,9 +108,16 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
                 </div>
               </div>
             </article>
+            </Fragment>
           );
         })}
       </div>
+      <nav aria-label="Thao tác nhanh" className="hn-mobile-dock hn-safe-bottom lg:hidden">
+        <button type="button" onClick={onLibrary}><Library size={20}/>Thư viện</button>
+        <button type="button" onClick={onSearch} aria-label="Tìm kiếm"><Search size={20}/>Tìm kiếm</button>
+        <button type="button" onClick={onCapture}><SquarePen size={20}/>Ghi nhanh</button>
+        <button type="button" onClick={onCreateNote} aria-label="Tạo ghi chú mới" className="hn-compose">+ Tạo mới</button>
+      </nav>
     </section>
   );
 }

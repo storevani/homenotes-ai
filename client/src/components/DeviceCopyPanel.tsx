@@ -114,7 +114,7 @@ export default function DeviceCopyPanel({ user, open, close, edit, openNote }: {
         <p className="font-semibold">{info ? info.total + ' ghi chú · ' + fmtDateTime(info.savedAt) : 'Lưu ghi chú để đọc khi máy chủ không hoạt động'}</p>
         {!!info?.createdSincePull?.length && <p className="mt-1 text-muted">Đã lưu thêm {info.createdSincePull.length} ghi chú mới trên máy này sau lần đồng bộ toàn bộ gần nhất.</p>}
         <p className="mt-1 text-muted">Gồm nội dung Markdown, thẻ và thùng rác. Không tải tệp đính kèm, lịch sử hay khóa đăng nhập.</p>
-        <p className="mt-1 text-muted">Chỉ dùng trên thiết bị riêng. Bản sao không mã hóa, cập nhật khi ứng dụng đang mở. Đăng xuất hoặc xóa dữ liệu trình duyệt sẽ xóa bản sao.</p>
+        <p className="mt-1 text-muted">{info?.encrypted ? 'Bản sao đã mã hóa trên thiết bị.' : 'Đồng bộ để mã hóa bản sao.'} Khóa lưu trong trình duyệt. Tệp JSON xuất ra không mã hóa. Đăng xuất sẽ xóa bản sao.</p>
         {info && !persistent && <p className="mt-2 text-warning">Trình duyệt chưa đảm bảo lưu lâu dài. Hãy xuất JSON để giữ một bản độc lập.</p>}
         {info && !navigator.serviceWorker?.controller && <p className="mt-2 text-warning">Chưa xác nhận có thể mở lại ứng dụng khi mất mạng. Hãy lưu tệp JSON trước khi đóng.</p>}
       </div>
@@ -128,7 +128,7 @@ export default function DeviceCopyPanel({ user, open, close, edit, openNote }: {
         </>}
       </div>
       {syncScope && hasUnverifiedDrafts(id) && <p className="text-warning">Có nháp cũ chưa xác minh được máy chủ. Các nháp này vẫn nằm riêng trên thiết bị, không tự gửi hoặc gộp vào JSON. Hãy mở bằng phiên bản cũ trước khi xóa dữ liệu trình duyệt.</p>}
-      {!syncScope && <p className="text-warning">Máy chủ hiện tại chưa hỗ trợ đồng bộ bản sao. Hãy dùng máy chủ Rust và đăng nhập lại.</p>}
+      {!syncScope && <p className="text-warning">Máy chủ chưa hỗ trợ bản sao hoặc phiên cần đăng nhập lại.</p>}
       <div role="status" aria-live="polite">
         {progress || message}
         {problem && <p className="text-danger">{problem}</p>}

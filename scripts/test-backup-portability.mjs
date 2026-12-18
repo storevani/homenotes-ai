@@ -83,11 +83,18 @@ try {
   response = await request('/api/login', { method: 'POST', body: JSON.stringify({ username: 'portable', password: 'PortablePass123!' }) });
   response = await request('/api/login/2fa', { method: 'POST', body: JSON.stringify({ challenge: response.body.challenge, code: currentCode() }) });
   assert.equal(response.status, 200);
+  const sample = await request('/api/notes', { method:'POST', body: JSON.stringify({title:'Recovery',content:'Khôi phục nguyên văn 🌱',tags:['restore']}) });
+  assert.equal(sample.status,201);
   response = await request('/api/backup/create', { method: 'POST', body: JSON.stringify({ passphrase }) });
   assert.equal(response.status, 201);
   response = await request(`/api/backup/${response.body.id}/download`);
   assert.equal(response.status, 200);
-  fs.writeFileSync(backupFile, response.bytes);
+  const {FakeDriveProvider,uploadAndVerify} = await import('../dist-server/src/drive.js');
+  const provider = new FakeDriveProvider();
+  const remoteId = await uploadAndVerify(provider,'test.hnbak',response.bytes);
+  fs.writeFileSync(backupFile, await provider.download(remoteId));
+  provider.download = async () => Buffer.from('truncated');
+  await assert.rejects(uploadAndVerify(provider,'broken.hnbak',response.bytes), /verification failed/);
   await stop();
 
   execFileSync('node', ['scripts/restore-backup.mjs', backupFile, '--data-dir', targetDir, '--force'], {
@@ -111,6 +118,9 @@ try {
   assert.equal(response.body.needs2fa, true);
   response = await request('/api/login/2fa', { method: 'POST', body: JSON.stringify({ challenge: response.body.challenge, code: currentCode(1) }) });
   assert.equal(response.status, 200, 'restored TOTP authenticates under different server key');
+  const recovered = await request('/api/notes/' + sample.body.id);
+  assert.equal(recovered.body.content,sample.body.content);
+  assert.deepEqual(recovered.body.tags,sample.body.tags);
   console.log('BACKUP PORTABILITY PASS');
 } finally {
   await stop();

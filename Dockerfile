@@ -14,6 +14,7 @@ RUN addgroup -S app && adduser -S app -G app
 COPY --chown=app:app package.json package-lock.json* ./
 RUN apk add --no-cache python3 make g++ && npm ci --omit=dev && npm cache clean --force && apk del python3 make g++
 COPY --chown=app:app --from=build /app/dist-server ./dist-server
+COPY --from=build /app/server-rust/schema/device-sync.sql ./server-rust/schema/device-sync.sql
 COPY --chown=app:app --from=build /app/dist-client ./dist-client
 RUN install -d -o app -g app /app/data /app/data/attachments
 USER app

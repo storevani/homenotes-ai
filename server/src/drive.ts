@@ -46,6 +46,13 @@ export class LocalProvider implements StorageProvider {
   }
 }
 
+export async function uploadAndVerify(provider: StorageProvider, fileName: string, data: Buffer) {
+  const remoteId = await provider.upload(fileName, data);
+  const remote = await provider.download(remoteId);
+  if (!remote.equals(data)) throw new Error('Backup verification failed');
+  return remoteId;
+}
+
 export class FakeDriveProvider implements StorageProvider {
   name = 'fake-drive';
   private files = new Map<string, { name: string; data: Buffer; createdAt: string }>();

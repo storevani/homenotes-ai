@@ -1,4 +1,5 @@
 import type { Note } from './types';
+import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 
 export type OfflineDraft = {
   noteId: number;
@@ -23,11 +24,54 @@ export type DraftPersistence = 'queued' | 'backup' | 'failed';
 export type QueueRemoval = 'removed' | 'changed' | 'failed';
 
 const USER_KEY = 'hn-offline-user';
+const marker = 'hn1:';
+const encoder = new TextEncoder();
+let secret: Uint8Array | undefined;
+const sensitive = (key: string) => /^hn-(?:offline-\d+-|scoped-\d+-|draft-\d+)/.test(key);
+
+function protect(key: string, raw: string) {
+  if (!sensitive(key)) return raw;
+  if (!secret) throw new Error('Không mở được khóa bộ nhớ thiết bị.');
+  const nonce = crypto.getRandomValues(new Uint8Array(24));
+  const bytes = xchacha20poly1305(secret, nonce, encoder.encode(key)).encrypt(encoder.encode(raw));
+  let binary = String.fromCharCode(...nonce);
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  }
+  return marker + btoa(binary);
+}
+
+function parseStored(key: string, raw: string) {
+  if (!raw.startsWith(marker)) return JSON.parse(raw);
+  if (!secret) throw new Error('Không mở được khóa bộ nhớ thiết bị.');
+  const bytes = Uint8Array.from(atob(raw.slice(marker.length)), char => char.charCodeAt(0));
+  const cipher = xchacha20poly1305(secret, bytes.subarray(0,24), encoder.encode(key));
+  return JSON.parse(new TextDecoder().decode(cipher.decrypt(bytes.subarray(24))));
+}
+
+export function unlockCache(key: Uint8Array) {
+  if (key.length !== 32) throw new Error('Khóa bộ nhớ không hợp lệ.');
+  secret = key;
+  let complete = true;
+  const keys = Object.keys(localStorage).filter(sensitive);
+  for (const name of keys) {
+    try {
+      const raw = localStorage.getItem(name);
+      if (!raw || raw.startsWith(marker)) continue;
+      JSON.parse(raw);
+      const sealed = protect(name,raw);
+      if (localStorage.getItem(name) !== raw) { complete = false; continue; }
+      localStorage.setItem(name,sealed);
+      if (localStorage.getItem(name) !== sealed) complete = false;
+    } catch { complete = false; }
+  }
+  return complete;
+}
 
 function readJson<T>(key: string): T | null {
   try {
     const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) as T : null;
+    return raw ? parseStored(key,raw) as T : null;
   } catch { return null; }
 }
 
@@ -37,8 +81,9 @@ function writeJson(key: string, value: unknown): boolean {
   try {
     const json = JSON.stringify(value);
     if (typeof json !== 'string') return false;
-    localStorage.setItem(key, json);
-    return localStorage.getItem(key) === json;
+    const stored = protect(key,json);
+    localStorage.setItem(key, stored);
+    return localStorage.getItem(key) === stored;
   } catch { return false; }
 }
 
@@ -88,7 +133,7 @@ export function bindOfflineUser(user: { id: number; username: string; syncScope?
 export function cacheOfflineUser(user: any): void {
   if (!user?.id) return;
   bindOfflineUser(user);
-  writeJson(USER_KEY, { id: user.id, username: user.username, syncScope: user.syncScope });
+  writeJson(USER_KEY, { id: user.id, username: user.username, syncScope: user.syncScope, offlineCreate:user.offlineCreate });
 }
 
 export function getOfflineUser(): any | null {
@@ -155,7 +200,7 @@ function readQueueForWrite(userId: number, key = queueKey(userId)): Record<strin
   try {
     const raw = localStorage.getItem(key);
     if (raw === null) return {};
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = parseStored(key,raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     return parsed as Record<string, OfflineDraft>;
   } catch { return null; }
@@ -211,7 +256,7 @@ export function removeLocalDraftIfMatching(
     const key = localDraftKey(userId, noteId);
     const raw = localStorage.getItem(key);
     if (raw === null) return 'removed';
-    const current: unknown = JSON.parse(raw);
+    const current: unknown = parseStored(key,raw);
     if (!current || typeof current !== 'object' || !('content' in current) ||
         !('title' in current) || !('tags' in current)) return 'failed';
     if (!sameDraftContent(current as LocalDraftBackup, expected) ||
@@ -268,7 +313,7 @@ export function removeOfflineDraftIfUnchanged(userId: number, snapshot: OfflineD
   try {
     const raw = localStorage.getItem(key);
     if (raw === null) return 'removed';
-    drafts = JSON.parse(raw);
+    drafts = parseStored(key,raw);
     if (!drafts || typeof drafts !== 'object' || Array.isArray(drafts)) return 'failed';
   } catch { return 'failed'; }
   const current = drafts[String(snapshot.noteId)];

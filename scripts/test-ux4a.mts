@@ -4,7 +4,7 @@ import { JSDOM } from 'jsdom';
 import { RequestGate } from '../client/src/lib/requestGate.ts';
 import { recoveryMatches, canRestoreRecovery } from '../client/src/lib/recovery.ts';
 import { diffLines } from '../client/src/lib/diff.ts';
-import { removeLocalDraftIfMatching, cacheLocalDraft, getLocalDraft, queueOfflineDraft, getOfflineDrafts } from '../client/src/lib/offline.ts';
+import { unlockCache, removeLocalDraftIfMatching, cacheLocalDraft, getLocalDraft, queueOfflineDraft, getOfflineDrafts } from '../client/src/lib/offline.ts';
 import { attachDialogFocus, isDialogActive } from '../client/src/lib/dialogFocus.ts';
 
 const gate = new RequestGate();
@@ -27,6 +27,7 @@ const dom = new JSDOM('<!doctype html><button id="opener">Open</button><section 
 const w = dom.window;
 Object.assign(globalThis, { window: w, document: w.document, Node: w.Node, Element: w.Element, HTMLElement: w.HTMLElement, getComputedStyle: w.getComputedStyle.bind(w) });
 Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: w.localStorage });
+unlockCache(crypto.getRandomValues(new Uint8Array(32)));
 assert.ok(cacheLocalDraft(1, 9, after));
 queueOfflineDraft(1, { noteId: 9, title: 'Queued', content: 'keep', tags: '', baseRevision: 1 });
 assert.equal(removeLocalDraftIfMatching(1, 9, before), 'changed');

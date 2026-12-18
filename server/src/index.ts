@@ -17,7 +17,7 @@ import {
   restoreFromPayload, generateRecoveryKey, deriveBackupKey, encryptWithServerKey,
   decryptWithServerKey, datasetFingerprint,
 } from './backup.js';
-import { GoogleDriveProvider, driveAuthUrl, exchangeDriveCode } from './drive.js';
+import { GoogleDriveProvider, driveAuthUrl, exchangeDriveCode, uploadAndVerify } from './drive.js';
 import type { DriveTokens } from './drive.js';
 import {
   OllamaProvider, OpenAICompatibleProvider, FakeProvider, checkOllama, checkOpenAI,
@@ -81,9 +81,25 @@ function clearCookie(res: any, name: string) {
   res.setHeader('Set-Cookie', `${name}=; HttpOnly; Path=/; Max-Age=0; SameSite=Lax${secure}`);
 }
 type Authed = { user: { id: number; username: string; email: string | null }; session: any };
+db.exec(fs.readFileSync(new URL('../../server-rust/schema/device-sync.sql', import.meta.url), 'utf8'));
+db.exec(`CREATE TABLE IF NOT EXISTS offline_creations (
+  scope TEXT NOT NULL REFERENCES device_sync_state(scope) ON DELETE CASCADE,
+  token TEXT NOT NULL, note_id INTEGER NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(scope,token))`);
+function syncState(userId: number) {
+  const existing = row<{scope:string; snapshot:string; total:number}>('SELECT scope,stamp AS snapshot,total FROM device_sync_state WHERE user_id=?',userId);
+  if (existing) return existing;
+  db.prepare(`INSERT OR IGNORE INTO device_sync_state(user_id,scope,stamp,total)
+    SELECT ?,lower(hex(randomblob(32))),lower(hex(randomblob(16))),count(*) FROM notes WHERE user_id=?`).run(userId,userId);
+  return row<{scope:string; snapshot:string; total:number}>('SELECT scope,stamp AS snapshot,total FROM device_sync_state WHERE user_id=?',userId)!;
+}
+function syncIdentity(req: express.Request, userId: number) {
+  return req.get('X-HomeNotes-Sync') === '1' ? {syncScope: syncState(userId).scope, offlineCreate:true} : {};
+}
 function requireAuth(req: any, res: any, next: any) {
   const auth = getSession(parseCookies(req.headers.cookie).hn_session);
   if (!auth) return res.status(401).json({ error: 'unauthorized' });
+  const scope = req.get('X-HomeNotes-Sync-Scope');
+  if (scope !== undefined && scope !== syncState(auth.user.id).scope) return res.status(412).json({error:'account changed'});
   (req as any).auth = auth as Authed;
   next();
 }
@@ -325,7 +341,7 @@ app.post('/api/login', async (req, res) => {
   }
   const s = createSession(u.id, req.headers['user-agent']);
   cookies(res, 'hn_session', s.token, 7 * 24 * 3600);
-  res.json({ ok: true, user: { id: u.id, username: u.username, isAdmin: isAdmin(u.id) }, csrfToken: s.csrf });
+  res.json({ ok: true, user: { id: u.id, username: u.username, isAdmin: isAdmin(u.id), ...syncIdentity(req,u.id) }, csrfToken: s.csrf });
 });
 // Step 2 of login: TOTP code or one-time recovery code, bound to a challenge.
 app.post('/api/login/2fa', async (req, res) => {
@@ -347,7 +363,7 @@ app.post('/api/login/2fa', async (req, res) => {
     twoFaFails.delete(key);
     const s = createSession(u.id, req.headers['user-agent']);
     cookies(res, 'hn_session', s.token, 7 * 24 * 3600);
-    return res.json({ ok: true, user: { id: u.id, username: u.username, isAdmin: isAdmin(u.id) }, csrfToken: s.csrf });
+    return res.json({ ok: true, user: { id: u.id, username: u.username, isAdmin: isAdmin(u.id), ...syncIdentity(req,u.id) }, csrfToken: s.csrf });
   }
   // Recovery code path (one-time; consumed on success, never reusable).
   let recovered = false;
@@ -361,7 +377,7 @@ app.post('/api/login/2fa', async (req, res) => {
     twoFaFails.delete(key);
     const s = createSession(u.id, req.headers['user-agent']);
     cookies(res, 'hn_session', s.token, 7 * 24 * 3600);
-    return res.json({ ok: true, user: { id: u.id, username: u.username, isAdmin: isAdmin(u.id) }, csrfToken: s.csrf });
+    return res.json({ ok: true, user: { id: u.id, username: u.username, isAdmin: isAdmin(u.id), ...syncIdentity(req,u.id) }, csrfToken: s.csrf });
   }
   recordTwoFaFail(key);
   failChallenge(ch.id);
@@ -369,7 +385,7 @@ app.post('/api/login/2fa', async (req, res) => {
 });
 app.get('/api/me', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
-  res.json({ user: { ...a.user, isAdmin: isAdmin(a.user.id) }, csrfToken: a.session.csrf_token });
+  res.json({ user: { ...a.user, isAdmin: isAdmin(a.user.id), ...syncIdentity(req,a.user.id) }, csrfToken: a.session.csrf_token });
 });
 app.post('/api/logout', requireAuth, requireCsrf, (req, res) => {
   db.prepare('DELETE FROM sessions WHERE id=?').run((req as any).auth.session.id);
@@ -452,7 +468,7 @@ app.post('/api/2fa/setup/verify', setupAuth, async (req, res) => {
     consumeChallenge((req as any).enforce.challenge.id);
     const s = createSession(userId, req.headers['user-agent']);
     cookies(res, 'hn_session', s.token, 7 * 24 * 3600);
-    return res.json({ ok: true, recoveryCodes: codes, user: { id: userId, username: u.username, isAdmin: isAdmin(userId) }, csrfToken: s.csrf });
+    return res.json({ ok: true, recoveryCodes: codes, user: { id: userId, username: u.username, isAdmin: isAdmin(userId), ...syncIdentity(req,userId) }, csrfToken: s.csrf });
   }
   res.json({ ok: true, recoveryCodes: codes });
 });
@@ -689,6 +705,56 @@ app.get('/api/tags', requireAuth, (req, res) => {
   res.json(all(`SELECT t.name, COUNT(n.id) count FROM tags t
     JOIN note_tags nt ON nt.tag_id=t.id JOIN notes n ON n.id=nt.note_id
     WHERE n.user_id=? GROUP BY t.id ORDER BY t.name`, a.user.id));
+});
+app.get(['/api/sync/status','/api/sync/notes'], requireAuth, (req,res) => {
+  const {user} = (req as any).auth as Authed;
+  const state = syncState(user.id);
+  const status = {...state,userId:user.id,username:user.username};
+  res.set('Cache-Control','no-store');
+  if (req.path.endsWith('/status')) return res.json(status);
+  const limit = Number(req.query.limit ?? 100);
+  const cursor = req.query.cursor;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100 || (cursor !== undefined &&
+      (typeof cursor !== 'string' || !/^[a-f0-9]{32}:\d{1,16}$/.test(cursor)))) return res.sendStatus(400);
+  const [stamp,after] = String(cursor ?? state.snapshot + ':0').split(':');
+  if (stamp !== state.snapshot) return res.sendStatus(409);
+  const notes = [];
+  let bytes = 0;
+  let nextCursor = null;
+  for (const note of db.prepare('SELECT * FROM notes WHERE user_id=? AND id>? ORDER BY id LIMIT ?').iterate(user.id,Number(after),limit+1)) {
+    bytes += Buffer.byteLength(String(note.content));
+    if (notes.length === limit || (notes.length && bytes > 2097152)) {
+      nextCursor = stamp + ':' + notes[notes.length-1].id;
+      break;
+    }
+    notes.push(note);
+  }
+  res.json({...status,notes:serializeNotes(notes),nextCursor});
+});
+app.post('/api/sync/create', requireAuth, requireCsrf, (req,res) => {
+  const {user} = (req as any).auth as Authed;
+  const scope = req.get('X-HomeNotes-Sync-Scope');
+  if (!scope) return res.sendStatus(412);
+  const {token,title,content} = req.body ?? {};
+  if (typeof token !== 'string' || !/^[a-f0-9]{32}$/.test(token) || typeof title !== 'string' || typeof content !== 'string') return res.sendStatus(400);
+  const digest = sha256(JSON.stringify([title,content]));
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const prior = row<{note_id:number;digest:string}>('SELECT * FROM offline_creations WHERE scope=? AND token=?',scope,token);
+    if (prior && (prior.digest !== digest || !noteOf(user.id,prior.note_id))) {
+      db.exec('ROLLBACK');
+      return res.sendStatus(409);
+    }
+    const id = prior?.note_id ?? Number(db.prepare('INSERT INTO notes (title,content,user_id,sort_order) VALUES (?,?,?,?)')
+      .run(cleanTitle(title),content,user.id,nextSortOrder(user.id,null,null)).lastInsertRowid);
+    if (!prior) {
+      refreshBacklinks(id,content,user.id);
+      db.prepare('INSERT INTO offline_creations VALUES (?,?,?,?)').run(scope,token,id,digest);
+    }
+    const note = serializeNote(noteOf(user.id,id));
+    db.exec('COMMIT');
+    return res.json({token,note,scope});
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
 });
 app.post('/api/notes', requireAuth, requireCsrf, (req, res) => {
   const a = (req as any).auth as Authed;
@@ -1138,19 +1204,40 @@ function driveRedirectUri(req: any): string {
 }
 async function enforceRetention() {
   const retention = Math.max(3, parseInt(getSetting('backup_retention') || '7', 10) || 7);
-  const rows = all<any>('SELECT * FROM backups ORDER BY created_at DESC');
+  const rows = all<any>('SELECT * FROM backups ORDER BY created_at DESC,id DESC');
+  const protectedIds = new Set(rows.filter(record => record.drive_file_id).slice(0, retention).map(record => record.id));
   if (rows.length <= retention) return;
   // Never delete all backups: the newest `retention` rows (min 3) always stay.
   for (const r of rows.slice(retention)) {
-    try { fs.unlinkSync(path.join(BACKUP_DIR, path.basename(r.file_name))); } catch {}
+    if (protectedIds.has(r.id)) continue;
     if (r.drive_file_id) {
-      try { const p = getDriveProvider(); if (p) await p.remove(r.drive_file_id); } catch (e) { log('retention drive delete failed', { id: r.id }); }
+      try {
+        const provider = getDriveProvider();
+        if (!provider) continue;
+        await provider.remove(r.drive_file_id);
+      } catch { log('retention drive delete failed', { id: r.id }); continue; }
     }
+    try { fs.unlinkSync(path.join(BACKUP_DIR, path.basename(r.file_name))); } catch {}
     db.prepare('DELETE FROM backups WHERE id=?').run(r.id);
     log('backup retention deleted', { id: r.id, file: r.file_name });
   }
 }
+async function verifiedUpload(provider: GoogleDriveProvider, fileName: string, id: number) {
+  try {
+    const data = fs.readFileSync(path.join(BACKUP_DIR, fileName));
+    const driveId = await uploadAndVerify(provider, fileName, data);
+    db.prepare('UPDATE backups SET drive_file_id=?, storage=? WHERE id=?').run(driveId, 'local+drive', id);
+    setSetting('backup_drive_ok', new Date().toISOString());
+    setSetting('backup_drive_error', '');
+    return driveId;
+  } catch {
+    const message = 'Chưa xác minh được bản sao Google Drive. Kiểm tra kết nối và dung lượng.';
+    setSetting('backup_drive_error', message);
+    throw new Error(message);
+  }
+}
 async function runAutoBackup(reason: string) {
+  setSetting('backup_last_run', new Date().toISOString());
   const keyRec = getAutoKey();
   if (!keyRec) {
     setSetting('backup_last_error', 'Auto backup chưa có khóa: hãy thiết lập passphrase trong Settings → Backup & Restore.');
@@ -1163,16 +1250,14 @@ async function runAutoBackup(reason: string) {
     setSetting('backup_last_run', new Date().toISOString());
     setSetting('backup_last_ok', new Date().toISOString());
     setSetting('backup_last_error', '');
-    await enforceRetention();
     const provider = getDriveProvider();
     if (provider) {
       try {
-        const data = fs.readFileSync(path.join(BACKUP_DIR, rec.fileName));
-        const driveId = await provider.upload(rec.fileName, data);
-        db.prepare('UPDATE backups SET drive_file_id=?, storage=? WHERE id=?').run(driveId, 'local+drive', id);
+        await verifiedUpload(provider,rec.fileName,id);
       } catch (e: any) { log('auto backup drive upload failed', { error: String(e?.message || e) }); }
     }
-    log('auto backup ok', { file: rec.fileName, reason });
+    await enforceRetention();
+    log('auto backup local ok', { file: rec.fileName, reason });
   } catch (e: any) {
     setSetting('backup_last_error', String(e?.message || e));
     log('auto backup failed', { error: String(e?.message || e) });
@@ -1213,6 +1298,8 @@ app.get('/api/backup/status', requireAuth, requireAdmin, (_req, res) => {
     autoKeySet: !!getAutoKey(),
     lastRun: getSetting('backup_last_run') || null,
     lastOk: getSetting('backup_last_ok') || null,
+    driveVerified: getSetting('backup_drive_ok') || null,
+    driveError: getSetting('backup_drive_error') || null,
     lastError: getSetting('backup_last_error') || null,
     count,
   });
@@ -1242,17 +1329,15 @@ app.post('/api/backup/create', requireAuth, requireAdmin, requireCsrf, async (re
   setSetting('backup_last_run', new Date().toISOString());
   setSetting('backup_last_ok', new Date().toISOString());
   setSetting('backup_last_error', '');
-  await enforceRetention();
   let driveFileId: string | null = null;
   let driveError: string | null = null;
   const provider = getDriveProvider();
   if (provider) {
     try {
-      const data = fs.readFileSync(path.join(BACKUP_DIR, rec.fileName));
-      driveFileId = await provider.upload(rec.fileName, data);
-      db.prepare('UPDATE backups SET drive_file_id=?, storage=? WHERE id=?').run(driveFileId, 'local+drive', id);
+      driveFileId = await verifiedUpload(provider,rec.fileName,id);
     } catch (e: any) { driveError = String(e?.message || e); log('backup drive upload failed', { error: driveError }); }
   }
+  await enforceRetention();
   log('backup created', { id, file: rec.fileName, size: rec.size, drive: !!driveFileId });
   res.status(201).json({ id, fileName: rec.fileName, size: rec.size, counts: rec.manifest.counts, checksum: rec.manifest.payloadSha256, fingerprint: datasetFingerprint(rec.manifest), createdAt: rec.createdAt, driveFileId, driveError });
 });

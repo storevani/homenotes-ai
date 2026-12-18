@@ -394,6 +394,36 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
 }
 .hn-list-header { background: linear-gradient(150deg, var(--hn-bg), var(--hn-surface) 78%); }
+.hn-date-group {
+  display: flex; align-items: center; gap: .75rem; padding: .65rem .85rem .45rem;
+  color: var(--hn-muted); font-size: .8rem; font-weight: 600;
+}
+.hn-date-group::after { content: ''; height: 1px; flex: 1; background: var(--hn-line); }
+@media (max-width: 1023px) {
+  .hn-workspace:has(.hn-mobile-dock) .hn-list-scroll { padding-bottom: .5rem; }
+  .hn-mobile-dock {
+    display: grid; grid-template-columns: repeat(3, 1fr) 1.2fr; flex: none; align-items: center;
+    padding-inline: clamp(.35rem, 2vw, 1rem); padding-top: .4rem; border-top: 1px solid var(--hn-line);
+    background: linear-gradient(120deg, var(--hn-surface), var(--hn-bg));
+  }
+  .hn-mobile-dock button {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .2rem;
+    min-height: 48px; font-size: .7rem; font-weight: 500;
+  }
+  .hn-mobile-dock .hn-compose {
+    min-height: 44px; font-size: .84rem; font-weight: 600; border-radius: 1rem;
+    color: white; background: var(--hn-accent); box-shadow: 0 4px 14px color-mix(in srgb, var(--hn-accent) 24%, transparent);
+  }
+  .hn-mobile-dock button:active { opacity: .72; }
+  .hn-list-scroll article { margin-bottom: .2rem; padding-block: .7rem; }
+  .hn-list-scroll article:not(:has([aria-current])) { border-radius: 0; border-bottom-color: var(--hn-line); }
+}
+@media (max-height: 480px) and (max-width: 1023px) {
+  .hn-mobile-dock { padding-block: 0 env(safe-area-inset-bottom, 0px); }
+  .hn-mobile-dock button { min-height: 44px; flex-direction: row; }
+  .hn-mobile-dock svg { display: none; }
+  .hn-list-header { padding-block: .25rem; }
+}
 .hn-editor-pane { container: note-editor / inline-size; }
 .hn-editor-touch { min-width: 44px; min-height: 44px; }
 .hn-editor-header :is(button[aria-label='Menu thao tác'], button[aria-label='Tìm trong ghi chú']) { min-width: 44px; min-height: 44px; }

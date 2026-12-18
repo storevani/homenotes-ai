@@ -3,11 +3,13 @@
 import { api, ApiError } from './api';
 import { getOfflineUser, getOfflineDrafts, getOfflineNote, readDraftArchive } from './offline';
 import type { Note } from './types';
+import { vault } from './deviceVault';
 
 export type DeviceOwner = { id: number; username: string; syncScope?: string };
 type Identity = { userId: number; username: string; scope: string };
 type Status = Identity & { snapshot: string; total: number };
 export type CopyInfo = Status & {
+  encrypted?: boolean;
   savedAt: string; versions: [number, number][];
   // Only exact, acknowledged POSTs since the last verified snapshot. A
   // missing ID in an arbitrary cache could just as easily be a purged note.
@@ -109,16 +111,20 @@ export async function clearDeviceCopy(owner: DeviceOwner, expected?: CopyInfo) {
   });
 }
 export async function readCopy(owner: DeviceOwner) {
-  return transact(owner, false, ({ info }, tx) => {
+  const saved = await transact(owner, false, ({ info }, tx) => {
     const read = tx.objectStore('notes').getAll(keys(owner.id));
     return () => {
       if (!info) return null;
-      const notes: Note[] = read.result;
-      if (notes.length !== info.total || notes.some((note, i) =>
-        note.id !== info.versions[i][0] || note.revision !== info.versions[i][1])) fail(incomplete);
-      return { info, notes };
+      return { info, rows: read.result };
     };
   });
+  if (!saved) return null;
+  const {info, rows} = saved;
+  if (rows.length !== info.total) fail(incomplete);
+  const device = info.encrypted ? await vault(info.scope) : null;
+  const notes: Note[] = device ? await Promise.all(rows.map((data,index) => device.read<Note>(String(info.versions[index][0]),data))) : rows;
+  if (notes.some((note,index) => note.id !== info.versions[index][0] || note.revision !== info.versions[index][1])) fail(incomplete);
+  return {info,notes};
 }
 
 // Only allow note fields. Session, server settings and attachment bodies are
@@ -144,9 +150,12 @@ function decodeNote(value: Note & { user_id?: number }, uid: number): Note {
 // Keep it in the same atomic replica, never in the unsent draft queue.
 export async function recordAcknowledgement(owner: DeviceOwner, value: Note, created: boolean) {
   if (!owner.syncScope || !globalThis.indexedDB) return;
+  const previous = await copyInfo(owner);
+  if (!previous) return;
+  const sealed = previous.encrypted ? await (await vault(owner.syncScope)).seal(String(value.id),decodeNote(value,owner.id)) : null;
   await transact(owner, true, ({ info }, tx) => {
     const done = () => undefined;
-    if (!info || !sameOwner(owner, getOfflineUser())) return done;
+    if (!info || info.encrypted !== previous.encrypted || !sameOwner(owner, getOfflineUser())) return done;
     const localIds = info.createdSincePull ?? [];
     const tracked = localIds.includes(value.id);
     if (!created && !tracked) return done;
@@ -160,7 +169,7 @@ export async function recordAcknowledgement(owner: DeviceOwner, value: Note, cre
       ...info, versions: [...versions].sort(([a], [b]) => a - b), total: versions.size,
       createdSincePull: tracked ? localIds : [...localIds, note.id],
     };
-    tx.objectStore('notes').put(note, [owner.id, note.id]);
+    tx.objectStore('notes').put(sealed ?? note, [owner.id, note.id]);
     tx.objectStore('copies').put({ generation: generation(), info: next }, owner.id);
     return done;
   });
@@ -186,7 +195,7 @@ export async function pullCopy(
     return data;
   };
   const { scope, userId, username, snapshot, total } = await page('status');
-  if (original.info?.snapshot === snapshot && original.info.total === total && !original.info.createdSincePull?.length) return original.info;
+  if (original.info?.encrypted && original.info.snapshot === snapshot && original.info.total === total && !original.info.createdSincePull?.length) return original.info;
   progress(0, total);
   const notes: Note[] = [];
   const seen = new Set<string>();
@@ -215,15 +224,17 @@ export async function pullCopy(
       fail(warning + ' Bản sao cũ vẫn còn. Xuất JSON trước khi đồng bộ thủ công.');
     }
   }
+  const device = await vault(scope);
+  const encrypted = await Promise.all(notes.map(note => device.seal(String(note.id),note)));
   const final = await page('status');
   if (final.snapshot !== snapshot || final.total !== total) fail(incomplete);
-  const info: CopyInfo = { scope, userId, username, snapshot, total, versions: [...revisions], savedAt: new Date().toISOString() };
+  const info: CopyInfo = { encrypted:true, scope, userId, username, snapshot, total, versions: [...revisions], savedAt: new Date().toISOString() };
   await transact(owner, true, (slot, tx) => {
     guard();
     if (slot.generation !== original.generation) fail(changed);
     const store = tx.objectStore('notes');
     store.delete(keys(userId));
-    for (const note of notes) store.put(note, [userId, note.id]);
+    notes.forEach((note,index) => store.put(encrypted[index], [userId, note.id]));
     tx.objectStore('copies').put({ generation: generation(), info }, userId);
     return () => undefined;
   });
@@ -233,10 +244,11 @@ export async function pullCopy(
 export async function deviceNote(owner: DeviceOwner, noteId: number): Promise<Note | null> {
   const recent = getOfflineNote(owner.id, noteId);
   if (!owner.syncScope) return recent;
-  const archived = await transact(owner, false, ({ info }, tx) => {
+  const saved = await transact(owner, false, ({ info }, tx) => {
     const read = tx.objectStore('notes').get([owner.id, noteId]);
-    return (): Note | null => info ? read.result ?? null : null;
+    return () => info && read.result ? {encrypted:info.encrypted,value:read.result} : null;
   }).catch(() => null);
+  const archived: Note | null = saved?.encrypted ? await (await vault(owner.syncScope)).read(String(noteId),saved.value) : saved?.value ?? null;
   const note = !archived || (recent && recent.revision >= archived.revision) ? recent : archived;
   const draft = getOfflineDrafts(owner.id).find(d => d.noteId === noteId);
   return note && draft ? { ...note, title: draft.title, content: draft.content, revision: draft.baseRevision,

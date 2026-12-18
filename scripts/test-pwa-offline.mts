@@ -15,6 +15,7 @@ Object.defineProperty(globalThis, 'localStorage', {
 });
 
 const offline = await import('../client/src/lib/offline.ts');
+offline.unlockCache(crypto.getRandomValues(new Uint8Array(32)));
 const note = {
   id: 9, notebook_id: null, parent_note_id: null, title: 'Cached', content: 'Body', icon: null,
   cover_attachment_id: null, sort_order: 0, properties_json: {}, revision: 4, is_pinned: false,

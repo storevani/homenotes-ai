@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Search, Plus, FileText, Folder, Sun, Moon, Monitor, Palette, Shield, Trash2, Star, Pin, Clock, X, PenLine, ListChecks } from 'lucide-react';
-import { apiGet } from '../lib/api';
+import { api } from '../lib/api';
+import { readCopy, sameOwner, serverUnavailable, type DeviceOwner } from '../lib/deviceCopy';
+import { getOfflineDrafts, getOfflineUser, getOfflineNote } from '../lib/offline';
 import { useDialogFocus } from '../lib/dialogFocus';
 import type { Note, Notebook } from '../lib/types';
 import { plainPreview } from '../lib/types';
@@ -8,7 +10,23 @@ import { themes, type ThemeId } from '../lib/themes';
 
 type Item = { kind: 'action' | 'note' | 'notebook'; id: string; title: string; hint: string; run: () => void };
 
-export default function CommandPalette({ open, onClose, onSelectNote, onCreateNote, onQuickCapture, onOpenTasks, onGoFilter, onGoNotebook, onSetTheme, onOpenSecurity, notebooks }: {
+const normalize = (text: string) => text.toLocaleLowerCase('vi').normalize('NFD').replace(/\p{M}/gu,'').replace(/đ/g,'d');
+
+async function localIndex(user: DeviceOwner) {
+  const copy = user.syncScope && await readCopy(user);
+  if (!copy || !sameOwner(user,getOfflineUser())) throw new Error('Chưa có bản sao');
+  const drafts = new Map(getOfflineDrafts(user.id).map(item => [item.noteId,item]));
+  return copy.notes.filter(note => !note.deleted_at).map(note => {
+    const draft = drafts.get(note.id);
+    const recent = getOfflineNote(user.id,note.id);
+    const current = recent && recent.revision >= note.revision ? recent : note;
+    const value = draft ? {...current, title:draft.title, content:draft.content, tags:draft.tags.split(',')} : current;
+    return { note:value, title:normalize(value.title), text:normalize([value.title,...value.tags,value.content].join(' ')) };
+  });
+}
+
+export default function CommandPalette({ open, user, onClose, onSelectNote, onCreateNote, onQuickCapture, onOpenTasks, onGoFilter, onGoNotebook, onSetTheme, onOpenSecurity, notebooks }: {
+  user: DeviceOwner;
   open: boolean; onClose: () => void; onSelectNote: (n: Note, query: string) => void; onCreateNote: () => void;
   onQuickCapture: () => void; onOpenTasks: () => void;
   onGoFilter: (f: '' | 'recent' | 'favorites' | 'pinned' | 'trash') => void; onGoNotebook: (id: number | null) => void;
@@ -18,6 +36,8 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
   const [results, setResults] = useState<Note[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState(false);
+  const [local, setLocal] = useState(false);
+  const index = useRef<ReturnType<typeof localIndex> | null>(null);
   const [idx, setIdx] = useState(0);
   const [retry, setRetry] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -28,23 +48,38 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
 
   useEffect(() => { if (open) { setQ(''); setResults([]); setSearching(false); setSearchError(false); setIdx(0); inputRef.current?.focus(); } }, [open ]);
   useEffect(() => {
+    setLocal(false);
     if (!open || !q.trim()) { setResults([]); setSearching(false); setSearchError(false); return; }
+    const controller = new AbortController();
     let cancelled = false;
     setSearching(true);
     setResults([]); setIdx(0);
     setSearchError(false);
     const t = setTimeout(async () => {
       try {
-        const data = await apiGet('/api/notes?q=' + encodeURIComponent(q.trim()));
-        if (!cancelled) { setResults(data.slice(0, 8)); setIdx(0); }
+        if (navigator.onLine) {
+          try {
+            const data = await api('/api/notes?q=' + encodeURIComponent(q.trim()), {signal:AbortSignal.any([controller.signal,AbortSignal.timeout(4000)])});
+            if (!cancelled) { setResults(data.slice(0, 30)); setIdx(0); }
+            return;
+          } catch (error) { if (cancelled || !serverUnavailable(error)) throw error; }
+        }
+        index.current ??= localIndex(user);
+        const entries = await index.current;
+        if (cancelled || !sameOwner(user,getOfflineUser())) return;
+        const terms = normalize(q.trim()).split(/\s+/);
+        const matches = entries.filter(entry => terms.every(term => entry.text.includes(term)));
+        const titleHit = (title: string) => Number(terms.every(term => title.includes(term)));
+        matches.sort((left,right) => titleHit(right.title) - titleHit(left.title));
+        setResults(matches.map(entry => entry.note)); setLocal(true); setIdx(0);
       } catch {
-        if (!cancelled) { setResults([]); setSearchError(true); }
+        if (!cancelled) { index.current = null; setResults([]); setSearchError(true); }
       } finally {
         if (!cancelled) setSearching(false);
       }
-    }, 250);
-    return () => { cancelled = true; clearTimeout(t); };
-  }, [q, open, retry]);
+    }, navigator.onLine ? 200 : 80);
+    return () => { cancelled = true; controller.abort(); clearTimeout(t); };
+  }, [q, open, retry, user]);
 
   if (!open) return null;
   const actions: Item[] = [
@@ -102,6 +137,7 @@ export default function CommandPalette({ open, onClose, onSelectNote, onCreateNo
           <button type="button" aria-label="Đóng" onClick={onClose} className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><X size={16} /></button>
         </div>
         <div ref={resultsRef} className="max-h-[55dvh] overflow-y-auto p-2" aria-live="polite">
+          {local && <p role="status" className="px-3 py-2 text-xs text-accentink">Bản sao trên thiết bị · {results.length} kết quả</p>}
           {searchError && <div className="text-sm text-danger px-3 py-2 text-center" role="alert">Không tìm kiếm được. <button type="button" className="underline" onClick={() => setRetry(n => n + 1)}>Thử lại</button></div>}
           {searching && <p className="text-xs text-muted px-3 py-2" role="status">Đang tìm kiếm…</p>}
           {!searchError && !searching && all.length === 0 ? (
