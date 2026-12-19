@@ -35,6 +35,15 @@ struct Upload {
     name: String,
     data: Bytes,
 }
+pub(super) fn checked_mime(name: &str, data: Bytes) -> Option<&'static str> {
+    if !safe_name(name) || name.len() > 255 || data.len() > 10 * MIB {
+        return None;
+    }
+    kind(&Upload {
+        name: name.into(),
+        data,
+    })
+}
 fn kind(f: &Upload) -> Option<&'static str> {
     let bytes = &f.data[..];
     let ext = FsPath::new(&f.name)

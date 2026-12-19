@@ -45,6 +45,9 @@ fn stamp(c: &Connection, uid: i64) -> Result<Stamp> {
 pub fn identify(c: &Connection, r: &Call, uid: i64, user: &mut Value) -> Result<()> {
     if r.header("x-homenotes-sync") == "1" {
         user["syncScope"] = Value::String(stamp(c, uid)?.scope);
+        if user["isAdmin"] == true {
+            user["joplinSync"] = Value::Bool(true);
+        }
     }
     Ok(())
 }

@@ -646,6 +646,7 @@ pub fn handle(db: &mut Database, r: &Call, uid: i64) -> Result {
         }
     }?;
     tx.commit()?;
+    joplin::changed();
     for file in files {
         if safe_name(&file) {
             let _ = std::fs::remove_file(db.dir.join("attachments").join(file));

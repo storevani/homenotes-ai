@@ -13,7 +13,7 @@ mod codec;
 mod drive;
 
 const MAX_FILE: usize = 200 * 1024 * 1024;
-static OPERATION: Mutex<()> = Mutex::const_new(());
+pub(super) static OPERATION: Mutex<()> = Mutex::const_new(());
 static CHANGED: Notify = Notify::const_new();
 
 pub fn routes() -> Router<App> {

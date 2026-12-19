@@ -4,6 +4,7 @@ mod backup;
 mod crypto;
 mod db;
 mod files;
+mod joplin;
 mod notes;
 mod proxy;
 mod sync;
@@ -360,6 +361,7 @@ fn routes() -> Router<App> {
         .merge(files::routes())
         .merge(ai::routes())
         .merge(backup::routes())
+        .merge(joplin::routes())
         .route("/api/health", get(health))
         .route("/api/setup-status", get(api))
         .route("/api/setup", post(api))
@@ -411,6 +413,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|| dir.join("homenotes.db"));
     let db = Arc::new(Mutex::new(Database::open(dir, path)?));
     backup::schedule(db.clone());
+    joplin::start(db.clone());
     let cleanup = db.clone();
     tokio::spawn(async move {
         loop {

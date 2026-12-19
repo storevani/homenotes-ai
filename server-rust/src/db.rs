@@ -117,6 +117,7 @@ fn migrate(c: &mut Connection) -> rusqlite::Result<()> {
     )?;
     // Optional device-sync metadata is additive, Node v7 remains readable.
     tx.execute_batch(include_str!("../schema/device-sync.sql"))?;
+    tx.execute_batch(include_str!("../schema/joplin.sql"))?;
     tx.prepare("SELECT user_id,scope,stamp,total FROM device_sync_state")?;
     tx.commit()
 }

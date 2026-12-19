@@ -31,6 +31,7 @@ import { Menu, Plus, Search, Palette, PanelLeft, LogOut, MoreHorizontal, Loader2
 import CommandPalette from './components/CommandPalette';
 const SecurityPanel = lazy(() => import('./components/SecurityPanel'));
 const BackupPanel = lazy(() => import('./components/BackupPanel'));
+const JoplinPanel = lazy(() => import('./components/JoplinPanel'));
 const AIPanel = lazy(() => import('./components/AIPanel'));
 const TemplatesModal = lazy(() => import('./components/TemplatesModal'));
 const TaskCenter = lazy(() => import('./components/TaskCenter'));
@@ -172,6 +173,7 @@ export default function App() {
   const [loginCode, setLoginCode] = useState('');
   const [securityOpen, setSecurityOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
+  const [joplinOpen, setJoplinOpen] = useState(false);
   const [secStatus, setSecStatus] = useState<any>(null);
   const [secSessions, setSecSessions] = useState<any[]>([]);
   const [setupData, setSetupData] = useState<any>(null);
@@ -466,6 +468,23 @@ export default function App() {
   }, []);
   useEffect(() => { if (user) { loadAll(); loadTree(); loadTemplates(); } }, [user, loadAll, loadTree, loadTemplates]);
   useEffect(() => { if (userId) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [userId, loadNotes]);
+  useEffect(() => {
+    if (!user?.joplinSync || !online) return;
+    let active = true;
+    let lastPull = '';
+    const check = async () => {
+      if (document.hidden || !active) return;
+      try {
+        const {account} = await apiGet('/api/joplin');
+        if (!active || !account?.enabled || !account.last_pull || account.last_pull === lastPull) return;
+        lastPull = account.last_pull;
+        void loadNotes(); void loadTree(); void loadAll();
+      } catch {}
+    };
+    const timer = window.setInterval(check, 30000);
+    document.addEventListener('visibilitychange', check);
+    return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', check); };
+  }, [user, online, loadNotes, loadTree, loadAll]);
   useEffect(() => { if (userId) setSyncPending(getOfflineDrafts(userId).length); }, [userId]);
   useLayoutEffect(() => {
     selectionGeneration.current++;
@@ -882,7 +901,7 @@ export default function App() {
     setSecErr(''); setSecMsg(''); setConfirm(null); setMoveTarget(null);
     setAiOpen(false); setBackupOpen(false); setSecurityOpen(false); setAppMenuOpen(false); setFocusMode(false);
     setPaletteOpen(false); setTemplatesOpen(false); setTaskCenterOpen(false);
-    setQuickCaptureOpen(false); setRenameNb(null);
+    setQuickCaptureOpen(false); setRenameNb(null); setJoplinOpen(false);
     noteRevisions.current.clear();
     activeUser.current = null;
     setExpectedScope(); setCsrf(''); setOldOwner(null); setDeviceOpen(false);
@@ -1432,6 +1451,7 @@ export default function App() {
                 <Palette size={17} /> Chọn giao diện
               </button>
               {user.offlineCreate && <button type="button" role="menuitem" className="w-full flex items-center p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setInboxOpen(true); }}>Ghi chú ngoại tuyến</button>}
+              {user.joplinSync && <button type="button" role="menuitem" className="w-full flex items-center p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setJoplinOpen(true); }}>Đồng bộ Joplin</button>}
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setDeviceOpen(true); }}>Bản sao trên thiết bị</button>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); void openSecurity(); }}>Bảo mật &amp; 2FA</button>
               <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm text-danger hover:bg-hover" onClick={() => { setAppMenuOpen(false); void doLogout(); }}><LogOut size={16} /> Đăng xuất</button>
@@ -1593,6 +1613,7 @@ export default function App() {
         onLogoutAll={() => setConfirm({ type: 'logout-all' })}
         onToggleRequire2fa={async v => { try { const r = await apiPost('/api/admin/require-2fa', { require2fa: v }); setSecStatus((s: any) => ({ ...s, require2fa: r.require2fa })); } catch (err: any) { setSecErr(err.message); } }} />}
       {backupOpen && <BackupPanel open onClose={() => setBackupOpen(false)} toast={toastMsg} />}
+      {joplinOpen && <JoplinPanel close={() => setJoplinOpen(false)} refresh={() => { void loadAll(); void loadTree(); void loadNotes(); }} />}
 
       {templatesOpen && <TemplatesModal open onClose={() => setTemplatesOpen(false)} templates={templates}
         currentNoteTitle={selected?.title ?? null} onUse={t => { setTemplatesOpen(false); createFromTemplate(t); }}
