@@ -209,15 +209,183 @@ impl Plan {
     }
 }
 
+fn export_key(content: &str) -> Option<(String, String)> {
+    let normalized = content.replace("\r\n", "\n");
+    let (header, body) = normalized
+        .strip_prefix("---\ntitle: ")?
+        .split_once("\n---\n")?;
+    let (title, fields) = header.split_once("\nupdated: ")?;
+    let (updated, rest) = fields.split_once("\ncreated: ")?;
+    let mut lines = rest.lines();
+    let created = lines.next()?;
+    let timestamp = |value: &str| {
+        value.len() == 19
+            && value.bytes().enumerate().all(|(index, byte)| match index {
+                4 | 7 => byte == b'-',
+                10 => byte == b' ',
+                13 | 16 => byte == b':',
+                _ => byte.is_ascii_digit(),
+            })
+    };
+    if !timestamp(updated)
+        || !timestamp(created)
+        || title.is_empty()
+        || !lines.all(|line| {
+            line.split_once(": ").is_some_and(|(key, value)| {
+                matches!(key, "latitude" | "longitude" | "altitude") && value.parse::<f64>().is_ok()
+            })
+        })
+    {
+        return None;
+    }
+    let title = title
+        .strip_prefix('\'')
+        .and_then(|value| value.strip_suffix('\''))
+        .map(|value| value.replace("''", "'"))
+        .unwrap_or_else(|| title.strip_prefix(">-\n  ").unwrap_or(title).to_owned());
+    Some((title, body.trim_matches('\n').to_owned()))
+}
+
+fn reconcile_exports(
+    conn: &Connection,
+    uid: i64,
+    items: &Items,
+    notes: &mut [Value],
+    books: &mut [Value],
+) -> Result<()> {
+    let mut candidates = HashMap::<String, Vec<&Item>>::new();
+    let mut folder_counts = HashMap::new();
+    for folder in items.values().filter(|item| item.kind() == 2) {
+        *folder_counts
+            .entry((folder.field("parent_id"), &folder.title))
+            .or_insert(0usize) += 1;
+    }
+    for item in items.values().filter(|item| {
+        item.kind() == 1
+            && !trashed(item)
+            && item.field("share_id").is_empty()
+            && matches!(item.field("markup_language"), "" | "1")
+    }) {
+        let key = digest(
+            &item.title,
+            item.body.replace("\r\n", "\n").trim_matches('\n'),
+            "",
+            false,
+        );
+        candidates.entry(key).or_default().push(item);
+    }
+    let mut matches = HashMap::<String, Vec<_>>::new();
+    for (index, row) in notes.iter().enumerate() {
+        if !row["deleted_at"].is_null()
+            || text(&row["content"]).contains("](:/")
+            || text(&row["content"]).contains("/api/attachments/")
+        {
+            continue;
+        }
+        let Some((title, body)) = export_key(text(&row["content"])) else {
+            continue;
+        };
+        let key = digest(&title, &body, "", false);
+        let Some([remote]) = candidates.get(&key).map(Vec::as_slice) else {
+            continue;
+        };
+        let mut parent = row["notebook_id"].as_i64();
+        let mut remote_parent = remote.field("parent_id");
+        let mut top = None;
+        let mut visited = HashSet::new();
+        while !remote_parent.is_empty() {
+            if !visited.insert(remote_parent) {
+                break;
+            }
+            let Some(folder) = items.get(remote_parent) else {
+                break;
+            };
+            let Some(book) = books.iter().find(|book| book["id"].as_i64() == parent) else {
+                break;
+            };
+            if folder.kind() != 2
+                || trashed(folder)
+                || folder_counts.get(&(folder.field("parent_id"), &folder.title)) != Some(&1)
+                || !folder.field("share_id").is_empty()
+                || book["title"] != folder.title
+                || books
+                    .iter()
+                    .filter(|other| {
+                        other["parent_id"] == book["parent_id"] && other["title"] == book["title"]
+                    })
+                    .count()
+                    != 1
+            {
+                break;
+            }
+            top = parent;
+            parent = book["parent_id"].as_i64();
+            remote_parent = folder.field("parent_id");
+        }
+        if !remote_parent.is_empty() || top.is_none() {
+            continue;
+        }
+        if let Some(wrapper) = parent {
+            if !books.iter().any(|book| {
+                book["id"] == wrapper
+                    && book["parent_id"].is_null()
+                    && text(&book["title"]).to_lowercase().contains("joplin")
+            }) {
+                continue;
+            }
+            let root = books
+                .iter()
+                .find(|book| book["id"].as_i64() == top)
+                .ok_or_else(invalid)?;
+            if books
+                .iter()
+                .any(|book| book["id"] != root["id"] && book["title"] == root["title"])
+            {
+                continue;
+            }
+        }
+        matches
+            .entry(key)
+            .or_default()
+            .push((index, *remote, parent.and(top)));
+    }
+    for group in matches.values() {
+        let [(index, remote, promote)] = group.as_slice() else {
+            continue;
+        };
+        if let Some(root) = promote {
+            let book = books
+                .iter_mut()
+                .find(|book| book["id"] == *root)
+                .ok_or_else(invalid)?;
+            if !book["parent_id"].is_null() {
+                conn.execute("UPDATE notebooks SET parent_id=NULL,updated_at=datetime('now') WHERE user_id=? AND id=?",params![uid,root])?;
+                book["parent_id"] = Value::Null;
+            }
+        }
+        let row = &mut notes[*index];
+        let lid = int(&row["id"]);
+        conn.execute("INSERT INTO note_versions(note_id,title,content) SELECT id,title,content FROM notes WHERE user_id=? AND id=?",[uid,lid])?;
+        conn.execute("UPDATE notes SET title=?,content=?,revision=revision+1,updated_at=datetime('now') WHERE user_id=? AND id=?",params![remote.title,remote.body,uid,lid])?;
+        notes::backlinks(conn, uid, lid, &remote.body)?;
+        row["title"] = json!(remote.title);
+        row["content"] = json!(remote.body);
+    }
+    Ok(())
+}
+
 pub(super) fn plan(
     conn: &Connection,
     uid: i64,
     items: &Items,
-    notes: Vec<Value>,
+    mut notes: Vec<Value>,
     mut books: Vec<Value>,
 ) -> Result<(Value, Vec<Write>, Vec<i64>)> {
     let mut plan = Plan::default();
     let links = all(conn, "SELECT * FROM joplin_map WHERE user_id=?", [uid])?;
+    if links.is_empty() {
+        reconcile_exports(conn, uid, items, &mut notes, &mut books)?;
+    }
     if notes.iter().any(|row| row["notebook_id"].is_null())
         || links
             .iter()
@@ -279,6 +447,14 @@ pub(super) fn plan(
                 let local = matched.and_then(|key| locals.remove(&key));
                 plan.pair(conn, uid, kind, id, Some(item), local.as_ref())?;
                 remotes.remove(id);
+            }
+            if folder
+                && remotes
+                    .keys()
+                    .any(|id| plan.parent(remotes[*id].field("parent_id")).is_ok())
+                && count > locals.len() + remotes.len()
+            {
+                continue;
             }
             let ready: Vec<_> = locals
                 .iter()

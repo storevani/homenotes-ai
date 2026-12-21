@@ -12,11 +12,14 @@ import { acquireFreeLoopbackPort, stopTestChild } from './test-isolation.mjs';
 const data = await mkdtemp(join(tmpdir(), 'hn-joplin-'));
 const secret = randomBytes(24).toString('hex');
 const folder = 'a'.repeat(32), note = 'b'.repeat(32);
+const nested = '1'.repeat(32), exported = '2'.repeat(32);
 const tag = 'c'.repeat(32), relation = 'd'.repeat(32), resource = 'e'.repeat(32), withFile = 'f'.repeat(32);
 const files = new Map();
 let stamp = 0, writes = 0, encrypted = false;
 function put(name, content) { files.set(name, { content, updated_time: ++stamp }); }
 put(folder+'.md', `Sổ thử\n\nid: ${folder}\nparent_id: \ntype_: 2`);
+put(nested+'.md', `Nested\n\nid: ${nested}\nparent_id: ${folder}\ntype_: 2`);
+put(exported+'.md', `Export: title\n\nMột\n\nHai\n\nid: ${exported}\nparent_id: ${nested}\ntype_: 1`);
 put(tag+'.md', `important\n\nid: ${tag}\ntype_: 5`);
 put(relation+'.md', `id: ${relation}\nnote_id: ${note}\ntag_id: ${tag}\ntype_: 6`);
 put(withFile+'.md', `Attachment\n\n[file](:/${resource})\n\nid: ${withFile}\nparent_id: ${folder}\ntype_: 1`);
@@ -71,6 +74,12 @@ try {
   await api('joplin',{action:'preview'},403);
   headers['X-CSRF-Token']=login.csrfToken;
   const original=await api('notes',{title:'Local',content:'local text',tags:['home']},201);
+  const wrapper=await api('notebooks',{title:'Joplin Export'},201);
+  const parent=await api('notebooks',{title:'Sổ thử',parent_id:wrapper.id},201);
+  const child=await api('notebooks',{title:'Nested',parent_id:parent.id},201);
+  const markdown="---\ntitle: 'Export: title'\nupdated: 2026-01-01 11:11:11\ncreated: 2025-01-01 11:11:11\n---\n\nMột\r\n\r\nHai\r\n";
+  const prior=await api('notes',{title:'Export title',content:markdown,notebook_id:child.id},201);
+  const different=await api('notes',{title:'Export: title',content:'different',notebook_id:child.id},201);
   const untouched=await api('notes',{title:'Local reference',content:`[local](:/${resource})`},201);
   const browser=await chromium.launch({headless:true});
   try {
@@ -93,10 +102,16 @@ try {
   const preview=await api('joplin',{action:'preview'});
   assert(preview.pull>=2 && preview.push>=2);
   assert.equal(writes,0);
+  assert.equal((await api('notes/'+prior.id)).content,markdown);
   assert(!(await api('notes')).some(item=>item.title==='Từ Joplin'));
   await api('joplin',{action:'enable',confirmation:'stale'},409);
   await api('joplin',{action:'enable',confirmation:preview.confirmation});
   const imported=(await api('notes')).find(item=>item.title==='Từ Joplin');
+  assert.equal((await api('notes/'+prior.id)).content,'Một\n\nHai');
+  assert.equal((await api('notes/'+different.id)).content,'different');
+  assert.equal((await api('notes')).filter(item=>item.title==='Export: title').length,2);
+  assert.equal((await api('notebooks')).filter(item=>item.title==='Nested'||item.title==='Sổ thử').length,2);
+  assert.equal([...files.values()].filter(file=>file.content.startsWith('Nested\n')).length,1);
   assert.deepEqual(imported.tags,['important']);
   assert([...files.values()].some(file=>file.content.startsWith('home\n\n')));
   const attachment=(await api('notes')).find(item=>item.title==='Attachment');
