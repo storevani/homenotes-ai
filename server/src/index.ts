@@ -977,6 +977,29 @@ app.post('/api/notes/:id/restore', requireAuth, requireCsrf, (req, res) => {
   if (restored === null) return res.status(404).json({ error: 'not found' });
   res.json({ ok: true, restored });
 });
+// The client confirms an exact list, so a note trashed meanwhile is never lost.
+app.get('/api/trash', requireAuth, (req, res) => {
+  const a = (req as any).auth as Authed;
+  res.json(all('SELECT id FROM notes WHERE deleted_at IS NOT NULL AND user_id=? ORDER BY id', a.user.id));
+});
+app.delete('/api/trash', requireAuth, requireCsrf, (req, res) => {
+  const a = (req as any).auth as Authed;
+  const list = req.body?.ids;
+  if (!Array.isArray(list) || !list.every(id => Number.isSafeInteger(id))) return res.status(400).json({ error: 'ids required' });
+  const asked = new Set<number>(list);
+  const result = noteWrite(() => {
+    const ids = all<{ id: number }>('SELECT id FROM notes WHERE deleted_at IS NOT NULL AND user_id=?', a.user.id).map(n => n.id).filter(id => asked.has(id));
+    const files: { stored_name: string }[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const part = ids.slice(i, i + 500), marks = part.map(() => '?').join(',');
+      files.push(...all<{ stored_name: string }>(`SELECT stored_name FROM attachments WHERE note_id IN (${marks})`, ...part));
+      db.prepare(`DELETE FROM notes WHERE id IN (${marks})`).run(...part);
+    }
+    return { deleted: ids.length, files };
+  });
+  for (const file of result.files) { try { fs.unlinkSync(path.join(ATTACH_DIR, file.stored_name)); } catch {} }
+  res.json({ ok: true, deleted: result.deleted });
+});
 app.delete('/api/notes/:id', requireAuth, requireCsrf, (req, res) => {
   const a = (req as any).auth as Authed;
   const id = Number(req.params.id);

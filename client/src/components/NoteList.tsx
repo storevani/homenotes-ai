@@ -1,14 +1,15 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Pin, Star, SearchX, Trash2, PanelLeftClose, MoreHorizontal, Search, Plus, Menu } from 'lucide-react';
+import { Pin, Star, SearchX, Trash2, PanelLeftClose, MoreHorizontal, Search, Plus, Menu, RotateCcw } from 'lucide-react';
 import type { Note } from '../lib/types';
 import { fmtRelative, plainPreview } from '../lib/types';
 import MenuPopover from './MenuPopover';
 import { SkeletonList, EmptyState } from './ui';
 
-export default memo(function NoteList({ notes, loading, hasMore, loadingMore, onLoadMore, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse, onSearch, onShowAll, onMenu, menuLabel, menuOpen }: {
+export default memo(function NoteList({ notes, loading, hasMore, loadingMore, onLoadMore, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, onRestore, onDelete, onEmptyTrash, trash, width, onCollapse, onSearch, onShowAll, onMenu, menuLabel, menuOpen }: {
   notes: Note[]; loading: boolean; error: string; cached: boolean; onRetry: () => void; selectedId: number | null; onSelect: (n: Note) => void; filterLabel: string;
   sort: 'updated' | 'created' | 'title'; setSort: (s: 'updated' | 'created' | 'title') => void;
   onCreateNote: () => void; onTogglePin: (n: Note) => void; onToggleFav: (n: Note) => void; onTrash: (n: Note) => void;
+  trash: boolean; onRestore: (n: Note) => void; onDelete: (n: Note) => void; onEmptyTrash: () => void;
   width: number; onCollapse: () => void; onSearch: () => void; onShowAll: () => void;
   // Set while the sidebar is not on screen: this list then carries its button.
   onMenu: () => void; menuLabel: string; menuOpen: boolean;
@@ -49,6 +50,7 @@ export default memo(function NoteList({ notes, loading, hasMore, loadingMore, on
       <div className="hn-list-scroll flex-1 overflow-y-auto overscroll-contain px-2" aria-busy={loading}>
         {error && <div role="alert" className="p-3 mb-2 rounded-lg bg-dangersoft text-danger text-xs break-words">{error} <button type="button" className="underline min-h-[32px]" onClick={onRetry}>Thử lại</button></div>}
         {cached && <div role="status" className="p-2 mb-2 rounded-lg bg-warningsoft text-xs">Đang hiển thị bản lưu trên thiết bị. <button type="button" className="underline min-h-[32px]" onClick={onRetry}>Tải lại</button></div>}
+        {trash && !loading && !cached && notes.length > 0 && <button type="button" onClick={onEmptyTrash} className="w-full min-h-[40px] mb-1 px-3 rounded-lg text-sm text-danger hover:bg-dangersoft inline-flex items-center gap-2"><Trash2 size={15} />Dọn sạch thùng rác</button>}
         {loading ? <SkeletonList /> : error && notes.length === 0 ? null : notes.length === 0 ? (
           <EmptyState icon={<SearchX size={20} />} title="Chưa có ghi chú nào ở đây" body=""
             action={<button type="button" onClick={onShowAll} className="min-h-[40px] px-3 rounded-lg bg-hover text-sm">Xem tất cả</button>} />
@@ -73,9 +75,14 @@ export default memo(function NoteList({ notes, loading, hasMore, loadingMore, on
                 className="hn-tap hn-reveal !min-w-[30px] !min-h-[30px] absolute right-1 bottom-0 text-muted"
                 onClick={e => { setAnchor(e.currentTarget); setMenuNote(menuNote === n.id ? null : n.id); }}><MoreHorizontal size={16} /></button>
               <MenuPopover open={menuNote === n.id} anchorEl={anchor} onClose={() => setMenuNote(null)} align="right" width={190}>
+                {n.deleted_at ? <>
+                  <button type="button" role="menuitem" onClick={() => { setMenuNote(null); onRestore(n); }} className={item}><RotateCcw size={15} />Khôi phục</button>
+                  <button type="button" role="menuitem" onClick={() => { setMenuNote(null); onDelete(n); }} className={`${item} text-danger`}><Trash2 size={15} />Xóa vĩnh viễn</button>
+                </> : <>
                 <button type="button" role="menuitem" onClick={() => { setMenuNote(null); onTogglePin(n); }} className={item}><Pin size={15} />{n.is_pinned ? 'Bỏ ghim' : 'Ghim'}</button>
                 <button type="button" role="menuitem" onClick={() => { setMenuNote(null); onToggleFav(n); }} className={item}><Star size={15} />{n.is_favorite ? 'Bỏ yêu thích' : 'Yêu thích'}</button>
-                {!n.deleted_at && <button type="button" role="menuitem" onClick={() => { setMenuNote(null); onTrash(n); }} className={`${item} text-danger`}><Trash2 size={15} />Thùng rác</button>}
+                <button type="button" role="menuitem" onClick={() => { setMenuNote(null); onTrash(n); }} className={`${item} text-danger`}><Trash2 size={15} />Thùng rác</button>
+                </>}
               </MenuPopover>
             </article>
           );

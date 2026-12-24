@@ -203,6 +203,9 @@ try {
   try {
     legacy.prepare('UPDATE notes SET parent_note_id=? WHERE id=?').run(oldRoot.body.id, note.body.id);
   } finally { legacy.close(); }
+  response = await attacker.req('/api/trash', { method: 'DELETE', body: JSON.stringify({ ids: [oldRoot.body.id, oldLeaf.body.id] }) });
+  ok(response.status === 200 && response.body.deleted === 0, 'emptying trash cannot delete another account\'s notes');
+  ok(!(await attacker.req('/api/trash')).body.some(n => n.id === oldRoot.body.id), 'trash list is per account');
   response = await owner.req(`/api/notes/${oldRoot.body.id}`, { method: 'DELETE' });
   ok(response.status === 200 && response.body.deleted === 1, 'legacy purge stops at a live child');
   response = await owner.req(`/api/notes/${note.body.id}`);

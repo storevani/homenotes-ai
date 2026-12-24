@@ -272,6 +272,11 @@ fn read(c: &Connection, r: &Call, uid: i64) -> Result {
             [uid],
         )?,
         "/api/notes" => return list(c, r, uid),
+        "/api/trash" => all(
+            c,
+            "SELECT id FROM notes WHERE deleted_at IS NOT NULL AND user_id=? ORDER BY id",
+            [uid],
+        )?,
         "/api/notes/tree" => {
             let mut items = all(
                 c,
@@ -614,6 +619,44 @@ fn update(c: &Connection, r: &Call, uid: i64, old: &Value) -> Result {
     ok(full(c, uid, id)?)
 }
 
+/// Delete notes for good; `files` receives the attachments to unlink after commit.
+fn erase(c: &Connection, ids: &[i64], files: &mut Vec<String>) -> Result<()> {
+    for batch in ids.chunks(500) {
+        let marks = placeholders(batch.len());
+        files.extend(
+            all(
+                c,
+                &format!("SELECT stored_name FROM attachments WHERE note_id IN ({marks})"),
+                rusqlite::params_from_iter(batch),
+            )?
+            .into_iter()
+            .map(|v| text(&v["stored_name"]).to_string()),
+        );
+        c.execute(
+            &format!("DELETE FROM notes WHERE id IN ({marks})"),
+            rusqlite::params_from_iter(batch),
+        )?;
+    }
+    Ok(())
+}
+/// Delete exactly the notes the user confirmed, skipping any restored since.
+fn empty_trash(c: &Connection, r: &Call, uid: i64, files: &mut Vec<String>) -> Result {
+    let asked: HashSet<i64> = r.body["ids"]
+        .as_array()
+        .and_then(|list| list.iter().map(Value::as_i64).collect())
+        .ok_or_else(|| err(400, "ids required"))?;
+    let ids: Vec<i64> = all(
+        c,
+        "SELECT id FROM notes WHERE deleted_at IS NOT NULL AND user_id=?",
+        [uid],
+    )?
+    .iter()
+    .map(|row| int(&row["id"]))
+    .filter(|id| asked.contains(id))
+    .collect();
+    erase(c, &ids, files)?;
+    ok(json!({"ok":true,"deleted":ids.len()}))
+}
 fn branch(c: &Connection, r: &Call, uid: i64, n: &Value, files: &mut Vec<String>) -> Result {
     let id = int(&n["id"]);
     let restore = r.path.ends_with("/restore");
@@ -638,22 +681,13 @@ fn branch(c: &Connection, r: &Call, uid: i64, n: &Value, files: &mut Vec<String>
     }
     // Gather IDs first: FK updates during purge must not affect traversal.
     let ids = subtree(c, uid, id, purge)?;
+    if purge {
+        erase(c, &ids, files)?;
+        return ok(json!({"ok":true,"deleted":ids.len()}));
+    }
     for batch in ids.chunks(500) {
         let marks = placeholders(batch.len());
-        if purge {
-            files.extend(
-                all(
-                    c,
-                    &format!("SELECT stored_name FROM attachments WHERE note_id IN ({marks})"),
-                    rusqlite::params_from_iter(batch),
-                )?
-                .into_iter()
-                .map(|v| text(&v["stored_name"]).to_string()),
-            );
-        }
-        let sql = if purge {
-            "DELETE FROM notes"
-        } else if restore {
+        let sql = if restore {
             "UPDATE notes SET deleted_at=NULL"
         } else {
             "UPDATE notes SET deleted_at=datetime('now')"
@@ -663,13 +697,7 @@ fn branch(c: &Connection, r: &Call, uid: i64, n: &Value, files: &mut Vec<String>
             rusqlite::params_from_iter(batch),
         )?;
     }
-    let key = if purge {
-        "deleted"
-    } else if restore {
-        "restored"
-    } else {
-        "trashed"
-    };
+    let key = if restore { "restored" } else { "trashed" };
     ok(json!({"ok":true,(key):ids.len()}))
 }
 fn restore_version(c: &Connection, r: &Call, uid: i64, id: i64) -> Result {
@@ -698,6 +726,7 @@ pub fn handle(db: &mut Database, r: &Call, uid: i64) -> Result {
         "/api/notebooks" | "/api/notebooks/{id}" => books(&tx, r, uid),
         "/api/templates" | "/api/templates/{id}" => template(&tx, r, uid),
         "/api/notes" | "/api/notes/from-template" => create(&tx, r, uid),
+        "/api/trash" => empty_trash(&tx, r, uid, &mut files),
         _ => {
             let id = r.id("id");
             let old = note(&tx, uid, id)?;
@@ -734,6 +763,7 @@ pub fn routes() -> Router<App> {
         .route("/api/notes", get(api).post(api))
         .route("/api/notes/from-template", post(api))
         .route("/api/notes/tree", get(api))
+        .route("/api/trash", get(api).delete(api))
         .route("/api/notes/{id}", get(api).put(api).delete(api))
         .route("/api/notes/{id}/ancestors", get(api))
         .route("/api/notes/{id}/versions", get(api))

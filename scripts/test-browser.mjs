@@ -322,6 +322,38 @@ try {
   await page.getByRole('button',{name:'Thu gọn sidebar'}).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.getByRole('button',{name:'Mở menu',exact:true}).getAttribute('aria-expanded'),'false');
+  // Trash: restore and delete from a row, then empty the rest after a counted confirmation.
+  await page.setViewportSize({width:1440,height:900});
+  await page.evaluate(async()=>{
+    const csrf=(await (await fetch('/api/me')).json()).csrfToken;
+    const post=(path,body)=>fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)}).then(r=>r.json());
+    for (const title of ['Rác khôi phục','Rác xóa lẻ','Rác một','Rác hai']) await post(`notes/${(await post('notes',{title,content:'x'})).id}/trash`,{});
+  });
+  await page.getByRole('button',{name:'Thùng rác',exact:true}).click();
+  const row=title=>page.getByRole('article').filter({hasText:title});
+  const rowAction=async(title,action)=>{
+    await row(title).hover();
+    await page.getByRole('button',{name:'Thao tác '+title,exact:true}).click();
+    await page.getByRole('menuitem',{name:action,exact:true}).click();
+  };
+  await rowAction('Rác khôi phục','Khôi phục');
+  await row('Rác khôi phục').waitFor({state:'detached'});
+  await rowAction('Rác xóa lẻ','Xóa vĩnh viễn');
+  await page.getByRole('dialog').getByText('Ghi chú “Rác xóa lẻ”').waitFor();
+  await page.getByRole('dialog').getByRole('button',{name:'Xóa vĩnh viễn'}).click();
+  await row('Rác xóa lẻ').waitFor({state:'detached'});
+  const left=await page.evaluate(async()=>(await (await fetch('/api/trash')).json()).length);
+  const emptyTrash=page.getByRole('button',{name:'Dọn sạch thùng rác'});
+  await emptyTrash.click();
+  await page.getByRole('dialog').getByText(`${left} ghi chú trong thùng rác`).waitFor();
+  await page.getByRole('dialog').getByRole('button',{name:'Hủy'}).click();
+  assert.equal(await row('Rác một').count(),1);
+  await emptyTrash.click();
+  if (process.env.HOMENOTES_SHOT) await page.screenshot({path:process.env.HOMENOTES_SHOT});
+  await page.getByRole('dialog').getByRole('button',{name:'Xóa tất cả'}).click();
+  await page.getByText('Chưa có ghi chú nào ở đây').waitFor();
+  assert.equal(await emptyTrash.count(),0);
+  assert.deepEqual(await page.evaluate(async()=>[(await (await fetch('/api/trash')).json()).length,(await (await fetch('/api/notes')).json()).some(n=>n.title==='Rác khôi phục')]),[0,true]);
   await context.close();
   console.log('BROWSER EDITOR PASS');
   await testMobile(browser,'iPhone SE','Chromium iPhone SE');

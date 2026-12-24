@@ -48,4 +48,4 @@ export async function getNotesPage(params: URLSearchParams) {
 export const apiGet = (p: string) => api(p);
 export const apiPost = (p: string, body?: any) => api(p, { method: 'POST', body: body ? JSON.stringify(body) : undefined });
 export const apiPut = (p: string, body: any) => api(p, { method: 'PUT', body: JSON.stringify(body) });
-export const apiDel = (p: string) => api(p, { method: 'DELETE' });
+export const apiDel = (p: string, body?: any) => api(p, { method: 'DELETE', body: body ? JSON.stringify(body) : undefined });

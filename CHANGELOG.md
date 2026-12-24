@@ -1,5 +1,11 @@
 # CHANGELOG — HomeNotes AI
 
+## [Chưa đánh số] — 2026-12-24 — Dọn thùng rác
+> Thêm `GET/DELETE /api/trash`; không đổi `user_version`. Xem `docs/TEST-REPORT-empty-trash.md`.
+- Nút **Dọn sạch thùng rác**, xác nhận kèm số ghi chú. Chỉ xóa đúng các ghi chú đã xác nhận và còn trong thùng rác.
+- Menu từng dòng trong thùng rác có **Khôi phục** và **Xóa vĩnh viễn**.
+- Joplin: ghi chú đã xóa vĩnh viễn không còn báo "Thiếu bản gốc" và không bị tải về lại; bản bên Joplin nằm trong thùng rác của Joplin. Nếu ghi chú đó được sửa hoặc khôi phục bên Joplin thì vẫn báo để người dùng tự quyết định.
+
 ## [Chưa đánh số] — 2026-12-24 — Giao diện tối giản
 > Chỉ thay client, không đổi API hay `user_version`. Xem `docs/UI-REDESIGN.md`.
 - Bỏ thanh đầu trang. Cột trái gồm tìm kiếm, sổ, thẻ, trạng thái Joplin và Cài đặt; nhập/xuất, sao lưu, bảo mật, mẫu và AI nằm trong Cài đặt.

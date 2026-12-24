@@ -158,6 +158,33 @@ try {
   await api('notes',{title:'Background',content:'No open UI'},201);
   for(let attempt=0;attempt<60 && ![...files.values()].some(file=>file.content.startsWith('Background\n'));attempt++) await wait(150);
   assert([...files.values()].some(file=>file.content.startsWith('Background\n')));
+  // Permanent deletes: Joplin keeps its trashed copy, with no conflict and no re-import.
+  const find=title=>[...files].find(([,file])=>file.content.startsWith(title+'\n'));
+  const quiet=async()=>{const report=await sync();assert.deepEqual([report.pull,report.push,report.conflicts],[0,0,[]]);};
+  await quiet();
+  const first=await api('notes',{title:'Purge synced',content:'one'},201);
+  const second=await api('notes',{title:'Purge unsent',content:'two'},201);
+  const third=await api('notes',{title:'Purge edited',content:'three'},201);
+  await sync();
+  await api(`notes/${first.id}/trash`,{});
+  await sync();
+  await api(`notes/${first.id}`,undefined,200,'DELETE');
+  await quiet();
+  assert.match(find('Purge synced')[1].content,/deleted_time: [1-9]/);
+  // A background sync may run at any point; every order must end the same way.
+  await api(`notes/${second.id}/trash`,{});
+  assert.equal((await api('trash',{ids:[second.id]},200,'DELETE')).deleted,1);
+  await sync();
+  assert.match(find('Purge unsent')[1].content,/two[^]*deleted_time: [1-9]/);
+  await quiet();
+  await api(`notes/${third.id}/trash`,{});
+  await api(`notes/${third.id}`,undefined,200,'DELETE');
+  const [editedName,edited]=find('Purge edited');
+  put(editedName,edited.content.replace('three','newer in Joplin').replace(/deleted_time: \d+/,'deleted_time: 0'));
+  const kept=await sync();
+  assert.deepEqual(kept.conflicts,['Đã xóa ở HomeNotes nhưng còn trên Joplin: Purge edited']);
+  assert.match(files.get(editedName).content,/newer in Joplin[^]*deleted_time: 0/);
+  assert(!(await api('notes')).some(item=>item.title.startsWith('Purge')));
   encrypted=true;
   await api('joplin',{action:'sync'},409);
   await api('joplin',{action:'pause'});

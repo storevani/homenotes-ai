@@ -248,6 +248,26 @@ check(permanent.status === 200 && permanent.body.deleted === 1, 'permanently del
 const missing = await req(`/api/notes/${disposable.body.id}`);
 check(missing.status === 404, 'permanently deleted note is gone');
 
+const makeTrash = async title => {
+  const n = await req('/api/notes', { method: 'POST', body: JSON.stringify({ title }) });
+  const form = new FormData(); form.append('file', new Blob(['trash bytes'], { type: 'text/plain' }), 'trash.txt');
+  const file = await req(`/api/notes/${n.body.id}/attachments`, { method: 'POST', body: form });
+  await req(`/api/notes/${n.body.id}/trash`, { method: 'POST' });
+  return { id: n.body.id, file: file.body.id };
+};
+const emptied = await makeTrash('Empty me'), spared = await makeTrash('Restored in time'), late = await makeTrash('Trashed after confirm');
+const trashIds = (await req('/api/trash')).body.map(n => n.id);
+check(trashIds.includes(emptied.id) && trashIds.includes(late.id) && !trashIds.includes(nested.body.id), 'trash ids list only trashed notes');
+await req(`/api/notes/${spared.id}/restore`, { method: 'POST' });
+check((await req('/api/trash', { method: 'DELETE', body: '{}' })).status === 400, 'empty trash requires a confirmed list');
+const emptyIds = trashIds.filter(id => id !== late.id);
+const empty = await req('/api/trash', { method: 'DELETE', body: JSON.stringify({ ids: [...emptyIds, nested.body.id] }) });
+check(empty.status === 200 && empty.body.deleted === emptyIds.length - 1, 'empty trash deletes only confirmed notes still in trash');
+check((await req(`/api/notes/${emptied.id}`)).status === 404 && (await req(`/api/attachments/${emptied.file}/download`)).status === 404, 'emptied note and attachment are gone');
+check((await req(`/api/notes/${spared.id}`)).status === 200 && (await req(`/api/notes/${nested.body.id}`)).status === 200, 'live notes survive emptying');
+check((await req('/api/trash')).body.map(n => n.id).join() === String(late.id), 'note trashed after confirmation stays');
+await req(`/api/notes/${late.id}`, { method: 'DELETE' });
+
 const backup = await req('/api/backup/create', { method: 'POST', body: JSON.stringify({ passphrase: BACKUP_PASSPHRASE }) });
 check(backup.status === 201 && backup.body.counts.notes >= 4, 'create encrypted backup');
 const verifyBackup = await req(`/api/backup/${backup.body.id}/verify`, { method: 'POST', body: JSON.stringify({ passphrase: BACKUP_PASSPHRASE }) });

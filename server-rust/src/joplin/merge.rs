@@ -22,6 +22,9 @@ fn digest(title: &str, body: &str, parent: &str, trash: bool) -> String {
 fn trashed(item: &Item) -> bool {
     !matches!(item.field("deleted_time"), "" | "0")
 }
+fn millis() -> String {
+    (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1000000).to_string()
+}
 pub(super) fn stamp(item: &mut Item, id: &str, kind: i64) {
     let time = now();
     for field in ["created_time", "user_created_time"] {
@@ -69,6 +72,36 @@ impl Plan {
             .as_ref()
             .map(|row| text(&row["baseline"]))
             .unwrap_or("");
+        // Only a permanent delete removes a linked note here. Leave its Joplin
+        // copy in Joplin's trash and never import it again.
+        if link.is_some()
+            && !folder
+            && local.is_none()
+            && let Some(item) = remote
+        {
+            if trashed(item) {
+                return Ok(());
+            }
+            let parent = item.field("parent_id");
+            if digest(&item.title, &item.body, parent, false) != base {
+                self.problems.push(format!(
+                    "Đã xóa ở HomeNotes nhưng còn trên Joplin: {}",
+                    item.title
+                ));
+                return Ok(());
+            }
+            // Deleted before its move to the trash was sent: finish that move.
+            let mut gone = item.clone();
+            stamp(&mut gone, id, kind);
+            gone.props.insert("deleted_time".into(), millis());
+            self.writes.push(Write {
+                id: id.into(),
+                before: Some(item.encode()),
+                hash: digest(&item.title, &item.body, parent, true),
+                item: gone,
+            });
+            return Ok(());
+        }
         if link.is_some() && (local.is_none() || (remote.is_none() && !base.is_empty())) {
             self.problems.push(format!(
                 "Thiếu bản gốc: {}",
@@ -183,8 +216,7 @@ impl Plan {
                     if local["deleted_at"].is_null() {
                         "0".into()
                     } else {
-                        (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1000000)
-                            .to_string()
+                        millis()
                     },
                 );
             }

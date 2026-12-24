@@ -37,7 +37,7 @@ const TaskCenter = lazy(() => import('./components/TaskCenter'));
 const QuickCapture = lazy(() => import('./components/QuickCapture'));
 
 type Filter = '' | 'recent' | 'favorites' | 'pinned' | 'trash';
-type ConfirmKind = { type: 'delete-note'; noteId: number } | { type: 'delete-notebook'; nb: Notebook } | { type: 'disable-2fa' } | { type: 'logout-all' } | null;
+type ConfirmKind = { type: 'delete-note'; noteId: number; title: string } | { type: 'empty-trash'; ids: number[] } | { type: 'delete-notebook'; nb: Notebook } | { type: 'disable-2fa' } | { type: 'logout-all' } | null;
 type SearchTarget = { noteId: number; query: string; nonce: number };
 type NotebookFilter = number | 'unfiled' | null;
 type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> };
@@ -1493,6 +1493,35 @@ export default function App() {
     catch (err: any) { toastMsg('Không chuyển được vào thùng rác: ' + err.message, 'err'); }
   }
 
+  async function askEmptyTrash() {
+    const epoch = sessionEpochRef.current;
+    try {
+      const ids = (await apiGet('/api/trash') as { id: number }[]).map(n => n.id);
+      if (epoch !== sessionEpochRef.current) return;
+      if (ids.length) setConfirm({ type: 'empty-trash', ids }); else void loadNotes();
+    } catch (err: any) { if (epoch === sessionEpochRef.current) toastMsg('Không đọc được thùng rác: ' + err.message, 'err'); }
+  }
+  const deletingRef = useRef(false);
+  async function deleteForever(ids: number[], path: string, body?: { ids: number[] }) {
+    if (deletingRef.current) return;
+    deletingRef.current = true;
+    const epoch = sessionEpochRef.current, gone = new Set(ids);
+    const isOpen = () => selectedIdRef.current !== null && gone.has(selectedIdRef.current);
+    try {
+      if (isOpen() && !(await flushPendingSave())) return;
+      if (epoch !== sessionEpochRef.current) return;
+      if (!canReadOfflineDraftQueue(userId) || ids.some(id => getLocalDraft(userId, id)) || getOfflineDrafts(userId).some(item => gone.has(item.noteId))) {
+        setConfirm(null); toastMsg('Có ghi chú còn bản nháp. Hãy xử lý trước khi xóa vĩnh viễn.', 'err'); return;
+      }
+      const result = await apiDel(path, body);
+      if (epoch !== sessionEpochRef.current) return;
+      setConfirm(null);
+      if (isOpen()) { try { localStorage.removeItem('hn-selected-id'); } catch {} setSelected(null); }
+      void loadNotes(); void loadTree(); toastMsg(body ? `Đã xóa vĩnh viễn ${result.deleted} ghi chú` : 'Đã xóa vĩnh viễn');
+    } catch (err: any) { if (epoch === sessionEpochRef.current) toastMsg('Không xóa được ghi chú: ' + err.message, 'err'); }
+    finally { deletingRef.current = false; }
+  }
+
   async function installApp() {
     if (installPrompt) {
       await installPrompt.prompt();
@@ -1522,6 +1551,8 @@ export default function App() {
     onTogglePin: (n: Note) => { void toggleNoteFlag(n, 'is_pinned'); },
     onToggleFav: (n: Note) => { void toggleNoteFlag(n, 'is_favorite'); },
     onTrash: (n: Note) => { void trashNote(n); }, onCollapse: () => setNoteListCollapsed(true),
+    onRestore: (n: Note) => { void trashNote(n, true); }, onEmptyTrash: () => { void askEmptyTrash(); },
+    onDelete: (n: Note) => setConfirm({ type: 'delete-note', noteId: n.id, title: n.title }),
   });
 
   const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
@@ -1594,7 +1625,7 @@ export default function App() {
                 menuLabel={!wideWorkspace ? 'Mở menu' : sidebarCollapsed ? 'Mở rộng sidebar' : ''}
                 hasMore={hasMore && loadedListKey.current === listKey} loadingMore={loadingMore}
                 loading={notesLoading || (loadedListKey.current !== listKey && !notesError)} error={notesError} cached={notesCached} selectedId={selected?.id ?? null} width={noteListWidth}
-                filterLabel={filterLabel} sort={sort} setSort={setSort} />
+                filterLabel={filterLabel} sort={sort} setSort={setSort} trash={filter === 'trash'} />
             </div>
             {!noteListCollapsed && <div className="hidden lg:contents"><ResizeHandle onResize={dx => {
               setNoteListWidth(prev => {
@@ -1622,7 +1653,7 @@ export default function App() {
             onTogglePin={() => selected && toggleNoteFlag(selected, 'is_pinned')}
             onTrash={() => { if (selected) void trashNote(selected); }}
             onRestore={() => { if (selected) void trashNote(selected, true); }}
-            onRequestDelete={() => { if (selected) setConfirm({ type: 'delete-note', noteId: selected.id }); }}
+            onRequestDelete={() => { if (selected) setConfirm({ type: 'delete-note', noteId: selected.id, title: selected.title }); }}
             view={view} setView={setView} focusMode={focusMode} onToggleFocus={() => setFocusMode(f => !f)} dark={dark}
             versions={versions} backlinks={backlinks} attachments={attachments} metaLoading={metaLoading} metaError={metaError}
             onRetryMeta={() => { if (selected) void loadMeta(selected.id); }}
@@ -1762,25 +1793,16 @@ export default function App() {
         </>}
       </Modal>
       <ConfirmDialog open={confirm?.type === 'delete-note'} title="Xóa vĩnh viễn ghi chú?"
-        body={<>Ghi chú “{selected?.title}” và các file đính kèm của nó sẽ bị xóa vĩnh viễn và không thể khôi phục.
+        body={<>Ghi chú “{confirm?.type === 'delete-note' ? confirm.title : ''}” và các file đính kèm của nó sẽ bị xóa vĩnh viễn và không thể khôi phục.
           {' '}Các trang con còn thuộc nhánh trong thùng rác và tệp đính kèm của chúng cũng sẽ bị xóa. Các nhánh đã khôi phục được giữ lại.</>}
         confirmLabel="Xóa vĩnh viễn" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => {
-          if (!selected || confirm?.type !== 'delete-note' || selected.id !== confirm.noteId) { setConfirm(null); return; }
-          const id = confirm.noteId, epoch = sessionEpochRef.current;
-          if (!(await flushPendingSave()) || epoch !== sessionEpochRef.current || selectedIdRef.current !== id) return;
-          if (!canReadOfflineDraftQueue(userId) || getLocalDraft(userId, id) || getOfflineDrafts(userId).some(item => item.noteId === id)) {
-            setConfirm(null); toastMsg('Ghi chú còn bản nháp. Hãy xử lý trước khi xóa vĩnh viễn.', 'err'); return;
-          }
-          try {
-            await apiDel(`/api/notes/${id}`);
-            if (epoch !== sessionEpochRef.current) return;
-            setConfirm(null);
-            if (selectedIdRef.current === id) { try { localStorage.removeItem('hn-selected-id'); } catch {} setSelected(null); }
-            void loadNotes(); void loadTree(); toastMsg('Đã xóa vĩnh viễn');
-          } catch (err: any) { if (epoch === sessionEpochRef.current) toastMsg('Không xóa được ghi chú: ' + err.message, 'err'); }
-        }} />
+        onConfirm={() => { if (confirm?.type === 'delete-note') void deleteForever([confirm.noteId], `/api/notes/${confirm.noteId}`); }} />
+      <ConfirmDialog open={confirm?.type === 'empty-trash'} title="Dọn sạch thùng rác?"
+        body={<>{confirm?.type === 'empty-trash' ? confirm.ids.length : 0} ghi chú trong thùng rác và tệp đính kèm của chúng sẽ bị xóa vĩnh viễn, không thể khôi phục.</>}
+        confirmLabel="Xóa tất cả" danger
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => { if (confirm?.type === 'empty-trash') void deleteForever(confirm.ids, '/api/trash', { ids: confirm.ids }); }} />
       <ConfirmDialog open={confirm?.type === 'delete-notebook'} title="Xóa sổ?"
         body={<>Sổ “{confirm && confirm.type === 'delete-notebook' ? confirm.nb.title : ''}” sẽ bị xóa. Các ghi chú trong đó chuyển về “Chưa phân loại”, sổ con chuyển về gốc. Hành động này không thể hoàn tác.</>}
         confirmLabel="Xóa sổ" danger
