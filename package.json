@@ -29,7 +29,8 @@
     "test:browser": "node scripts/run-isolated-test.mjs browser",
     "test:speed": "node scripts/run-isolated-test.mjs speed",
     "test:joplin": "node scripts/test-joplin.mjs",
-    "test:ux8": "tsx scripts/test-ux8.mts"
+    "test:ux8": "tsx scripts/test-ux8.mts",
+    "test:live-preview": "tsx scripts/test-live-preview.mts"
   },
   "dependencies": {
     "archiver": "^8.0.0",
@@ -48,8 +49,8 @@
     "@codemirror/language-data": "^6.5.1",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.38.0",
-    "@fontsource-variable/newsreader": "^5.3.0",
     "@fontsource/be-vietnam-pro": "^5.3.0",
+    "@lezer/highlight": "^1.2.5",
     "@noble/ciphers": "^2.5.0",
     "@tailwindcss/vite": "^4.1.12",
     "@tiptap/core": "3.32.2",

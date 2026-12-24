@@ -88,8 +88,8 @@ try {
     const page=await context.newPage();
     page.setDefaultTimeout(7000);
     await page.goto(base);
-    await page.getByRole('button',{name:'Menu ứng dụng'}).click();
-    await page.getByRole('menuitem',{name:'Đồng bộ Joplin'}).click();
+    await page.getByRole('button',{name:'Mở menu'}).click();
+    await page.getByRole('button',{name:'Joplin: chưa kết nối'}).click();
     const panel=page.getByRole('dialog',{name:'Đồng bộ Joplin'});
     await panel.locator('input[type=email]').fill('test@example.org');
     await panel.locator('input[type=password]').fill(secret);

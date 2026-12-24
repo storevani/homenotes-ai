@@ -52,6 +52,7 @@ try {
   await tab.locator('input[type=password]').fill(account.password);
   await tab.keyboard.press('Enter');
   await tab.waitForSelector('.cm-content');
+  await tab.getByRole('tab', { name: 'Chia đôi' }).click();
   await tab.waitForSelector('.hn-preview');
   await tab.waitForLoadState('networkidle');
   assert.ok(!calls.some(call => /mermaid|katex-.*\.js/i.test(call)), 'a plain note loads no diagram or math code');
@@ -74,10 +75,9 @@ try {
   console.log('ok: save updates one row, math loads on demand');
 
   // Changing tags does refresh the tag counts.
-  await tab.getByTitle('Menu thao tác').click();
-  await tab.getByRole('menuitem', { name: /sổ và thẻ|sổ, thẻ/i }).click();
+  await tab.getByRole('button', { name: 'Chi tiết', exact: true }).click();
   const tagged = tab.waitForResponse(r => r.url().endsWith('/api/tags'));
-  await tab.getByLabel('Tags', { exact: true }).fill('nhanh');
+  await tab.getByLabel('Thẻ', { exact: true }).fill('nhanh');
   await tagged;
 
   // Scrolling reaches every note, exactly once.
@@ -96,7 +96,7 @@ try {
   // A refresh (here: pinning) keeps the pages that are already loaded.
   await cards.last().getByRole('button', { name: /^Thao tác/ }).click();
   await tab.getByRole('menuitem', { name: 'Ghim' }).click();
-  await tab.getByText('Đã ghim', { exact: true }).last().waitFor();
+  await tab.locator('.hn-note-card').getByLabel('Đã ghim', { exact: true }).waitFor();
   await tab.waitForLoadState('networkidle');
   assert.equal(await cards.count(), TOTAL);
 

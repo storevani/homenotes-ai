@@ -1,15 +1,25 @@
 export const themes = [
-  { id: 'system', name: 'Theo hệ thống', description: 'Tự đổi sáng và tối', group: 'Cơ bản', colors: ['#f6f4ef', '#f0eee7', '#246b57'] },
-  { id: 'light', name: 'Lá trà', description: 'Giấy ấm, xanh lá', group: 'Cơ bản', colors: ['#f6f4ef', '#f0eee7', '#246b57'] },
-  { id: 'dark', name: 'Đêm yên tĩnh', description: 'Tối dịu mắt', group: 'Cơ bản', colors: ['#131d1a', '#1b2823', '#317552'] },
-  { id: 'ocean', name: 'Đại dương', description: 'Xanh biển trong lành', group: 'Sắc màu', colors: ['#f1f7fa', '#e7f1f5', '#12688a'] },
-  { id: 'sunset', name: 'Hoàng hôn', description: 'Cam đất, giấy kem', group: 'Sắc màu', colors: ['#fff7f0', '#f8eee5', '#a34e36'] },
-  { id: 'adventure', name: 'Hải trình anime', description: 'Biển xanh và con thuyền phiêu lưu', group: 'Truyện tranh', colors: ['#fff8ea', '#e8f2f3', '#126684'], art: '/themes/adventure.svg' },
-  { id: 'anime-girl', name: 'Cô gái anime', description: 'Hồng san hô và bầu trời sao', group: 'Truyện tranh', colors: ['#fff6f5', '#fcebef', '#a94367'], art: '/themes/anime-girl.svg' },
+  { id: 'system', name: 'Theo hệ thống' },
+  { id: 'light', name: 'Sáng' },
+  { id: 'dark', name: 'Tối' },
+] as const;
+export const accents = [
+  { id: 'blue', name: 'Xanh dương', color: '#2456d6' },
+  { id: 'green', name: 'Xanh lá', color: '#17704a' },
+  { id: 'orange', name: 'Cam đất', color: '#ad4313' },
+  { id: 'plum', name: 'Mận', color: '#8b3a78' },
 ] as const;
 
 export type ThemeId = (typeof themes)[number]['id'];
+export type AccentId = (typeof accents)[number]['id'];
+type Appearance = { theme: ThemeId; accent: AccentId };
 
-export function isThemeId(value: string | null): value is ThemeId {
-  return themes.some(theme => theme.id === value);
+// Themes from before the minimal redesign map to the closest accent.
+const legacy: Record<string, AccentId> = { ocean: 'blue', adventure: 'blue', sunset: 'orange', 'anime-girl': 'plum' };
+
+export function readAppearance(theme: string | null, accent: string | null): Appearance {
+  return {
+    theme: themes.find(item => item.id === theme)?.id ?? (theme && theme in legacy ? 'light' : 'system'),
+    accent: accents.find(item => item.id === accent)?.id ?? legacy[theme ?? ''] ?? 'blue',
+  };
 }

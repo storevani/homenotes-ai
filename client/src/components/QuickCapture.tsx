@@ -43,7 +43,7 @@ export default function QuickCapture({ open, online, notebooks, defaultNotebookI
       {error && <div className="rounded-[10px] bg-dangersoft text-danger px-3 py-2 text-sm">Không lưu được: {error}</div>}
       <Field label="Tiêu đề"><input className={inputCls} value={title} onChange={e => setTitle(e.target.value)} placeholder="Tiêu đề ngắn…" autoFocus /></Field>
       <Field label="Nội dung Markdown"><textarea className={`${inputCls} min-h-36 resize-y`} value={content} onChange={e => setContent(e.target.value)} placeholder="Ghi nhanh ý tưởng, việc cần làm…" /></Field>
-      <Field label="Notebook"><select className={inputCls} value={notebookId} onChange={e => setNotebookId(e.target.value)}><option value="">Không notebook</option>{notebooks.map(nb => <option key={nb.id} value={nb.id}>{nb.title}</option>)}</select></Field>
+      <Field label="Sổ"><select className={inputCls} value={notebookId} onChange={e => setNotebookId(e.target.value)}><option value="">Chưa phân loại</option>{notebooks.map(nb => <option key={nb.id} value={nb.id}>{nb.title}</option>)}</select></Field>
       <div className="flex justify-end gap-2 pt-2"><GhostButton onClick={requestClose}>Hủy</GhostButton><PrimaryButton onClick={() => void save()} disabled={!online || busy || (!title.trim() && !content.trim())}>{busy ? 'Đang lưu…' : 'Tạo ghi chú'}</PrimaryButton></div>
     </div>
   </Modal>;

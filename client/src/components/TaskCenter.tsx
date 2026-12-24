@@ -40,21 +40,21 @@ export default function TaskCenter({ open, notebooks, onClose, onOpenTask }: {
 
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 bg-bg flex flex-col anim-fade-in" role="dialog" aria-modal="true" aria-label="Task Center" ref={root} tabIndex={-1}>
+    <div className="fixed inset-0 z-50 bg-bg flex flex-col anim-fade-in" role="dialog" aria-modal="true" aria-label="Việc cần làm" ref={root} tabIndex={-1}>
       <header className="min-h-16 pt-[env(safe-area-inset-top,0px)] px-4 sm:px-6 border-b border-line bg-surface flex items-center gap-3 shrink-0">
         <span className="w-9 h-9 rounded-[10px] bg-accentsoft text-accentink inline-flex items-center justify-center"><ListChecks size={19} /></span>
-        <div className="min-w-0"><h2 className="font-semibold">Task Center</h2><p className="text-xs text-muted">Checklist từ mọi ghi chú Markdown</p></div>
+        <div className="min-w-0"><h2 className="font-semibold">Việc cần làm</h2><p className="text-xs text-muted">Từ mọi ghi chú</p></div>
         <button type="button" onClick={onClose} className="ml-auto min-h-[40px] px-4 rounded-[10px] bg-hover text-sm font-medium">Đóng</button>
       </header>
       <div className="p-4 sm:p-6 border-b border-line bg-sidebar flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1 min-w-0"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" /><input className={`${inputCls} pl-9`} value={query} onChange={e => setQuery(e.target.value)} placeholder="Tìm công việc hoặc ghi chú…" autoFocus /></div>
-        <select className={`${inputCls} sm:w-48`} value={notebookId} onChange={e => setNotebookId(e.target.value)}><option value="all">Mọi notebook</option><option value="unfiled">Không notebook</option>{notebooks.map(nb => <option key={nb.id} value={nb.id}>{nb.title}</option>)}</select>
+        <select className={`${inputCls} sm:w-48`} value={notebookId} onChange={e => setNotebookId(e.target.value)}><option value="all">Mọi sổ</option><option value="unfiled">Không notebook</option>{notebooks.map(nb => <option key={nb.id} value={nb.id}>{nb.title}</option>)}</select>
         <div className="inline-flex rounded-[10px] bg-hover p-0.5 shrink-0">{([['open', 'Chưa xong'], ['done', 'Đã xong'], ['all', 'Tất cả']] as const).map(([value, label]) => <button key={value} type="button" onClick={() => setStatus(value)} className={`min-h-[40px] px-3 rounded-lg text-xs font-medium ${status === value ? 'bg-surface shadow-sm text-ink' : 'text-muted'}`}>{label}</button>)}</div>
       </div>
       <main className="flex-1 overflow-y-auto p-4 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
         <div className="max-w-4xl mx-auto space-y-2">
           {loading && <p className="text-sm text-muted py-8 text-center">Đang quét checklist…</p>}
-          {error && <p role="alert" className="text-sm text-danger py-8 text-center">Không tải được Task Center: {error} <button type="button" className="underline" onClick={() => setRetry(n => n + 1)}>Thử lại</button></p>}
+          {error && <p role="alert" className="text-sm text-danger py-8 text-center">Không tải được việc cần làm: {error} <button type="button" className="underline" onClick={() => setRetry(n => n + 1)}>Thử lại</button></p>}
           {!loading && !error && filtered.length === 0 && <EmptyState icon={<ListChecks size={22} />} title="Không có công việc phù hợp" body="Thêm checklist dạng - [ ] trong ghi chú Markdown để thấy tại đây." />}
           {filtered.map(task => <button key={`${task.noteId}:${task.line}`} type="button" onClick={() => onOpenTask(task)} className="w-full text-left rounded-[12px] border border-line bg-surface hover:bg-hover px-4 py-3 flex gap-3">
             {task.checked ? <CheckCircle2 size={19} className="mt-0.5 shrink-0 text-success" /> : <Circle size={19} className="mt-0.5 shrink-0 text-muted" />}

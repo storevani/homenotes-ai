@@ -3,9 +3,11 @@ import { Annotation, EditorState, Compartment, Transaction, StateEffect, StateFi
 import { Decoration, type DecorationSet, EditorView, keymap } from '@codemirror/view';
 import { findLiteralMatches, type FindRequest } from '../lib/writingNavigation';
 import { history, historyKeymap, undo, redo } from '@codemirror/commands';
-import { markdown } from '@codemirror/lang-markdown';
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import { closeBrackets } from '@codemirror/autocomplete';
-import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
+import { tags } from '@lezer/highlight';
+import { livePreview } from '../lib/livePreview';
 import { findSearchMatch } from '../lib/search';
 import { scrollEdge, writeEdge, type ScrollPort } from '../lib/scrollSync';
 
@@ -32,22 +34,31 @@ const findMarks = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 });
 
+const markdownStyle = HighlightStyle.define([
+  { tag: [tags.heading, tags.strong], fontWeight: '700' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: tags.link, color: 'var(--hn-accent-ink)' },
+  { tag: [tags.url, tags.processingInstruction, tags.contentSeparator, tags.labelName], color: 'var(--hn-muted)' },
+]);
+
 function themeFor(dark: boolean) {
   return EditorView.theme({
     '&': { height: '100%', background: 'transparent', color: 'var(--hn-ink)' },
-    '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace', fontSize: 'var(--hn-writing-font, 14px)', lineHeight: '1.75' },
+    '.cm-scroller': { overflow: 'auto' },
+    '&.cm-focused': { outline: 'none' },
     '.cm-content': { caretColor: 'var(--hn-accent)' },
     '.cm-cursor': { borderLeftColor: 'var(--hn-accent)' },
-    '.cm-activeLine': { background: 'color-mix(in srgb, var(--hn-accent) 7%, transparent)' },
     '.cm-selectionBackground': { background: 'color-mix(in srgb, var(--hn-accent) 24%, transparent)' },
   }, { dark });
 }
 
-const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void; visible?: boolean; readOnly?: boolean; findRequest?: FindRequest | null }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort, visible = true, readOnly = false, findRequest }, ref) {
+const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) => void; dark: boolean; searchRequest?: { query: string; nonce: number } | null; onScrollPort?: (port: ScrollPort | null) => void; visible?: boolean; live?: boolean; readOnly?: boolean; findRequest?: FindRequest | null }>(function Editor({ value, onChange, dark, searchRequest, onScrollPort, visible = true, live = false, readOnly = false, findRequest }, ref) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const themeComp = useRef(new Compartment());
   const readOnlyComp = useRef(new Compartment());
+  const liveComp = useRef(new Compartment());
   const onChangeRef = useRef(onChange); onChangeRef.current = onChange;
   // Last doc string the editor itself produced (or was synced to). The
   // external-value effect must only react to changes that did NOT come
@@ -61,11 +72,12 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
       state: EditorState.create({
         doc: value,
         extensions: [
-          markdown(),
+          markdown({ base: markdownLanguage }),
           history(),
           findMarks,
           keymap.of(historyKeymap),
-          syntaxHighlighting(defaultHighlightStyle),
+          syntaxHighlighting(markdownStyle),
+          liveComp.current.of(live ? livePreview : []),
           closeBrackets(),
           EditorView.lineWrapping,
           themeComp.current.of(themeFor(dark)),
@@ -118,6 +130,10 @@ const Editor = forwardRef<EditorHandle, { value: string; onChange: (v: string) =
   useEffect(() => {
     viewRef.current?.dispatch({ effects: readOnlyComp.current.reconfigure([EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly)]) });
   }, [readOnly]);
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: liveComp.current.reconfigure(live ? livePreview : []) });
+  }, [live]);
 
   // Virtual keyboard (mobile): when the visual viewport shrinks, scroll
   // the cursor back into view. The viewport meta already has

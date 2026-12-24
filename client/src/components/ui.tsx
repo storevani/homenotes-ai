@@ -49,7 +49,7 @@ export function Modal({ open, onClose, title, children, wide, closable = true }:
   useDialogFocus(open, root, onClose, closable);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/45 anim-fade-in" onClick={closable ? onClose : undefined} role="dialog" aria-modal="true" aria-labelledby={titleId} ref={root} tabIndex={-1}>
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/35 anim-fade-in" onClick={closable ? onClose : undefined} role="dialog" aria-modal="true" aria-labelledby={titleId} ref={root} tabIndex={-1}>
       <div className={`w-full ${wide ? 'sm:max-w-2xl' : 'sm:max-w-lg'} max-h-[92dvh] overflow-y-auto bg-surface rounded-t-2xl sm:rounded-2xl shadow-[var(--hn-shadow)] p-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] anim-scale-in`} onClick={e => e.stopPropagation()}>
         <div className="flex items-start justify-between gap-3">
           <div id={titleId} className="text-base font-semibold">{title}</div>
@@ -91,10 +91,9 @@ export function SkeletonList() {
   return (
     <div className="p-3 space-y-3" aria-label="Đang tải">
       {[0, 1, 2, 3, 4].map(i => (
-        <div key={i} className="rounded-[12px] border border-line p-3 space-y-2">
+        <div key={i} className="py-1 space-y-2">
           <div className="skeleton h-4 rounded w-3/4" />
           <div className="skeleton h-3 rounded w-full" />
-          <div className="skeleton h-3 rounded w-1/2" />
         </div>
       ))}
     </div>
@@ -104,7 +103,7 @@ export function SkeletonList() {
 export function EmptyState({ icon, title, body, action }: { icon: ReactNode; title: string; body: string; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center text-center px-6 py-10 anim-fade-in">
-      <div className="w-12 h-12 rounded-2xl bg-hover text-muted flex items-center justify-center mb-3">{icon}</div>
+      <div className="text-muted mb-2">{icon}</div>
       <p className="font-medium text-sm">{title}</p>
       <p className="text-sm text-muted mt-1 max-w-[280px]">{body}</p>
       {action && <div className="mt-4">{action}</div>}
@@ -125,8 +124,4 @@ export function SegmentedControl<T extends string>({ options, value, onChange, a
       ))}
     </div>
   );
-}
-
-export function SectionLabel({ children }: { children: ReactNode }) {
-  return <div className="px-2 mt-4 mb-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{children}</div>;
 }

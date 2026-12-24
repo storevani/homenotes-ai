@@ -26,31 +26,28 @@ const ITEMS: { action: ToolbarAction; label: string; hint: string; Icon: any }[]
   { action: 'h2', label: 'Heading 2', hint: 'Tiêu đề cấp 2', Icon: Heading2 },
   { action: 'bold', label: 'Bold', hint: 'In đậm (Ctrl+B)', Icon: Bold },
   { action: 'italic', label: 'Italic', hint: 'In nghiêng (Ctrl+I)', Icon: Italic },
-  { action: 'strike', label: 'Strikethrough', hint: 'Gạch ngang', Icon: Strikethrough },
-  { action: 'link', label: 'Link', hint: 'Chèn liên kết', Icon: Link2 },
-  { action: 'code', label: 'Inline code', hint: 'Code trong dòng', Icon: Code },
-  { action: 'codeblock', label: 'Code block', hint: 'Khối code', Icon: SquareCode },
   { action: 'bullet', label: 'Bullet list', hint: 'Danh sách gạch đầu dòng', Icon: List },
-  { action: 'numbered', label: 'Numbered list', hint: 'Danh sách đánh số', Icon: ListOrdered },
   { action: 'checklist', label: 'Checklist', hint: 'Danh sách việc cần làm', Icon: ListChecks },
-  { action: 'table', label: 'Table', hint: 'Chèn bảng', Icon: Table },
+  { action: 'link', label: 'Link', hint: 'Chèn liên kết', Icon: Link2 },
   { action: 'quote', label: 'Quote', hint: 'Trích dẫn', Icon: Quote },
+  { action: 'codeblock', label: 'Code block', hint: 'Khối code', Icon: SquareCode },
   { action: 'image', label: 'Image', hint: 'Tải ảnh đính kèm', Icon: Image },
+  { action: 'numbered', label: 'Numbered list', hint: 'Danh sách đánh số', Icon: ListOrdered },
+  { action: 'table', label: 'Table', hint: 'Chèn bảng', Icon: Table },
+  { action: 'strike', label: 'Strikethrough', hint: 'Gạch ngang', Icon: Strikethrough },
+  { action: 'code', label: 'Inline code', hint: 'Code trong dòng', Icon: Code },
 ];
 
-export default function MarkdownToolbar({ editorRef, onPickImage }: { editorRef: React.RefObject<EditorHandle | null>; onPickImage: () => void }) {
+export default function MarkdownToolbar({ editorRef, onPickImage, docked }: { editorRef: React.RefObject<EditorHandle | null>; onPickImage: () => void; docked: boolean }) {
+  const button = 'hn-tap text-muted hover:bg-hover hover:text-ink';
   return (
-    <div className="hn-markdown-toolbar flex items-center gap-0.5 overflow-x-auto overscroll-x-contain px-2 border-b border-line bg-surface shrink-0" role="toolbar" aria-label="Markdown toolbar">
-      <button type="button" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác" onMouseDown={e => e.preventDefault()} onClick={() => editorRef.current?.undo?.()} className="min-w-[44px] min-h-[44px] shrink-0 grid place-items-center rounded-lg hover:bg-hover"><Undo2 size={16}/></button>
-      <button type="button" title="Làm lại (Ctrl+Shift+Z)" aria-label="Làm lại" onMouseDown={e => e.preventDefault()} onClick={() => editorRef.current?.redo?.()} className="min-w-[44px] min-h-[44px] shrink-0 grid place-items-center rounded-lg hover:bg-hover"><Redo2 size={16}/></button>
-      {ITEMS.map(({ action, label, hint, Icon }) => (
-        <button key={action} type="button" title={`${label} — ${hint}`} aria-label={hint}
-          onMouseDown={e => e.preventDefault()}
-          onClick={() => applyToolbarAction(editorRef.current, action, onPickImage)}
-          className="min-w-[44px] min-h-[44px] shrink-0 inline-flex items-center justify-center rounded-[8px] text-muted hover:bg-hover hover:text-ink">
-          <Icon size={16} />
-        </button>
+    <div className={`hn-markdown-toolbar flex items-center overflow-x-auto overscroll-x-contain ${docked ? 'shrink-0 border-t border-line bg-surface px-2 pt-1 hn-safe-bottom' : 'flex-1 min-w-0'}`} role="toolbar" aria-label="Markdown toolbar">
+      {ITEMS.map(({ action, hint, Icon }) => (
+        <button key={action} type="button" title={hint} aria-label={hint} onMouseDown={e => e.preventDefault()}
+          onClick={() => applyToolbarAction(editorRef.current, action, onPickImage)} className={button}><Icon size={17} /></button>
       ))}
+      <button type="button" title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác" onMouseDown={e => e.preventDefault()} onClick={() => editorRef.current?.undo?.()} className={button}><Undo2 size={17} /></button>
+      <button type="button" title="Làm lại (Ctrl+Shift+Z)" aria-label="Làm lại" onMouseDown={e => e.preventDefault()} onClick={() => editorRef.current?.redo?.()} className={button}><Redo2 size={17} /></button>
     </div>
   );
 }

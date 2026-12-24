@@ -8,7 +8,7 @@ assert.equal((await (await fetch(base+'/api/setup-status')).json()).needsSetup,t
 const browser=await chromium.launch({headless:true});
 const loginMobile=async page=>{
   await page.goto(base);
-  await page.getByPlaceholder('Username').fill('browser-test');
+  await page.getByPlaceholder('Tên đăng nhập').fill('browser-test');
   await page.locator('input[type=password]').fill('Browser-test-only-123!');
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();
 };
@@ -32,15 +32,11 @@ const testMobile=async (engine, device, label, tablet=false)=>{
     const noOverflow=()=>page.evaluate(()=>{
       const width=document.documentElement.clientWidth;
       return document.documentElement.scrollWidth<=width+1 &&
-        [...document.querySelectorAll('.hn-app-header, .hn-list-header, .hn-editor-header, .hn-editor-footer')]
+        [...document.querySelectorAll('.hn-list-header, .hn-editor-header')]
           .every(element=>!element.getClientRects().length || element.scrollWidth<=element.clientWidth+1);
     });
     await list.waitFor();
-    const dock = list.getByRole('navigation',{name:'Thao tác nhanh'});
-    await dock.waitFor();
-    assert.equal(await dock.getByRole('button').count(),4);
-    assert.ok(await dock.evaluate(element=>element.scrollWidth<=element.clientWidth+1));
-    await dock.getByRole('button',{name:'Tìm kiếm'}).tap();
+    await list.getByRole('button',{name:'Tìm kiếm',exact:true}).tap();
     await page.getByRole('dialog',{name:'Command Palette'}).getByRole('button',{name:'Đóng'}).tap();
     assert.ok(await noOverflow(),`${label}: list overflow`);
     await page.getByRole('button',{name:'Tạo ghi chú mới',exact:true}).tap();
@@ -63,13 +59,14 @@ const testMobile=async (engine, device, label, tablet=false)=>{
         visualViewport.dispatchEvent(new Event('resize'));
       });
       await page.waitForFunction(()=>!document.querySelector('.hn-workspace.hn-keyboard'));
-      await page.getByRole('button',{name:'Cỡ chữ',exact:true}).tap();
+      const details=page.getByRole('button',{name:'Chi tiết',exact:true});
+      await details.tap();
       await page.getByRole('button',{name:'Tăng cỡ chữ'}).tap();
       assert.equal(await page.evaluate(()=>localStorage.getItem('hn-writing-font')),'17');
-      await page.getByRole('button',{name:'Cỡ chữ',exact:true}).tap();
-      await page.getByRole('button',{name:'Tệp & lịch sử',exact:true}).tap();
-      await page.getByRole('button',{name:/^Lịch sử \(/}).waitFor();
-      await page.getByRole('button',{name:'Tệp & lịch sử',exact:true}).tap();
+      await page.getByRole('heading',{name:'Lịch sử',exact:true}).waitFor();
+      assert.ok(await noOverflow(),`${label}: details overflow`);
+      await details.tap();
+      await page.getByRole('complementary',{name:'Chi tiết ghi chú'}).waitFor({state:'hidden'});
       const toolbar=page.getByRole('toolbar',{name:'Markdown toolbar'});
       await toolbar.locator('button').last().scrollIntoViewIfNeeded();
       assert.ok(await toolbar.evaluate(element=>element.scrollLeft>0),`${label}: toolbar scroll`);
@@ -83,6 +80,8 @@ const testMobile=async (engine, device, label, tablet=false)=>{
     // showNote focuses the compact editor on the next animation frame.
     // Confirm that handoff before moving keyboard focus to the drawer opener.
     await page.waitForFunction(()=>document.activeElement?.matches('.hn-editor-pane'));
+    await back.tap();
+    await page.waitForFunction(()=>document.activeElement?.id==='hn-note-list-heading');
     await menu.focus();
     assert.ok(await menu.evaluate(element=>element===document.activeElement));
     await page.keyboard.press('Enter');
@@ -101,10 +100,10 @@ const testMobile=async (engine, device, label, tablet=false)=>{
     await list.getByRole('heading',{name:'Yêu thích',exact:true}).waitFor();
     assert.ok(!(await pane.isVisible()));
     await menu.tap();
-    await drawer.getByRole('button',{name:'Ghi chú mới',exact:true}).tap();
+    await drawer.getByRole('button',{name:'Tạo ghi chú mới',exact:true}).tap();
     await drawer.waitFor({state:'hidden'});
     await page.waitForFunction(()=>document.querySelector('input[aria-label="Tiêu đề ghi chú"]')?.value==='Ghi chú mới');
-    await page.getByRole('tab',{name:'Xem trước',exact:true}).tap();
+    await page.getByRole('tab',{name:'Đọc',exact:true}).tap();
     await page.locator('.hn-preview').waitFor();
     const portrait=page.viewportSize();
     await page.setViewportSize({width:portrait.height,height:portrait.width});
@@ -135,37 +134,30 @@ try {
   assert.equal(setup.status,200,'fixture setup');
   await page.goto(base);
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).waitFor();
-  await page.getByRole('button',{name:'Chọn màu',exact:true}).click();
-  await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:/Cô gái anime/}).click();
-  await page.waitForFunction(()=>document.documentElement.classList.contains('theme-anime-girl') && localStorage.getItem('hn-theme')==='anime-girl');
-  assert.equal((await page.request.get(base+'/themes/anime-girl.svg')).status(),200);
+  // A theme saved before the redesign keeps its closest accent.
+  await page.evaluate(()=>{localStorage.setItem('hn-theme','anime-girl'); localStorage.removeItem('hn-accent');});
   await page.reload();
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).waitFor();
-  assert.equal(await page.locator('html').evaluate(element=>element.classList.contains('theme-anime-girl')),true);
-  await page.getByPlaceholder('Username').fill('browser-test');
+  await page.waitForFunction(()=>document.documentElement.classList.contains('accent-plum') && localStorage.getItem('hn-theme')==='light' && localStorage.getItem('hn-accent')==='plum');
+  await page.getByPlaceholder('Tên đăng nhập').fill('browser-test');
   await page.locator('input[type=password]').fill('Browser-test-only-123!');
   const loginResponse=page.waitForResponse(r=>r.url()===base+'/api/login'&&r.request().method()==='POST');
   await page.getByRole('button',{name:'Đăng nhập',exact:true}).click();
   assert.equal((await loginResponse).status(),200,'browser login');
-  await page.getByRole('button',{name:'Menu ứng dụng'}).click();
-  await page.getByRole('menuitem',{name:'Chọn giao diện'}).click();
-  await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:/Hải trình anime/}).click();
-  await page.waitForFunction(()=>document.documentElement.classList.contains('theme-adventure') && localStorage.getItem('hn-theme')==='adventure');
-  assert.equal(await page.locator('.hn-theme-art:visible').count(),1);
-  for (const [name,cssClass,accent] of [['Đại dương','theme-ocean','#12688a'],['Hoàng hôn','theme-sunset','#a34e36']]) {
-    await page.getByRole('button',{name:'Menu ứng dụng'}).click();
-    await page.getByRole('menuitem',{name:'Chọn giao diện'}).click();
-    await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:new RegExp(name)}).click();
-    await page.waitForFunction(([className,color])=>document.documentElement.classList.contains(className) && getComputedStyle(document.documentElement).getPropertyValue('--hn-accent').trim()===color,[cssClass,accent]);
+  await page.getByRole('button',{name:'Cài đặt',exact:true}).click();
+  const settings=page.getByRole('dialog',{name:'Cài đặt'});
+  for (const [name,cssClass,accent] of [['Xanh lá','accent-green','#17704a'],['Cam đất','accent-orange','#ad4313'],['Xanh dương',null,'#2456d6']]) {
+    await settings.getByRole('button',{name}).click();
+    await page.waitForFunction(([className,color])=>(!className || document.documentElement.classList.contains(className)) && getComputedStyle(document.documentElement).getPropertyValue('--hn-accent').trim()===color,[cssClass,accent]);
   }
-  await page.getByRole('button',{name:'Menu ứng dụng'}).click();
-  await page.getByRole('menuitem',{name:'Chọn giao diện'}).click();
-  await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:/Đêm yên tĩnh/}).click();
-  await page.waitForFunction(()=>document.documentElement.classList.contains('dark'));
-  assert.equal(await page.locator('html').evaluate(element=>element.classList.contains('theme-adventure')),false);
-  await page.getByRole('button',{name:'Menu ứng dụng'}).click();
-  await page.getByRole('menuitem',{name:'Chọn giao diện'}).click();
-  await page.getByRole('dialog',{name:'Chọn giao diện'}).getByRole('button',{name:/Theo hệ thống/}).click();
+  await settings.getByRole('tab',{name:'Tối',exact:true}).click();
+  await page.waitForFunction(()=>document.documentElement.classList.contains('dark') && localStorage.getItem('hn-theme')==='dark');
+  await settings.getByRole('tab',{name:'Theo hệ thống'}).click();
+  for (const [tab,entry] of [['Đồng bộ','Bản sao trên thiết bị'],['Dữ liệu','Sao lưu và khôi phục'],['Tài khoản','Bảo mật và 2FA']]) {
+    await settings.getByRole('tab',{name:tab,exact:true}).click();
+    await settings.getByRole('button',{name:entry,exact:true}).waitFor();
+  }
+  await settings.getByRole('button',{name:'Đóng'}).click();
   const create=page.getByRole('button',{name:'Tạo ghi chú mới',exact:true});
   await create.click();
   const editor=page.locator('.cm-content');
@@ -186,7 +178,16 @@ try {
   const fence=String.fromCharCode(96).repeat(3);
   await editor.click();
   await page.keyboard.insertText(fence+'\n- [ ] fake\n'+fence+'\n\n- [ ] real');
+  // Writing mode renders Markdown in place; ticking a box edits one character.
+  await title.click();
+  const live=page.getByRole('checkbox',{name:'Đánh dấu đã xong'});
+  await live.waitFor(); await live.click();
+  await page.getByRole('checkbox',{name:'Đánh dấu chưa xong'}).waitFor();
   await page.getByRole('tab',{name:'Chia đôi',exact:true}).click();
+  assert.equal((await editor.innerText()).split('\n').filter(Boolean).at(-1),'- [x] real');
+  await page.getByRole('button',{name:'Hoàn tác',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('.cm-content')?.textContent?.includes('- [ ] real'));
+  await page.locator('.hn-preview input[data-hn-task-line="5"]:not(:checked)').waitFor();
   const box=page.locator('.hn-preview input[data-hn-task-line="5"]');
   await box.waitFor(); await box.check();
   await page.waitForFunction(()=>document.querySelector('.cm-content')?.textContent?.includes('- [x] real'));
@@ -281,9 +282,11 @@ try {
   await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
   await page.mouse.down(); await page.mouse.move(bounds.x+70,bounds.y+bounds.height/2,{steps:5}); await page.mouse.up();
   assert.ok(Number(await divider.getAttribute('aria-valuenow'))>50);
+  await page.getByRole('button',{name:'Chi tiết',exact:true}).click();
   await page.getByRole('button',{name:'Tăng cỡ chữ',exact:true}).click();
   assert.equal(await page.evaluate(()=>localStorage.getItem('hn-writing-font')),'15');
-  await page.getByRole('button',{name:'Tìm trong ghi chú',exact:true}).click();
+  await page.getByRole('button',{name:'Menu thao tác'}).click();
+  await page.getByRole('menuitem',{name:'Tìm trong ghi chú'}).click();
   await page.getByRole('textbox',{name:'Nội dung cần tìm'}).fill('real');
   await page.locator('.hn-find-current').waitFor();
   await page.locator('.hn-preview mark.hn-search-hit').waitFor();
@@ -291,7 +294,6 @@ try {
   await page.getByRole('button',{name:'Đóng tìm trong ghi chú'}).click();
   await editor.click(); await page.keyboard.press('Control+End');
   await page.keyboard.insertText('\n\n'+Array.from({length:24},(_,i)=>'## Outline section '+i+'\n\n'+Array.from({length:8},(_,j)=>'Paragraph '+i+'-'+j+'\n').join('\n')).join('\n\n'));
-  await page.getByRole('button',{name:'Mục lục',exact:true}).click();
   const heading=page.getByRole('navigation',{name:'Mục lục ghi chú'}).getByRole('button',{name:'Outline section 12',exact:true});
   await heading.click();
   await page.waitForFunction(()=>document.querySelector('nav[aria-label="Mục lục ghi chú"] [aria-current="location"]')?.textContent==='Outline section 12');
@@ -299,7 +301,7 @@ try {
     const preview=document.querySelector('.hn-preview')?.parentElement, source=document.querySelector('.cm-scroller');
     return preview && source && preview.scrollTop>0 && source.scrollTop>0;
   });
-  await page.getByRole('button',{name:'Mục lục',exact:true}).click();
+  await page.getByRole('button',{name:'Chi tiết',exact:true}).click();
   await page.setViewportSize({width:1024,height:768});
   assert.ok(await choose('Browser B').isVisible());
   await divider.waitFor({state:'hidden'});
@@ -307,7 +309,7 @@ try {
   await divider.waitFor();
   await page.setViewportSize({width:390,height:844});
   await divider.waitFor({state:'hidden'});
-  await page.getByRole('tab',{name:'Xem trước',exact:true}).click();
+  await page.getByRole('tab',{name:'Đọc',exact:true}).click();
   assert.ok(await page.locator('.hn-preview').isVisible());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
   await page.getByRole('button',{name:'Danh sách',exact:true}).click();

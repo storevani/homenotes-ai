@@ -60,6 +60,7 @@ jobs:
       - name: Browser and PWA
         run: |
           npx --no-install playwright install --with-deps chromium
+          npm run test:live-preview
           npm run test:pwa-offline
           npm run test:browser
           npm run test:speed

@@ -44,7 +44,7 @@ export default function JoplinPanel({close, refresh}: {close: () => void; refres
   const secondary = 'min-h-[44px] px-3 rounded-xl bg-hover text-sm font-medium disabled:opacity-50';
   return <Modal open title="Đồng bộ Joplin" onClose={close}>
     <div className="space-y-4 text-sm">
-      <div className="rounded-2xl border border-line bg-gradient-to-br from-selected to-surface p-4">
+      <div className="rounded-2xl bg-hover p-4">
         <div className="flex items-center gap-2 font-semibold"><RefreshCw size={17} className={locked ? 'animate-spin' : ''}/>
           {locked ? 'Đang xử lý…' : !status ? 'Đang kết nối…' : !account?.connected ? 'Chưa kết nối' : account.enabled ? 'Đồng bộ hai chiều · mỗi phút' : 'Chưa bật đồng bộ'}</div>
         <p className="mt-1 break-all text-muted">{status?.server}</p>

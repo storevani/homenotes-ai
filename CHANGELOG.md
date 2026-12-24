@@ -1,5 +1,12 @@
 # CHANGELOG — HomeNotes AI
 
+## [Chưa đánh số] — 2026-12-24 — Giao diện tối giản
+> Chỉ thay client, không đổi API hay `user_version`. Xem `docs/UI-REDESIGN.md`.
+- Bỏ thanh đầu trang. Cột trái gồm tìm kiếm, sổ, thẻ, trạng thái Joplin và Cài đặt; nhập/xuất, sao lưu, bảo mật, mẫu và AI nằm trong Cài đặt.
+- Chế độ Viết hiển thị Markdown ngay trong trình soạn thảo; dòng có con trỏ hiện mã nguồn. Nội dung lưu không bị viết lại.
+- Mục lục, sổ, thẻ, tệp đính kèm, lịch sử và cỡ chữ gom vào khung Chi tiết.
+- Bảy chủ đề cũ thay bằng nền Sáng/Tối/Theo hệ thống và bốn màu nhấn; lựa chọn cũ tự chuyển sang màu gần nhất.
+
 ## [Chưa đánh số] — 2026-12-24 — Tăng tốc giao diện
 > Không đổi `user_version`. Xem `docs/TEST-REPORT-speed.md`.
 - Mở lần đầu tải 600 KB thay vì 5,6 MB; gõ ghi chú dài ở chế độ chia đôi khoảng 40 ms/phím thay vì 250 ms (CPU giả lập chậm 4 lần).

@@ -1,5 +1,15 @@
 # UI Redesign — HomeNotes AI 0.4.0
 
+## Thiết kế hiện hành: tối giản (2026-12-24)
+
+- **Khung:** ba cột (cột trái, danh sách, ghi chú), không có thanh đầu trang. Dưới 1280px cột trái thành ngăn kéo; dưới 1024px danh sách và ghi chú là hai màn riêng.
+- **Màu:** nền trung tính, token ở đầu `client/src/index.css`. Nền (`hn-theme`) và màu nhấn (`hn-accent`) lưu trong localStorage, khai báo ở `client/src/lib/themes.ts`. Chữ trắng nằm trên `--hn-accent`; chữ mang màu nhấn dùng `--hn-accent-ink`.
+- **Chữ:** Be Vietnam Pro, đóng gói cục bộ.
+- **Viết tại chỗ:** `client/src/lib/livePreview.ts` chỉ dùng decoration của CodeMirror, không sửa văn bản, nên Joplin không thấy thay đổi giả. Bảng, khối mã và công thức vẫn hiện mã nguồn khi Viết. Chỉ ảnh đính kèm trên máy chủ được hiển thị, ảnh từ trang khác thì không tải.
+- **Trạng thái Joplin** ở cuối cột trái đọc `GET /api/joplin` mỗi 30 giây khi tab đang mở.
+
+Các phần bên dưới là thiết kế cũ, giữ để đối chiếu.
+
 ## Bộ chủ đề giao diện
 
 Menu ứng dụng → **Chọn giao diện**, hoặc nút **Chọn màu** ở màn đăng nhập,

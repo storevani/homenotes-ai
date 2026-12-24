@@ -61,9 +61,9 @@ assert.match(sw, /pathname\.startsWith\('\/api\/'\)/, 'service worker must bypas
 const sidebar = readFileSync(resolve('client/src/components/Sidebar.tsx'), 'utf8');
 assert.doesNotMatch(sidebar, /<PageTree/, 'sidebar must not expand note trees below notebooks');
 assert.match(sidebar, /Chưa phân loại/, 'sidebar must expose unfiled notes');
-assert.match(sidebar, /hn-sidebar-group/, 'secondary sidebar sections must be collapsible');
+assert.match(sidebar, /aria-expanded=\{tagsOpen/, 'the tag section must be collapsible');
 const app = readFileSync(resolve('client/src/App.tsx'), 'utf8');
-assert.match(app, /hn-app-header/, 'app header must use the PWA safe-area class');
+assert.match(app, /hn-workspace/, 'the app shell must use the PWA safe-area class');
 assert.doesNotMatch(app, /setNoteEditorMode|noteEditorMode|BlockEditor/, 'the active app must never select the legacy block editor');
 assert.doesNotMatch(readFileSync(resolve('client/src/components/EditorPane.tsx'), 'utf8'), /<BlockEditor|Soạn khối/, 'no block editor switch is exposed in the UI');
 assert.match(app, /title: draft\.title, content: draft\.content/, 'AI actions must receive the current editor draft');
@@ -71,12 +71,11 @@ assert.doesNotMatch(app, /HomelabView|mainView === 'homelab'/, 'removed Homelab 
 const sidebarSource = readFileSync(resolve('client/src/components/Sidebar.tsx'), 'utf8');
 assert.doesNotMatch(sidebarSource, /> Homelab</, 'removed Homelab navigation must stay hidden');
 const css = readFileSync(resolve('client/src/index.css'), 'utf8');
-assert.match(css, /safe-area-inset-top/, 'mobile PWA header must account for the status-bar safe area');
+assert.match(css, /\.hn-workspace \{[^}]*padding-top: env\(safe-area-inset-top/, 'the app shell must stay below the status bar');
 const blockEditor = readFileSync(resolve('client/src/components/BlockEditor.tsx'), 'utf8');
 assert.doesNotMatch(blockEditor, /nội dung được giữ nguyên dạng gốc/, 'block editor must not show the preserved-content warning banner');
 const noteList = readFileSync(resolve('client/src/components/NoteList.tsx'), 'utf8');
-assert.match(noteList, /Chọn notebook để xem/, 'middle note list must expose notebook selection');
-assert.match(noteList, /Chưa phân loại/, 'middle notebook selection must expose unfiled notes');
+assert.match(noteList, /onMenu/, 'the list must open the sidebar, which holds notebook selection, when it is off screen');
 const aiPanel = readFileSync(resolve('client/src/components/AIPanel.tsx'), 'utf8');
 assert.match(aiPanel, /Tạo nội dung theo mô tả/, 'AI panel must expose description-based content generation');
 

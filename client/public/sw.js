@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'homenotes-shell-v8';
+const CACHE_VERSION = 'homenotes-shell-v9';
 const SHELL_FILES = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png', /* bundled assets */];
 
 async function cacheCurrentShell() {

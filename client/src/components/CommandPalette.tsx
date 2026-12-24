@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Search, Plus, FileText, Folder, Sun, Moon, Monitor, Palette, Shield, Trash2, Star, Pin, Clock, X, PenLine, ListChecks } from 'lucide-react';
+import { Search, Plus, FileText, Folder, Sun, Moon, Monitor, Shield, Trash2, Star, Pin, Clock, X, PenLine, ListChecks } from 'lucide-react';
 import { api } from '../lib/api';
 import { readCopy, sameOwner, serverUnavailable, type DeviceOwner } from '../lib/deviceCopy';
 import { getOfflineDrafts, getOfflineUser, getOfflineNote } from '../lib/offline';
@@ -85,17 +85,17 @@ export default function CommandPalette({ open, user, onClose, onSelectNote, onCr
   const actions: Item[] = [
     { kind: 'action', id: 'new', title: 'Tạo ghi chú mới', hint: '', run: () => { onCreateNote(); onClose(); } },
     { kind: 'action', id: 'capture', title: 'Ghi chú nhanh', hint: 'Ctrl+Shift+N', run: () => { onQuickCapture(); onClose(); } },
-    { kind: 'action', id: 'tasks', title: 'Mở Task Center', hint: '', run: () => { onOpenTasks(); onClose(); } },
+    { kind: 'action', id: 'tasks', title: 'Việc cần làm', hint: '', run: () => { onOpenTasks(); onClose(); } },
     { kind: 'action', id: 'all', title: 'Đi tới: Tất cả ghi chú', hint: '', run: () => { onGoFilter(''); onClose(); } },
     { kind: 'action', id: 'recent', title: 'Đi tới: Gần đây', hint: '', run: () => { onGoFilter('recent'); onClose(); } },
     { kind: 'action', id: 'fav', title: 'Đi tới: Yêu thích', hint: '', run: () => { onGoFilter('favorites'); onClose(); } },
     { kind: 'action', id: 'pinned', title: 'Đi tới: Đã ghim', hint: '', run: () => { onGoFilter('pinned'); onClose(); } },
     { kind: 'action', id: 'trash', title: 'Đi tới: Thùng rác', hint: '', run: () => { onGoFilter('trash'); onClose(); } },
-    ...themes.map(theme => ({ kind: 'action' as const, id: `theme-${theme.id}`, title: `Giao diện: ${theme.name}`, hint: '', run: () => { onSetTheme(theme.id); onClose(); } })),
+    ...themes.map(theme => ({ kind: 'action' as const, id: `theme-${theme.id}`, title: `Nền: ${theme.name}`, hint: '', run: () => { onSetTheme(theme.id); onClose(); } })),
     { kind: 'action', id: 'security', title: 'Mở Bảo mật & 2FA', hint: '', run: () => { onOpenSecurity(); onClose(); } },
   ];
   const nbItems: Item[] = notebooks.map(nb => ({
-    kind: 'notebook', id: 'nb-' + nb.id, title: `Notebook: ${nb.title}`, hint: '',
+    kind: 'notebook', id: 'nb-' + nb.id, title: `Sổ: ${nb.title}`, hint: '',
     run: () => { onGoNotebook(nb.id); onClose(); },
   }));
   const noteItems: Item[] = results.map(n => ({
@@ -116,17 +116,17 @@ export default function CommandPalette({ open, user, onClose, onSelectNote, onCr
     if (it.id === 'recent') return <Clock size={16} className="text-muted shrink-0" />;
     if (it.id === 'capture') return <PenLine size={16} className="text-muted shrink-0" />;
     if (it.id === 'tasks') return <ListChecks size={16} className="text-muted shrink-0" />;
-    if (it.id.startsWith('theme-')) return it.id === 'theme-light' ? <Sun size={16} className="text-muted shrink-0" /> : it.id === 'theme-dark' ? <Moon size={16} className="text-muted shrink-0" /> : it.id === 'theme-system' ? <Monitor size={16} className="text-muted shrink-0" /> : <Palette size={16} className="text-muted shrink-0" />;
+    if (it.id.startsWith('theme-')) return it.id === 'theme-light' ? <Sun size={16} className="text-muted shrink-0" /> : it.id === 'theme-dark' ? <Moon size={16} className="text-muted shrink-0" /> : <Monitor size={16} className="text-muted shrink-0" />;
     if (it.id === 'security') return <Shield size={16} className="text-muted shrink-0" />;
     return <Search size={16} className="text-muted shrink-0" />;
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/45 anim-fade-in" onClick={onClose} role="dialog" aria-modal="true" aria-label="Command Palette" ref={dialogRef} tabIndex={-1}>
+    <div className="fixed inset-0 z-50 flex items-start justify-center pt-[12vh] px-4 bg-black/35 anim-fade-in" onClick={onClose} role="dialog" aria-modal="true" aria-label="Command Palette" ref={dialogRef} tabIndex={-1}>
       <div className="w-full max-w-xl bg-surface rounded-2xl shadow-[var(--hn-shadow)] overflow-hidden anim-scale-in" onClick={e => e.stopPropagation()}>
         <div className="flex items-center gap-2 px-4 border-b border-line">
           <Search size={18} className="text-muted shrink-0" />
-          <input ref={inputRef} value={q} onChange={e => { setQ(e.target.value); setResults([]); setIdx(0); }} aria-label="Tìm kiếm ghi chú, notebook, lệnh" placeholder="Tìm ghi chú, notebook, lệnh…"
+          <input ref={inputRef} value={q} onChange={e => { setQ(e.target.value); setResults([]); setIdx(0); }} aria-label="Tìm kiếm ghi chú, sổ, lệnh" placeholder="Tìm ghi chú, sổ hoặc lệnh"
             className="flex-1 min-w-0 h-12 bg-transparent outline-none text-sm placeholder:text-faint"
             onKeyDown={e => {
               if (e.key === 'ArrowDown') { e.preventDefault(); setIdx(i => Math.max(0, Math.min(i + 1, all.length - 1))); }
@@ -144,7 +144,7 @@ export default function CommandPalette({ open, user, onClose, onSelectNote, onCr
             <p className="text-sm text-muted px-3 py-6 text-center">Không tìm thấy gì cho “{q}”.</p>
           ) : all.map((it, i) => (
             <div key={it.id}>
-            {(i === 0 || all[i - 1].kind !== it.kind) && <p className="text-xs text-muted px-3 pt-3 pb-1 font-medium">{it.kind === 'note' ? 'Ghi chú' : it.kind === 'notebook' ? 'Notebook' : 'Lệnh'}</p>}
+            {(i === 0 || all[i - 1].kind !== it.kind) && <p className="text-xs text-muted px-3 pt-3 pb-1 font-medium">{it.kind === 'note' ? 'Ghi chú' : it.kind === 'notebook' ? 'Sổ' : 'Lệnh'}</p>}
             <button type="button" data-active-result={i === safeIdx} onMouseEnter={() => setIdx(i)} onClick={() => it.run()}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-left text-sm ${i === safeIdx ? 'bg-selected text-accentink' : 'hover:bg-hover'}`}>
               {iconFor(it)}

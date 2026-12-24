@@ -25,9 +25,20 @@ const child = spawnTestServer({ env: {
 let browser;
 const current = page => page.getByRole('dialog', { name: 'Bản sao trên thiết bị' });
 const button = (root, name) => root.getByRole('button', { name, exact: true });
+// On a phone the list and the note are separate screens.
+const toList = async page => {
+  await page.locator('.hn-workspace').waitFor();
+  const back = button(page, 'Danh sách');
+  await back.or(button(page, 'Mở menu')).first().waitFor();
+  if (await back.isVisible()) await back.click();
+};
 const open = async page => {
-  await button(page, 'Menu ứng dụng').click();
-  await page.getByRole('menuitem', { name: 'Bản sao trên thiết bị' }).click();
+  await toList(page);
+  await button(page, 'Mở menu').click();
+  await button(page, 'Cài đặt').click();
+  const settings = page.getByRole('dialog', { name: 'Cài đặt' });
+  await settings.getByRole('tab', { name: 'Đồng bộ' }).click();
+  await button(settings, 'Bản sao trên thiết bị').click();
   await current(page).waitFor();
   return current(page);
 };
@@ -137,6 +148,7 @@ try {
     await inbox.waitFor();
     assert.equal(new URL(page.url()).search,'');
     await button(inbox,'Đóng').click();
+    await toList(page);
     await button(page,'Tạo ghi chú mới').click();
     await page.getByLabel('Tiêu đề ngoại tuyến').fill('Offline unique');
     await page.getByLabel('Nội dung ngoại tuyến').fill('Survives reload');
@@ -158,7 +170,7 @@ try {
     assert.equal((await writer.request.post(base+'/api/sync/create',{data,headers:{...scoped,'X-HomeNotes-Sync-Scope':'wrong'}})).status(),412);
     await button(page,'1 ghi chú trên máy chờ gửi').waitFor({state:'hidden'});
     await page.reload();
-    await button(page,'Menu ứng dụng').waitFor();
+    await toList(page);
     console.log('PASS: encrypted device copy, offline creation across reload, retry, collision and scope checks');
   }
   await page.route('**/api/sync/**', req => req.abort());
@@ -168,6 +180,7 @@ try {
   await capture.getByLabel('Nội dung Markdown').fill('Nội dung chỉ có trong POST');
   await button(capture, 'Tạo ghi chú').click();
   await capture.waitFor({ state: 'hidden' });
+  await toList(page);
   const post = page.waitForResponse(r => r.url() === base + '/api/notes' && r.request().method() === 'POST');
   await button(page, 'Tạo ghi chú mới').click();
   const fresh = await (await post).json();
@@ -187,6 +200,7 @@ try {
   await page.unroute('**/api/sync/**');
   await page.reload({ waitUntil: 'domcontentloaded' });
   assert.equal(await page.evaluate(() => navigator.onLine), true);
+  await toList(page);
   await button(page,'Tìm kiếm').click();
   const palette = page.getByRole('dialog',{name:'Command Palette'});
   await palette.getByRole('textbox').fill('het ghi chu');

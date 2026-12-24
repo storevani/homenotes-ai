@@ -8,11 +8,10 @@ import {
   getLocalDraft, getOfflineData, getOfflineDrafts, bindOfflineUser, getOfflineUser, persistOfflineDraft, hasDivergentLocalBackup, canFinalizeOfflineDraft,
   removeLocalDraftIfMatching, removeOfflineDraftIfUnchanged, sameDraftContent, type OfflineDraft, type LocalDraftBackup,
 } from './lib/offline';
-import Sidebar from './components/Sidebar';
+import Sidebar, { type JoplinState } from './components/Sidebar';
 import DeviceCopyPanel from './components/DeviceCopyPanel';
 import { clearDeviceCopy, copyInfo, deviceError, deviceNote, recordAcknowledgement, exportCopy, readCopy, recoveryOwner,
   sameOwner, serverUnavailable, type DeviceOwner } from './lib/deviceCopy';
-import MenuPopover from './components/MenuPopover';
 import { recoveryMatches, canRestoreRecovery } from './lib/recovery';
 import { RequestGate } from './lib/requestGate';
 import { sameNoteScope, type NoteScope } from './lib/noteScope';
@@ -21,15 +20,15 @@ import { isDialogActive } from './lib/dialogFocus';
 import NoteList from './components/NoteList';
 import EditorPane from './components/EditorPane';
 import LoginView from './components/LoginView';
-import ThemePicker from './components/ThemePicker';
-import { isThemeId, type ThemeId } from './lib/themes';
+import { readAppearance } from './lib/themes';
 import { ConfirmDialog, Toast, Modal, inputCls } from './components/ui';
 import OfflineInbox from './components/OfflineInbox';
 import { pending as pendingCreations } from './lib/deviceVault';
-import { Menu, Plus, Search, Palette, PanelLeft, LogOut, MoreHorizontal, Loader2 } from 'lucide-react';
+import { PanelLeft, Loader2 } from 'lucide-react';
 
 import CommandPalette from './components/CommandPalette';
 const SecurityPanel = lazy(() => import('./components/SecurityPanel'));
+const SettingsModal = lazy(() => import('./components/SettingsModal'));
 const BackupPanel = lazy(() => import('./components/BackupPanel'));
 const JoplinPanel = lazy(() => import('./components/JoplinPanel'));
 const AIPanel = lazy(() => import('./components/AIPanel'));
@@ -45,23 +44,24 @@ type InstallPromptEvent = Event & { prompt: () => Promise<void>; userChoice: Pro
 type SyncConflict = { draft: OfflineDraft; current: Note };
 
 function useTheme() {
-  const [theme, setTheme] = useState<ThemeId>(() => { try { const saved = localStorage.getItem('hn-theme'); return isThemeId(saved) ? saved : 'system'; } catch { return 'system'; } });
+  const [{ theme, accent }, setAppearance] = useState(() => { try { return readAppearance(localStorage.getItem('hn-theme'), localStorage.getItem('hn-accent')); } catch { return readAppearance(null, null); } });
   const [dark, setDark] = useState(false);
   useEffect(() => {
-    try { localStorage.setItem('hn-theme', theme); } catch {}
+    try { localStorage.setItem('hn-theme', theme); localStorage.setItem('hn-accent', accent); } catch {}
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const apply = () => {
-      const d = theme === 'dark' || (theme === 'system' && mq.matches);
+      const d = theme === 'dark' || (theme === 'system' && mq.matches), root = document.documentElement;
       setDark(d);
-      document.documentElement.classList.toggle('dark', d);
-      for (const name of ['ocean', 'sunset', 'adventure', 'anime-girl']) {
-        document.documentElement.classList.toggle(`theme-${name}`, theme === name);
-      }
+      root.classList.toggle('dark', d);
+      for (const name of ['green', 'orange', 'plum']) root.classList.toggle(`accent-${name}`, accent === name);
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', d ? '#1a1a1c' : '#ffffff');
     };
     apply(); mq.addEventListener('change', apply);
     return () => mq.removeEventListener('change', apply);
-  }, [theme]);
-  return { theme, setTheme, dark };
+  }, [theme, accent]);
+  const setTheme = (value: typeof theme) => setAppearance(old => ({ ...old, theme: value }));
+  const setAccent = (value: typeof accent) => setAppearance(old => ({ ...old, accent: value }));
+  return { theme, setTheme, accent, setAccent, dark };
 }
 
 // Thin drag handle between two resizable panels.
@@ -110,8 +110,18 @@ function noteListParams(tag: string, notebook: NotebookFilter, filter: Filter): 
 }
 const noteListCacheKey = (params: URLSearchParams) => 'notes-' + (params.toString() || 'all');
 
+function joplinStatus(account: any, running: boolean): JoplinState {
+  if (!account?.connected && !account?.error) return { tone: 'off', text: 'Joplin: chưa kết nối' };
+  if (account.error) return { tone: 'warn', text: /đăng nhập lại/i.test(account.error) ? 'Joplin: cần đăng nhập lại' : 'Joplin: đang gặp lỗi' };
+  if (!account.enabled) return { tone: 'off', text: 'Joplin: đang tạm dừng' };
+  if (running) return { tone: 'ok', text: 'Joplin: đang đồng bộ…' };
+  let conflicts = 0;
+  try { conflicts = JSON.parse(account.report || '{}').divergent?.length ?? 0; } catch {}
+  return conflicts ? { tone: 'warn', text: `Joplin: ${conflicts} xung đột` } : { tone: 'ok', text: 'Joplin: đã đồng bộ' };
+}
+
 export default function App() {
-  const { theme, setTheme, dark } = useTheme();
+  const { theme, setTheme, accent, setAccent, dark } = useTheme();
   const [user, setUser] = useState<any>(null);
   const [deviceOpen, setDeviceOpen] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(false);
@@ -146,7 +156,7 @@ export default function App() {
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [lastSaved, setLastSaved] = useState<string | null>(null);
-  const [view, setView] = useState<ViewMode>('split');
+  const [view, setView] = useState<ViewMode>('edit');
   const [filter, setFilter] = useState<Filter>('');
   const [notebookFilter, setNotebookFilter] = useState<NotebookFilter>(null);
   const [tagFilter, setTagFilter] = useState('');
@@ -154,10 +164,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
-  const [appMenuOpen, setAppMenuOpen] = useState(false);
-  const appMenuAnchor = useRef<HTMLButtonElement>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [themePickerOpen, setThemePickerOpen] = useState(false);
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' }>({ msg: '', kind: 'ok' });
   const [notesLoading, setNotesLoading] = useState(true);
@@ -194,7 +202,6 @@ export default function App() {
   const [versions, setVersions] = useState<NoteVersion[]>([]);
   const [backlinks, setBacklinks] = useState<any[]>([]);
   const [attachments, setAttachments] = useState<any[]>([]);
-  const [showVersions, setShowVersions] = useState(false);
   const [newNotebook, setNewNotebook] = useState('');
   const [loginStep, setLoginStep] = useState<'password' | '2fa' | 'setup2fa'>('password');
   const [loginChallenge, setLoginChallenge] = useState('');
@@ -202,6 +209,7 @@ export default function App() {
   const [securityOpen, setSecurityOpen] = useState(false);
   const [backupOpen, setBackupOpen] = useState(false);
   const [joplinOpen, setJoplinOpen] = useState(false);
+  const [joplinState, setJoplinState] = useState<JoplinState | null>(null);
   const [secStatus, setSecStatus] = useState<any>(null);
   const [secSessions, setSecSessions] = useState<any[]>([]);
   const [setupData, setSetupData] = useState<any>(null);
@@ -564,23 +572,30 @@ export default function App() {
     document.addEventListener('visibilitychange', visible);
     return () => document.removeEventListener('visibilitychange', visible);
   }, [userId, loadNotes, loadTree, loadAll]);
+  const lastJoplinPull = useRef<string | null>(null);
   useEffect(() => {
-    if (!user?.joplinSync || !online) return;
+    if (!user?.joplinSync) { setJoplinState(null); return; }
+    if (!online || joplinOpen) return;
     let active = true;
-    let lastPull = '';
     const check = async () => {
       if (document.hidden || !active) return;
       try {
-        const {account} = await apiGet('/api/joplin');
-        if (!active || !account?.enabled || !account.last_pull || account.last_pull === lastPull) return;
-        lastPull = account.last_pull;
+        const { account, running } = await apiGet('/api/joplin');
+        if (!active) return;
+        setJoplinState(joplinStatus(account, running));
+        const pull = account?.enabled ? account.last_pull || '' : '';
+        const known = lastJoplinPull.current;
+        lastJoplinPull.current = pull;
+        // The first answer only sets the baseline: the lists were just loaded.
+        if (known === null || !pull || pull === known) return;
         void loadNotes(); void loadTree(); void loadAll();
       } catch {}
     };
+    void check();
     const timer = window.setInterval(check, 30000);
     document.addEventListener('visibilitychange', check);
     return () => { active = false; window.clearInterval(timer); document.removeEventListener('visibilitychange', check); };
-  }, [user, online, loadNotes, loadTree, loadAll]);
+  }, [user, online, joplinOpen, loadNotes, loadTree, loadAll]);
   useEffect(() => { if (userId) setSyncPending(getOfflineDrafts(userId).length); }, [userId]);
   useLayoutEffect(() => {
     selectionGeneration.current++;
@@ -593,7 +608,7 @@ export default function App() {
       const queued = !!userId && getOfflineDrafts(userId).some(item => item.noteId === selected.id);
       const serverConfirmed = online && cachedSelectionRef.current !== selected.id;
       setSaveState(queued ? 'local' : serverConfirmed ? 'saved' : 'idle');
-      setVersions([]); setBacklinks([]); setAttachments([]); setShowVersions(false);
+      setVersions([]); setBacklinks([]); setAttachments([]);
       loadMeta(selected.id);
       // Local draft backup (offline safety net): if a newer unsynced draft
       // exists for this note, offer to restore it — server stays the source
@@ -997,7 +1012,7 @@ export default function App() {
     setVersions([]); setBacklinks([]); setAttachments([]);
     setSecStatus(null); setSecSessions([]); setRecoveryCodes(null); setSetupData(null);
     setSecErr(''); setSecMsg(''); setConfirm(null); setMoveTarget(null);
-    setAiOpen(false); setBackupOpen(false); setSecurityOpen(false); setAppMenuOpen(false); setFocusMode(false);
+    setAiOpen(false); setBackupOpen(false); setSecurityOpen(false); setSettingsOpen(false); setFocusMode(false);
     setPaletteOpen(false); setTemplatesOpen(false); setTaskCenterOpen(false);
     setQuickCaptureOpen(false); setRenameNb(null); setJoplinOpen(false);
     noteRevisions.current.clear();
@@ -1306,10 +1321,10 @@ export default function App() {
     if (await updateNoteMetadata(selected.id, { cover_attachment_id: null }, selected.revision) && scopeCurrent(start)) toastMsg('Đã xóa ảnh bìa');
   }
   async function createNotebook() {
-    if (!online) { toastMsg('Tạo notebook cần kết nối mạng.', 'err'); return; }
+    if (!online) { toastMsg('Tạo sổ cần kết nối mạng.', 'err'); return; }
     if (!newNotebook.trim()) return;
     try { await apiPost('/api/notebooks', { title: newNotebook.trim() }); setNewNotebook(''); loadAll(); }
-    catch (err: any) { toastMsg('Không tạo được notebook: ' + err.message, 'err'); }
+    catch (err: any) { toastMsg('Không tạo được sổ: ' + err.message, 'err'); }
   }
   async function uploadAttachment(file: File): Promise<any> {
     if (!selected) return null;
@@ -1375,7 +1390,7 @@ export default function App() {
       await Promise.all([loadAll(), loadTree()]);
       if (sessionEpoch !== sessionEpochRef.current) return;
       if (result.firstNote && navigationCurrent(navigation)) { cachedSelectionRef.current = null; showNote(result.firstNote); setSearchTarget(null); }
-      toastMsg(`Đã import ${result.notesCreated} ghi chú vào ${result.notebooksCreated} notebook`);
+      toastMsg(`Đã import ${result.notesCreated} ghi chú vào ${result.notebooksCreated} sổ`);
     } catch (e: any) {
       toastMsg('Import thư mục lỗi: ' + e.message, 'err');
     } finally {
@@ -1493,18 +1508,15 @@ export default function App() {
     setNewNotebook, onCreateNotebook: createNotebook,
     setFilter: (value: Filter) => { setFilter(value); if (value) { setNotebookFilter(null); setTagFilter(''); } showNoteList(); },
     setTagFilter: (value: string) => { setTagFilter(value); setFilter(''); showNoteList(); },
-    onCreateNote: createNote, onOpenSecurity: openSecurity, onImport: importMd, onImportFolder: importMdFolder,
-    onLogout: doLogout, onCloseMobile: () => setSidebarOpen(false),
+    onCreateNote: createNote, onSearch: () => setPaletteOpen(true), onOpenTasks: () => setTaskCenterOpen(true),
+    onOpenSettings: () => setSettingsOpen(true), onOpenJoplin: () => setJoplinOpen(true),
+    onCloseMobile: () => setSidebarOpen(false), onCollapse: () => setSidebarCollapsed(true),
     onRenameNotebook: (nb: Notebook) => setRenameNb({ nb, title: nb.title }),
     onDeleteNotebook: (nb: Notebook) => setConfirm({ type: 'delete-notebook', nb }),
-    onOpenBackup: () => setBackupOpen(true), onOpenAI: () => setAiOpen(true), onOpenTasks: () => setTaskCenterOpen(true),
-    onSelectNote: (n: TreeNote) => { void selectNoteById(n.id); },
-    onMoveNote: moveNote, onCreateChildNote: createChildNote, onOpenMoveMenu: (n: TreeNote) => setMoveTarget(n),
-    onCreateFromTemplate: createFromTemplate, onOpenTemplates: () => setTemplatesOpen(true), onInstallApp: installApp,
   });
   const listHandlers = useStableHandlers({
-    onSearch: () => setPaletteOpen(true), onLibrary: () => setSidebarOpen(true), onCapture: openCapture,
-    onSelectNotebook: (id: NotebookFilter) => { setNotebookFilter(id); setFilter(''); setTagFilter(''); },
+    onSearch: () => setPaletteOpen(true), onMenu: () => { if (wideWorkspace) setSidebarCollapsed(false); else setSidebarOpen(true); },
+    onShowAll: () => { setNotebookFilter(null); setFilter(''); setTagFilter(''); },
     onRetry: () => { void loadNotes(); }, onLoadMore: () => { void loadMoreNotes(); },
     onSelect: (n: Note) => { void selectNoteById(n.id); }, onCreateNote: createNote,
     onTogglePin: (n: Note) => { void toggleNoteFlag(n, 'is_pinned'); },
@@ -1515,7 +1527,7 @@ export default function App() {
   const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
   const filterLabel = filter === 'recent' ? 'Gần đây' : filter === 'favorites' ? 'Yêu thích' : filter === 'pinned' ? 'Đã ghim' : filter === 'trash' ? 'Thùng rác'
     : notebookFilter === 'unfiled' ? 'Chưa phân loại'
-      : notebookFilter !== null ? (notebooks.find(n => n.id === notebookFilter)?.title ?? 'Notebook') : tagFilter ? `#${tagFilter}` : 'Tất cả ghi chú';
+      : notebookFilter !== null ? (notebooks.find(n => n.id === notebookFilter)?.title ?? 'Sổ') : tagFilter ? `#${tagFilter}` : 'Tất cả ghi chú';
 
   if (!user) {
     return (
@@ -1528,7 +1540,7 @@ export default function App() {
         <LoginView needsSetup={needsSetup} loginStep={loginStep} setLoginStep={setLoginStep}
           setupForm={setupForm} setSetupForm={setSetupForm} loginForm={loginForm} setLoginForm={setLoginForm}
           loginCode={loginCode} setLoginCode={setLoginCode} setupData={setupData} setupCode={setupCode} setSetupCode={setSetupCode}
-          recoveryCodes={recoveryCodes} authErr={authErr} secErr={secErr} theme={theme} setTheme={setTheme} authBusy={authBusy}
+          recoveryCodes={recoveryCodes} authErr={authErr} secErr={secErr} authBusy={authBusy}
           onSetup={doSetup} onLogin={doLogin} onLogin2fa={doLogin2fa} onStartSetup={startSetup} onVerifySetup={verifySetup}
           onCopied={() => toastMsg('Đã copy recovery codes')} />
         <Toast msg={toast.msg} kind={toast.kind} />
@@ -1544,65 +1556,29 @@ export default function App() {
       <DeviceCopyPanel key={user.syncScope || userId} user={user} open={deviceOpen} close={() => setDeviceOpen(false)}
         edit={dirty && selected ? { noteId: selected.id, baseRevision: selected.revision, ...draft } : undefined}
         openNote={id => { void selectNoteById(id); }} />
-      <header className="hn-app-header relative shrink-0 flex items-center gap-1.5 border-b border-line bg-surface">
-        <button type="button" className={`${focusMode ? 'hidden' : 'xl:hidden inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarOpen(true)} aria-label="Mở menu" aria-haspopup="dialog" aria-expanded={sidebarOpen}><Menu size={20} /></button>
-        <button type="button" className={`${focusMode ? 'hidden' : 'hidden xl:inline-flex'} min-w-[44px] min-h-[44px] items-center justify-center rounded-[10px] text-muted hover:bg-hover`} onClick={() => setSidebarCollapsed(c => !c)} title={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'} aria-label={sidebarCollapsed ? 'Mở rộng sidebar' : 'Thu gọn sidebar'}><PanelLeft size={18} /></button>
-        <div className="min-w-0 flex-1 pl-1 sm:pl-2">
-          <span className="block truncate font-display font-semibold text-[23px] leading-none tracking-tight">HomeNotes</span>
-        </div>
-        {syncConflict && conflictDeferred && (
-          <button type="button" onClick={() => setConflictDeferred(false)}
-            className="min-h-[40px] px-2.5 rounded-[10px] bg-warningsoft text-warning text-xs font-medium"
-            aria-label="Mở lại xung đột đồng bộ">Xung đột · Xem lại</button>
+      <div role="status" className="pointer-events-none fixed left-1/2 -translate-x-1/2 bottom-5 z-20">
+        {openingNote !== null && openingNote === visibleOpeningNote && (
+          <span className="inline-flex items-center gap-2 rounded-full border border-line bg-elevated px-3 py-1.5 text-xs text-muted shadow-sm">
+            <Loader2 size={14} aria-hidden="true" className="motion-safe:animate-spin" /> Đang mở ghi chú…
+          </span>
         )}
-        {!focusMode && <div className={selected && !listRequested ? 'contents' : 'hidden lg:contents'}>
-        <button type="button" onClick={() => setPaletteOpen(true)} title="Tìm kiếm / Command Palette (Ctrl+K)" aria-label="Tìm kiếm"
-          className="min-h-[44px] hidden sm:flex items-center gap-2 px-3 rounded-xl border border-line bg-surface text-sm text-muted hover:border-linestrong hover:text-ink">
-          <Search size={15} /><span className="hidden md:inline">Tìm trong ghi chú…</span><kbd className="hidden md:inline text-[11px] px-1.5 py-0.5 rounded bg-bg border border-line">Ctrl K</kbd>
-        </button>
-        <button type="button" onClick={() => setPaletteOpen(true)} aria-label="Tìm kiếm" className="sm:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover"><Search size={19} /></button>
-        <button type="button" onClick={createNote} aria-label="Tạo ghi chú mới" title="Ghi chú mới"
-          className="min-w-[44px] min-h-[44px] sm:px-4 inline-flex items-center justify-center gap-1.5 rounded-xl bg-accent hover:brightness-110 text-white text-sm font-semibold"><Plus size={18} /><span className="hidden sm:inline">Ghi chú mới</span></button>
-        </div>}
-        {focusMode ? <button type="button" className="min-h-[40px] px-2.5 text-sm rounded-lg bg-hover shrink-0" onClick={() => setFocusMode(false)}>Thoát Focus</button> :
-          <>
-            <button ref={appMenuAnchor} type="button" onClick={() => setAppMenuOpen(v => !v)} aria-label="Menu ứng dụng" aria-haspopup="menu" aria-expanded={appMenuOpen}
-              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-muted hover:bg-hover"><MoreHorizontal size={20} /></button>
-            <MenuPopover open={appMenuOpen} anchorEl={appMenuAnchor.current} onClose={() => setAppMenuOpen(false)} align="right" width={220} label="Menu ứng dụng">
-              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setThemePickerOpen(true); }}>
-                <Palette size={17} /> Chọn giao diện
-              </button>
-              {user.offlineCreate && <button type="button" role="menuitem" className="w-full flex items-center p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setInboxOpen(true); }}>Ghi chú ngoại tuyến</button>}
-              {user.joplinSync && <button type="button" role="menuitem" className="w-full flex items-center p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setJoplinOpen(true); }}>Đồng bộ Joplin</button>}
-              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); setDeviceOpen(true); }}>Bản sao trên thiết bị</button>
-              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm hover:bg-hover" onClick={() => { setAppMenuOpen(false); void openSecurity(); }}>Bảo mật &amp; 2FA</button>
-              <button type="button" role="menuitem" className="w-full flex items-center gap-2 p-2 rounded-lg text-sm text-danger hover:bg-hover" onClick={() => { setAppMenuOpen(false); void doLogout(); }}><LogOut size={16} /> Đăng xuất</button>
-            </MenuPopover>
-          </>}
-        <div role="status" className="pointer-events-none absolute top-full right-[max(0.75rem,env(safe-area-inset-right))] z-20 mt-2">
-          {openingNote !== null && openingNote === visibleOpeningNote && (
-            <span className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1.5 text-xs text-muted shadow-sm">
-              <Loader2 size={14} aria-hidden="true" className="motion-safe:animate-spin" /> Đang mở ghi chú…
-            </span>
-          )}
-        </div>
-      </header>
+      </div>
+      {syncConflict && conflictDeferred && <button type="button" onClick={() => setConflictDeferred(false)} aria-label="Mở lại xung đột đồng bộ"
+        className="shrink-0 min-h-[40px] px-3 bg-warningsoft text-warning text-sm font-medium">Ghi chú có hai bản khác nhau · Xem lại</button>}
       {openError && <div role="alert" className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-2 bg-dangersoft text-danger text-xs">
         <span className="flex-1">{openError.message}</span>
         <button type="button" className="underline min-h-[32px]" onClick={() => void selectNoteById(openError.id, openError.query)}>Thử lại</button>
         <button type="button" className="min-h-[32px]" onClick={() => setOpenError(null)}>Đóng</button>
       </div>}
 
-      <div className="hn-workspace-body flex-1 min-h-0 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex overflow-hidden">
         {!focusMode && (
           <>
             <Sidebar {...sidebarHandlers} notebooks={notebooks} notebookFilter={notebookFilter}
-              newNotebook={newNotebook} filter={filter} tags={tags} tagFilter={tagFilter} folderImportBusy={folderImportBusy}
-              user={user} mobileOpen={sidebarOpen && !wideWorkspace} collapsed={sidebarCollapsed} desktop={wideWorkspace}
-              width={sidebarCollapsed ? 68 : sidebarWidth} treeNotes={treeNotes} selectedNoteId={selected?.id ?? null}
-              templates={templates} installAvailable={!standalone} syncPending={syncPending} syncing={syncing} />
+              newNotebook={newNotebook} filter={filter} tags={tags} tagFilter={tagFilter} treeNotes={treeNotes}
+              mobileOpen={sidebarOpen && !wideWorkspace} desktop={wideWorkspace && !sidebarCollapsed} width={sidebarWidth}
+              joplin={joplinState} online={online} syncPending={syncPending} syncing={syncing} />
             {wideWorkspace && !sidebarCollapsed && <ResizeHandle onResize={dx => {
-              if (sidebarCollapsed) return;
               setSidebarWidth(prev => {
                 const w = Math.min(360, Math.max(200, prev + dx));
                 try { localStorage.setItem('hn-sidebar-w', String(w)); } catch {}
@@ -1614,7 +1590,8 @@ export default function App() {
         {!focusMode && (
           <>
             <div className={`${selected && !listRequested ? 'hidden' : 'contents'} ${noteListCollapsed ? 'lg:hidden' : 'lg:contents'}`}>
-              <NoteList {...listHandlers} notes={notes} notebooks={notebooks} notebookFilter={notebookFilter}
+              <NoteList {...listHandlers} notes={notes} menuOpen={sidebarOpen}
+                menuLabel={!wideWorkspace ? 'Mở menu' : sidebarCollapsed ? 'Mở rộng sidebar' : ''}
                 hasMore={hasMore && loadedListKey.current === listKey} loadingMore={loadingMore}
                 loading={notesLoading || (loadedListKey.current !== listKey && !notesError)} error={notesError} cached={notesCached} selectedId={selected?.id ?? null} width={noteListWidth}
                 filterLabel={filterLabel} sort={sort} setSort={setSort} />
@@ -1629,10 +1606,10 @@ export default function App() {
           </>
         )}
         {!focusMode && noteListCollapsed && (
-          <div className="hidden lg:flex w-10 shrink-0 flex-col items-center pt-3 border-r border-line bg-surface">
+          <div className="hidden lg:flex w-11 shrink-0 flex-col items-center pt-2 border-r border-line bg-surface">
             <button type="button" title="Mở lại danh sách ghi chú" aria-label="Mở lại danh sách ghi chú"
               onClick={() => setNoteListCollapsed(false)}
-              className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-[10px] text-muted hover:bg-hover">
+              className="hn-tap text-muted hover:bg-hover">
               <PanelLeft size={18} />
             </button>
           </div>
@@ -1648,7 +1625,7 @@ export default function App() {
             onRequestDelete={() => { if (selected) setConfirm({ type: 'delete-note', noteId: selected.id }); }}
             view={view} setView={setView} focusMode={focusMode} onToggleFocus={() => setFocusMode(f => !f)} dark={dark}
             versions={versions} backlinks={backlinks} attachments={attachments} metaLoading={metaLoading} metaError={metaError}
-            onRetryMeta={() => { if (selected) void loadMeta(selected.id); }} showVersions={showVersions} setShowVersions={setShowVersions}
+            onRetryMeta={() => { if (selected) void loadMeta(selected.id); }}
             onRestoreVersion={async vid => {
               if (!selected) return false;
               const noteId = selected.id;
@@ -1690,6 +1667,8 @@ export default function App() {
             onSelectNote={n => selectNoteById(n.id)} onBackToList={showNoteList} onCreateNote={createNote} online={online}
             localDraft={localDraft} onRestoreLocalDraft={restoreLocalDraft} onDiscardLocalDraft={discardLocalDraft} onCopyLocalDraft={copyLocalDraft} onToggleTask={toggleTask} onOpenAI={() => setAiOpen(true)}
             ancestors={ancestors} onChangeIcon={changeIcon} onSetCover={setCover} onClearCover={clearCover}
+            onCreateChild={() => { if (selected) void createChildNote(selected.id); }}
+            onMove={() => { const node = treeNotes.find(n => n.id === selected?.id); if (node) setMoveTarget(node); }}
             onSaveAsTemplate={() => { if (selected) saveAsTemplate(selected.title); }}
             searchRequest={searchTarget?.noteId === selected?.id ? searchTarget : null} onClearSearch={() => setSearchTarget(null)}
             syncPending={!!selected && getOfflineDrafts(userId).some(item => item.noteId === selected.id)} />
@@ -1697,7 +1676,11 @@ export default function App() {
       </div>
 
       <Suspense fallback={null}>
-      <ThemePicker open={themePickerOpen} onClose={() => setThemePickerOpen(false)} value={theme} onChange={setTheme} />
+      {settingsOpen && <SettingsModal close={() => setSettingsOpen(false)} username={user.username} theme={theme} setTheme={setTheme} accent={accent} setAccent={setAccent}
+        joplin={!!user.joplinSync} offline={!!user.offlineCreate} install={!standalone} importBusy={folderImportBusy}
+        onImport={file => { void importMd(file); }} onImportFolder={files => { void importMdFolder(files); }}
+        go={{ joplin: () => setJoplinOpen(true), offline: () => setInboxOpen(true), device: () => setDeviceOpen(true), templates: () => setTemplatesOpen(true),
+          backup: () => setBackupOpen(true), ai: () => setAiOpen(true), security: () => { void openSecurity(); }, install: () => { void installApp(); }, logout: () => { void doLogout(); } }} />}
       {aiOpen && <AIPanel open onClose={() => setAiOpen(false)}
         note={selected ? { ...selected, title: draft.title, content: draft.content } : null}
         notes={notes} onInsertResult={insertAIResult} toast={toastMsg} />}
@@ -1735,12 +1718,12 @@ export default function App() {
       {/* "Move to" dialog (mobile fallback for drag-drop): pick a destination. */}
       <Modal open={!!moveTarget} onClose={() => setMoveTarget(null)} title={`Di chuyển “${moveTarget?.title ?? ''}” tới…`}>
         <div className="max-h-[60dvh] overflow-y-auto -mx-1 px-1">
-          <p className="text-xs text-muted mb-2">Chọn vị trí mới. Trang sẽ trở thành trang con của đích đã chọn (hoặc về gốc của notebook).</p>
+          <p className="text-xs text-muted mb-2">Chọn vị trí mới. Trang sẽ trở thành trang con của đích đã chọn (hoặc về gốc của sổ).</p>
           {notebooks.map(nb => (
             <div key={nb.id}>
               <button type="button" className="w-full text-left px-2.5 py-2 rounded-lg text-sm font-medium hover:bg-hover"
                 onClick={async () => { if (!moveTarget) return; const t = moveTarget; setMoveTarget(null); await moveNote(t.id, null, null, null, nb.id); }}>
-                ⤴ Gốc của notebook “{nb.title}”
+                ⤴ Gốc của sổ “{nb.title}”
               </button>
               {treeNotes.filter(t => t.notebook_id === nb.id).map(t => (
                 <MoveDestRow key={t.id} note={t} depth={0} treeNotes={treeNotes} moveTarget={moveTarget}
@@ -1750,7 +1733,7 @@ export default function App() {
           ))}
           <button type="button" className="w-full text-left px-2.5 py-2 rounded-lg text-sm font-medium hover:bg-hover"
             onClick={async () => { if (!moveTarget) return; const t = moveTarget; setMoveTarget(null); await moveNote(t.id, null, null, null, null); }}>
-            ⤴ Không notebook (gốc)
+            ⤴ Chưa phân loại
           </button>
         </div>
       </Modal>
@@ -1798,11 +1781,11 @@ export default function App() {
             void loadNotes(); void loadTree(); toastMsg('Đã xóa vĩnh viễn');
           } catch (err: any) { if (epoch === sessionEpochRef.current) toastMsg('Không xóa được ghi chú: ' + err.message, 'err'); }
         }} />
-      <ConfirmDialog open={confirm?.type === 'delete-notebook'} title="Xóa notebook?"
-        body={<>Notebook “{confirm && confirm.type === 'delete-notebook' ? confirm.nb.title : ''}” sẽ bị xóa. Các ghi chú trong đó chuyển về “Không notebook”, notebook con chuyển về gốc. Hành động này không thể hoàn tác.</>}
-        confirmLabel="Xóa notebook" danger
+      <ConfirmDialog open={confirm?.type === 'delete-notebook'} title="Xóa sổ?"
+        body={<>Sổ “{confirm && confirm.type === 'delete-notebook' ? confirm.nb.title : ''}” sẽ bị xóa. Các ghi chú trong đó chuyển về “Chưa phân loại”, sổ con chuyển về gốc. Hành động này không thể hoàn tác.</>}
+        confirmLabel="Xóa sổ" danger
         onCancel={() => setConfirm(null)}
-        onConfirm={async () => { if (!confirm || confirm.type !== 'delete-notebook') return; await apiDel(`/api/notebooks/${confirm.nb.id}`); setConfirm(null); if (notebookFilter === confirm.nb.id) setNotebookFilter(null); loadAll(); loadNotes(); toastMsg('Đã xóa notebook'); }} />
+        onConfirm={async () => { if (!confirm || confirm.type !== 'delete-notebook') return; await apiDel(`/api/notebooks/${confirm.nb.id}`); setConfirm(null); if (notebookFilter === confirm.nb.id) setNotebookFilter(null); loadAll(); loadNotes(); toastMsg('Đã xóa sổ'); }} />
       <ConfirmDialog open={confirm?.type === 'disable-2fa'} title="Tắt 2FA?"
         body="Tắt 2FA sẽ xóa secret và recovery codes, đăng xuất tất cả thiết bị và xóa bản sao trên thiết bị này. Hãy hủy để xuất JSON trước. Bạn sẽ phải đăng nhập lại."
         confirmLabel="Tắt 2FA" danger
@@ -1814,12 +1797,12 @@ export default function App() {
         onCancel={() => setConfirm(null)}
         onConfirm={async () => { setConfirm(null); try { if (!(await flushPendingSave())) return; await apiPost('/api/logout-all', {}); await clearDeviceSession(); setSecurityOpen(false); } catch (err: any) { setSecErr(err.message); } }} />
 
-      <Modal open={!!renameNb} onClose={() => setRenameNb(null)} title="Đổi tên notebook">
+      <Modal open={!!renameNb} onClose={() => setRenameNb(null)} title="Đổi tên sổ">
         <input className={inputCls} value={renameNb?.title ?? ''} onChange={e => renameNb && setRenameNb({ ...renameNb, title: e.target.value })}
           onKeyDown={async e => { if (e.key === 'Enter' && renameNb) { await apiPut(`/api/notebooks/${renameNb.nb.id}`, { title: renameNb.title.trim() || renameNb.nb.title }); setRenameNb(null); loadAll(); } }} autoFocus />
         <div className="flex justify-end gap-2 mt-4">
           <button type="button" className="min-h-[40px] px-4 rounded-[10px] bg-hover text-sm font-medium" onClick={() => setRenameNb(null)}>Hủy</button>
-          <button type="button" className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium" onClick={async () => { if (!renameNb) return; await apiPut(`/api/notebooks/${renameNb.nb.id}`, { title: renameNb.title.trim() || renameNb.nb.title }); setRenameNb(null); loadAll(); toastMsg('Đã đổi tên notebook'); }}>Lưu</button>
+          <button type="button" className="min-h-[40px] px-4 rounded-[10px] bg-accent text-white text-sm font-medium" onClick={async () => { if (!renameNb) return; await apiPut(`/api/notebooks/${renameNb.nb.id}`, { title: renameNb.title.trim() || renameNb.nb.title }); setRenameNb(null); loadAll(); toastMsg('Đã đổi tên sổ'); }}>Lưu</button>
         </div>
       </Modal>
 
