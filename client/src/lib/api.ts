@@ -12,7 +12,7 @@ export class ApiError extends Error {
 }
 export function setCsrf(t: string) { csrf = t; }
 export function getCsrf(): string { return csrf; }
-export async function api(path: string, opts: RequestInit = {}) {
+async function request(path: string, opts: RequestInit = {}) {
   const scope = expectedScope;
   const receipt = acknowledge;
   const headers: Record<string, string> = { ...(opts.headers as any || {}) };
@@ -36,7 +36,14 @@ export async function api(path: string, opts: RequestInit = {}) {
     const note = path === '/api/import/folder' ? data?.firstNote : data;
     if (note && (created || updated)) await receipt(note, created);
   }
-  return data;
+  return { data, headers: r.headers };
+}
+export async function api(path: string, opts: RequestInit = {}) {
+  return (await request(path, opts)).data;
+}
+export async function getNotesPage(params: URLSearchParams) {
+  const { data, headers } = await request('/api/notes?' + params.toString());
+  return { notes: data as Note[], nextCursor: headers.get('X-Next-Cursor') };
 }
 export const apiGet = (p: string) => api(p);
 export const apiPost = (p: string, body?: any) => api(p, { method: 'POST', body: body ? JSON.stringify(body) : undefined });

@@ -87,7 +87,7 @@ export function countWords(text: string): { words: number; chars: number } {
 }
 export function sortNotes(notes: Note[], sort: 'updated' | 'created' | 'title'): Note[] {
   const arr = [...notes];
-  if (sort === 'title') return arr.sort((a, b) => a.title.localeCompare(b.title, 'vi'));
-  if (sort === 'created') return arr.sort((a, b) => (b.created_at < a.created_at ? -1 : 1));
-  return arr.sort((a, b) => (b.updated_at < a.updated_at ? -1 : 1));
+  if (sort === 'title') return arr.sort((a, b) => a.title.localeCompare(b.title, 'vi') || b.id - a.id);
+  const field = sort === 'created' ? 'created_at' : 'updated_at';
+  return arr.sort((a, b) => a[field] === b[field] ? b.id - a.id : a[field] > b[field] ? -1 : 1);
 }

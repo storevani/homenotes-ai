@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -15,6 +18,22 @@ export default defineConfig({
         .replace('/* bundled assets */', paths.join(', '));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });
     },
+  }, {
+    name: 'homenotes-precompress',
+    apply: 'build',
+    // The Rust server sends these files as they are, without spending CPU on
+    // compression for each request.
+    async writeBundle({ dir }) {
+      await Promise.all((readdirSync(dir!, { recursive: true }) as string[]).map(async name => {
+        if (!/\.(?:js|css|html|webmanifest|svg|ttf)$/.test(name)) return;
+        const file = join(dir!, name), source = readFileSync(file);
+        if (source.length < 1024) return;
+        writeFileSync(file + '.gz', await promisify(gzip)(source, { level: 9 }));
+        writeFileSync(file + '.br', await promisify(brotliCompress)(source, {
+          params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
+        }));
+      }));
+    },
   }],
   root: 'client',
   build: {
@@ -23,11 +42,14 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/mermaid')) return 'vendor-mermaid';
+          // Shared helpers must live in a chunk every page needs. Rollup may
+          // otherwise put them into a heavy lazy chunk, which then loads at startup.
+          if (id.includes('vite/preload-helper') || id.includes('commonjsHelpers')) return 'vendor-react';
+          // Mermaid splits itself by diagram type; leave its chunks alone.
           if (id.includes('node_modules/@tiptap')) return 'vendor-tiptap';
           if (id.includes('node_modules/@codemirror') || id.includes('node_modules/@lezer')) return 'vendor-editor';
-          if (id.includes('node_modules/marked') || id.includes('node_modules/dompurify') || id.includes('node_modules/highlight.js') || id.includes('node_modules/katex')) return 'vendor-markdown';
-          if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) return 'vendor-react';
+          if (/node_modules\/(?:marked|dompurify)\//.test(id)) return 'vendor-markdown';
+          if (/node_modules\/(?:react|react-dom|scheduler)\//.test(id)) return 'vendor-react';
         },
       },
     },

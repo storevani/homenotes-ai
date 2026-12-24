@@ -27,6 +27,7 @@
     "test:ux4a": "tsx scripts/test-ux4a.mts",
     "test:ux7": "tsx scripts/test-ux7.mts",
     "test:browser": "node scripts/run-isolated-test.mjs browser",
+    "test:speed": "node scripts/run-isolated-test.mjs speed",
     "test:joplin": "node scripts/test-joplin.mjs",
     "test:ux8": "tsx scripts/test-ux8.mts"
   },

@@ -1,17 +1,19 @@
 //! Notes, notebooks, templates, versions and hierarchy. Mutations take an
 //! immediate transaction before reading the existing revision/parent.
 use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use regex::Regex;
 use std::{collections::HashSet, sync::LazyLock};
+use tower_http::{CompressionLevel, compression::CompressionLayer};
 
 const COLUMNS: &str =
     "n.id,n.notebook_id,n.parent_note_id,n.title,substr(n.content,1,1000) content,
  n.icon,n.cover_attachment_id,n.sort_order,n.properties_json,n.is_pinned,n.is_favorite,
  n.deleted_at,n.user_id,n.revision,n.created_at,n.updated_at";
-const ACTIVE_ORDER: &str = " ORDER BY n.is_pinned DESC,n.updated_at DESC LIMIT 200";
+const ACTIVE_ORDER: &str = " ORDER BY n.is_pinned DESC,n.updated_at DESC,n.id DESC LIMIT ?";
 // Unary + preserves SQLite values but disables matching the global ordering
 // index. Otherwise a sparse notebook could scan every live note for the user.
-const NOTEBOOK_ORDER: &str = " ORDER BY +n.is_pinned DESC,n.updated_at DESC LIMIT 200";
+const NOTEBOOK_ORDER: &str = " ORDER BY +n.is_pinned DESC,n.updated_at DESC,n.id DESC LIMIT ?";
 static FTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}_]+").unwrap());
 static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\[([^\]]+)\]\]").unwrap());
 static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{\s*date\s*\}\}").unwrap());
@@ -126,67 +128,134 @@ pub fn prefix(q: &str) -> String {
 // ordinary inner join can instead walk idx_notes_user_live_updated and
 // start a fresh FTS query for each candidate. Keep the rowid equality,
 // owner/trash constraints and projected snippet identical to Node.
-fn search_sql() -> String {
+fn search_sql(narrow: &str) -> String {
     format!(
         "SELECT {COLUMNS},snippet(notes_fts,-1,'','',' … ',24) search_snippet
         FROM notes_fts f CROSS JOIN notes n ON f.rowid=n.id
-        WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=?
-        ORDER BY n.updated_at DESC LIMIT 100"
+        WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=?{narrow}
+        ORDER BY n.updated_at DESC,n.id DESC LIMIT ?"
     )
 }
 
+/// Position after the last row of a page. `scope` binds it to one account and
+/// one set of filters, so it can never be replayed against another listing.
+struct Cursor {
+    pin: i64,
+    time: String,
+    id: i64,
+}
+impl Cursor {
+    fn parse(raw: &str, scope: &str) -> Option<Self> {
+        if raw.len() > 512 {
+            return None;
+        }
+        let key: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(raw).ok()?).ok()?;
+        let (pin, id) = (key["pin"].as_i64()?, key["id"].as_i64()?);
+        let time = text(&key["time"]).to_owned();
+        (text(&key["scope"]) == scope && matches!(pin, 0 | 1) && id > 0 && !time.is_empty())
+            .then_some(Self { pin, time, id })
+    }
+}
+
 fn list(c: &Connection, r: &Call, uid: i64) -> Result {
+    use rusqlite::types::Value as Sql;
     let q = r.query("q").trim();
     let tag = r.query("tag");
     let filter = r.query("filter");
-    let mut rows = if !q.is_empty() {
-        let q = prefix(q);
-        if q.is_empty() {
+    let notebook = r.query("notebook_id");
+    let unfiled = r.query("unfiled") == "1";
+    let max = if q.is_empty() { 200 } else { 100 };
+    let limit = match r.query("limit") {
+        "" => max,
+        raw => raw
+            .parse::<i64>()
+            .ok()
+            .filter(|n| (1..=max).contains(n))
+            .ok_or_else(|| err(400, "invalid limit"))?,
+    };
+    let scope = sha256(json!([uid, q, tag, notebook, unfiled, filter]).to_string());
+    let cursor = match r.query("cursor") {
+        "" => None,
+        raw => Some(Cursor::parse(raw, &scope).ok_or_else(|| err(400, "invalid cursor"))?),
+    };
+    let trash = q.is_empty() && filter == "trash";
+    let in_notebook = unfiled || !notebook.is_empty();
+    let time = if trash { "deleted_at" } else { "updated_at" };
+
+    // Every restriction applies before LIMIT, so a rare tag or an old note is
+    // never hidden behind a page of newer notes.
+    let mut narrow = String::new();
+    let mut args = vec![];
+    if !q.is_empty() {
+        let prefix = prefix(q);
+        if prefix.is_empty() {
             return ok(json!([]));
         }
-        all(c, &search_sql(), params![q, uid])?
-    } else if filter == "trash" {
-        all(
-            c,
-            &format!(
-                "SELECT {COLUMNS} FROM notes n WHERE n.deleted_at IS NOT NULL AND n.user_id=? ORDER BY n.deleted_at DESC LIMIT 200"
-            ),
-            [uid],
-        )?
-    } else {
-        let mut sql =
-            format!("SELECT {COLUMNS} FROM notes n WHERE n.deleted_at IS NULL AND n.user_id=?");
-        let mut args = vec![uid];
-        if r.query("unfiled") == "1" {
-            sql.push_str(" AND n.notebook_id IS NULL");
-        } else if !r.query("notebook_id").is_empty() {
-            sql.push_str(" AND n.notebook_id=?");
-            args.push(r.query("notebook_id").parse().unwrap_or_default());
+        args.push(Sql::from(prefix));
+    }
+    args.push(Sql::from(uid));
+    if q.is_empty() && !trash {
+        if unfiled {
+            narrow.push_str(" AND n.notebook_id IS NULL");
+        } else if in_notebook {
+            narrow.push_str(" AND n.notebook_id=?");
+            args.push(Sql::from(notebook.parse::<i64>().unwrap_or_default()));
         }
         match filter {
-            "favorites" => sql.push_str(" AND n.is_favorite=1"),
-            "pinned" => sql.push_str(" AND n.is_pinned=1"),
+            "favorites" => narrow.push_str(" AND n.is_favorite=1"),
+            "pinned" => narrow.push_str(" AND n.is_pinned=1"),
             _ => (),
         }
-        sql.push_str(
-            if r.query("unfiled") == "1" || !r.query("notebook_id").is_empty() {
-                NOTEBOOK_ORDER
-            } else {
-                ACTIVE_ORDER
-            },
-        );
-        all(c, &sql, rusqlite::params_from_iter(args))?
-    };
-    rows = serialize(c, rows)?;
-    // Preserve the shipped v1.0 list contract; pagination lives on a separate branch.
-    if !tag.is_empty() {
-        rows.retain(|n| {
-            n["tags"]
-                .as_array()
-                .is_some_and(|v| v.iter().any(|t| t == tag))
-        });
     }
-    ok(Value::Array(rows))
+    if !tag.is_empty() {
+        narrow.push_str(
+            " AND n.id IN (SELECT nt.note_id FROM note_tags nt JOIN tags t ON t.id=nt.tag_id WHERE t.name=?)",
+        );
+        args.push(Sql::from(tag.to_owned()));
+    }
+    if let Some(key) = cursor {
+        if q.is_empty() && !trash {
+            narrow.push_str(if in_notebook {
+                " AND (+n.is_pinned,n.updated_at,n.id)<(?,?,?)"
+            } else {
+                " AND (n.is_pinned,n.updated_at,n.id)<(?,?,?)"
+            });
+            args.push(Sql::from(key.pin));
+        } else {
+            narrow.push_str(&format!(" AND (n.{time},n.id)<(?,?)"));
+        }
+        args.extend([Sql::from(key.time), Sql::from(key.id)]);
+    }
+    let sql = if !q.is_empty() {
+        search_sql(&narrow)
+    } else if trash {
+        format!(
+            "SELECT {COLUMNS} FROM notes n WHERE n.deleted_at IS NOT NULL AND n.user_id=?{narrow} ORDER BY n.deleted_at DESC,n.id DESC LIMIT ?"
+        )
+    } else {
+        let order = if in_notebook {
+            NOTEBOOK_ORDER
+        } else {
+            ACTIVE_ORDER
+        };
+        format!(
+            "SELECT {COLUMNS} FROM notes n WHERE n.deleted_at IS NULL AND n.user_id=?{narrow}{order}"
+        )
+    };
+    // One extra row tells whether another page exists.
+    args.push(Sql::from(limit + 1));
+    let mut rows = all(c, &sql, rusqlite::params_from_iter(args))?;
+    let more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    let next = rows.last().filter(|_| more).map(|last| {
+        let key = json!({"scope":scope,"pin":last["is_pinned"],"time":last[time],"id":last["id"]});
+        URL_SAFE_NO_PAD.encode(key.to_string())
+    });
+    let mut response = send(200, Value::Array(serialize(c, rows)?));
+    if let Some(next) = next.and_then(|v| HeaderValue::from_str(&v).ok()) {
+        response.headers_mut().insert("x-next-cursor", next);
+    }
+    Ok(response)
 }
 fn read(c: &Connection, r: &Call, uid: i64) -> Result {
     let id = r.id("id");
@@ -206,7 +275,7 @@ fn read(c: &Connection, r: &Call, uid: i64) -> Result {
         "/api/notes/tree" => {
             let mut items = all(
                 c,
-                "SELECT id,notebook_id,parent_note_id,title,icon,sort_order,is_pinned,is_favorite,updated_at FROM notes WHERE deleted_at IS NULL AND user_id=? ORDER BY sort_order,id LIMIT 1000",
+                "SELECT id,notebook_id,parent_note_id,title,icon,sort_order,is_pinned,is_favorite,updated_at FROM notes WHERE deleted_at IS NULL AND user_id=? ORDER BY sort_order,id LIMIT 20000",
                 [uid],
             )?;
             for n in &mut items {
@@ -674,6 +743,13 @@ pub fn routes() -> Router<App> {
         .route("/api/notes/{id}/trash", post(api))
         .route("/api/notes/{id}/restore", post(api))
         .route("/api/notes/{id}/export", get(api))
+        // Lists are repetitive JSON; the fastest level already shrinks them
+        // several times. Responses without other secrets only (not /api/me).
+        .layer(
+            CompressionLayer::new()
+                .gzip(true)
+                .quality(CompressionLevel::Fastest),
+        )
 }
 
 #[cfg(test)]
@@ -691,8 +767,13 @@ mod tests {
             SELECT 'Kiem tra '||i,'Nội dung tìm kiếm. '||i,1,datetime('2000-01-01','+'||i||' seconds') FROM seq;
             INSERT INTO notes(title,user_id,deleted_at) VALUES ('Kiem foreign',2,NULL),('Kiem deleted',1,datetime('now'));").unwrap();
         let query = prefix("ki");
-        let sql = search_sql();
-        let plan = all(c, &format!("EXPLAIN QUERY PLAN {sql}"), params![query, 1]).unwrap();
+        let sql = search_sql("");
+        let plan = all(
+            c,
+            &format!("EXPLAIN QUERY PLAN {sql}"),
+            params![query, 1, 100],
+        )
+        .unwrap();
         // Guard against repeated rowid-constrained MATCH probes, without
         // asserting planner-specific numeric cost or the exact index name.
         assert!(
@@ -705,7 +786,7 @@ mod tests {
             WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=?
             ORDER BY n.updated_at DESC LIMIT 100"
         );
-        let rows = all(c, &sql, params![query, 1]).unwrap();
+        let rows = all(c, &sql, params![query, 1, 100]).unwrap();
         let reference = all(c, &old, params![query, 1]).unwrap();
         assert_eq!(rows.len(), 100);
         assert_eq!(rows[0]["id"], 1000);
@@ -727,7 +808,7 @@ mod tests {
         let page = |c: &Connection| {
             let mut stmt = c.prepare(&query).unwrap();
             let rows = stmt
-                .query_map([1], db::object)
+                .query_map([1, 200], db::object)
                 .unwrap()
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap();
@@ -741,7 +822,7 @@ mod tests {
         // Simulate an existing v7 database with ties across the page boundary.
         db.conn
             .execute_batch(
-                "DROP INDEX idx_notes_active_pin_recent;
+                "DROP INDEX idx_notes_active_page;
              INSERT INTO users(username,password_hash) VALUES ('owner','test'),('other','test');
              INSERT INTO notebooks(user_id,title) VALUES (1,'sparse');
              WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<2000)
@@ -764,7 +845,7 @@ mod tests {
             "EXPLAIN QUERY PLAN SELECT {COLUMNS} FROM notes n
              WHERE n.deleted_at IS NULL AND n.user_id=? AND n.notebook_id=?{NOTEBOOK_ORDER}"
         );
-        let plan = all(&db.conn, &notebook, [1, 1]).unwrap();
+        let plan = all(&db.conn, &notebook, [1, 1, 200]).unwrap();
         assert!(
             plan.iter()
                 .any(|p| text(&p["detail"]).contains("notebook_id=?")),

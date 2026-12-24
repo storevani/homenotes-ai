@@ -111,9 +111,11 @@ fn migrate(c: &mut Connection) -> rusqlite::Result<()> {
     }
     // Additive for existing v7 files too. A user’s first page can now stop
     // after 200 live rows in display order, instead of sorting every note.
+    // The id breaks timestamp ties, giving page cursors one exact order.
     tx.execute_batch(
-        "CREATE INDEX IF NOT EXISTS idx_notes_active_pin_recent
-         ON notes(user_id, is_pinned DESC, updated_at DESC) WHERE deleted_at IS NULL;",
+        "CREATE INDEX IF NOT EXISTS idx_notes_active_page
+         ON notes(user_id, is_pinned DESC, updated_at DESC, id DESC) WHERE deleted_at IS NULL;
+         DROP INDEX IF EXISTS idx_notes_active_pin_recent;",
     )?;
     // Optional device-sync metadata is additive, Node v7 remains readable.
     tx.execute_batch(include_str!("../schema/device-sync.sql"))?;

@@ -299,6 +299,7 @@ async fn secure(mut req: axum::extract::Request, next: Next) -> Response {
             .insert(ConnectInfo(SocketAddr::new(ip, peer.port())));
     }
     let api = req.uri().path().starts_with("/api/");
+    let hashed = req.uri().path().starts_with("/assets/");
     let mut response = next.run(req).await;
     let success = response.status().is_success();
     let h = response.headers_mut();
@@ -324,8 +325,14 @@ async fn secure(mut req: axum::extract::Request, next: Next) -> Response {
         h.entry("cache-control")
             .or_insert(HeaderValue::from_static("no-store"));
     } else if success {
+        // Vite puts a content hash in every /assets/ name: a changed file is a
+        // new URL, so browsers never need to ask about an old one again.
         h.entry("cache-control")
-            .or_insert(HeaderValue::from_static("public, max-age=0"));
+            .or_insert(HeaderValue::from_static(if hashed {
+                "public, max-age=31536000, immutable"
+            } else {
+                "public, max-age=0"
+            }));
     }
     match h.get("content-type").and_then(|v| v.to_str().ok()) {
         Some("application/json") => {
@@ -381,7 +388,14 @@ fn routes() -> Router<App> {
         .route("/api/sync/status", get(api))
         .route("/api/sync/notes", get(api))
         .route("/api/tasks", get(api))
-        .fallback_service(ServeDir::new("dist-client").fallback(get(fallback)))
+        .fallback_service(
+            // The build writes .br/.gz next to each text asset, so serving a
+            // compressed file costs no CPU per request.
+            ServeDir::new("dist-client")
+                .precompressed_br()
+                .precompressed_gzip()
+                .fallback(get(fallback)),
+        )
         .layer(DefaultBodyLimit::max(5 * 1024 * 1024))
         .layer(middleware::from_fn(secure))
 }

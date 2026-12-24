@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
 import MenuPopover from './MenuPopover';
 import { Pin, Star, SearchX, Trash2, PanelLeftClose, Folder, MoreHorizontal, Search, SquarePen, Library } from 'lucide-react';
 import type { Note, Notebook } from '../lib/types';
@@ -15,14 +15,27 @@ function dateGroup(value: string, today: Date) {
   return 'Trước đó';
 }
 
-export default function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse, onSearch, onLibrary, onCapture }: {
+export default memo(function NoteList({ notes, notebooks, notebookFilter, onSelectNotebook, loading, hasMore, loadingMore, onLoadMore, error, cached, onRetry, selectedId, onSelect, filterLabel, sort, setSort, onCreateNote, onTogglePin, onToggleFav, onTrash, width, onCollapse, onSearch, onLibrary, onCapture }: {
   onSearch: () => void; onLibrary: () => void; onCapture: () => void;
   notes: Note[]; loading: boolean; error: string; cached: boolean; onRetry: () => void; selectedId: number | null; onSelect: (n: Note) => void; filterLabel: string;
   notebooks: Notebook[]; notebookFilter: number | 'unfiled' | null; onSelectNotebook: (id: number | 'unfiled' | null) => void;
   sort: 'updated' | 'created' | 'title'; setSort: (s: 'updated' | 'created' | 'title') => void;
   onCreateNote: () => void; onTogglePin: (n: Note) => void; onToggleFav: (n: Note) => void; onTrash: (n: Note) => void;
   width: number; onCollapse: () => void;
+  hasMore: boolean; loadingMore: boolean; onLoadMore: () => void;
 }) {
+  const moreRef = useRef<HTMLButtonElement>(null);
+  // Load the next page shortly before the end scrolls into view. The button
+  // stays usable by keyboard and as a retry after a failed request.
+  useEffect(() => {
+    const button = moreRef.current;
+    if (!button || !hasMore || loadingMore) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) { observer.disconnect(); onLoadMore(); }
+    }, { root: button.closest('.hn-list-scroll'), rootMargin: '600px' });
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, [hasMore, notes.length, onLoadMore]); // eslint-disable-line react-hooks/exhaustive-deps
   const [menuNote, setMenuNote] = useState<number | null>(null);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const rows = useMemo(() => {
@@ -35,7 +48,7 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
       <div className="hn-list-header px-4 pt-4 pb-3 border-b border-line/80 shrink-0">
         <div className="flex items-center gap-1 mb-2">
           <h2 id="hn-note-list-heading" tabIndex={-1} className="font-display text-[27px] leading-tight font-semibold tracking-tight truncate flex-1">{filterLabel}</h2>
-          {!loading && !error && <span className="text-xs tabular-nums text-muted bg-hover rounded-full px-2 py-1">{notes.length}</span>}
+          {!loading && !error && <span className="text-xs tabular-nums text-muted bg-hover rounded-full px-2 py-1">{notes.length}{hasMore ? '+' : ''}</span>}
           <button type="button" onClick={onCollapse} aria-label="Thu gọn danh sách ghi chú" title="Thu gọn danh sách ghi chú" className="hidden lg:grid place-items-center min-h-[44px] min-w-[44px] rounded-xl text-muted hover:bg-hover"><PanelLeftClose size={17} /></button>
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
@@ -77,7 +90,7 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
               if (!button) return;
               event.preventDefault(); setAnchor(button); setMenuNote(n.id);
             }}
-              className={`group relative rounded-2xl px-3.5 py-3.5 mb-2 border transition-[background-color,border-color,box-shadow] ${selected ? 'bg-selected/70 border-accent/40 shadow-[inset_3px_0_0_var(--hn-accent)]' : 'bg-surface border-transparent hover:border-line hover:shadow-[0_4px_16px_rgba(30,48,37,0.06)]'}`}>
+              className={`hn-note-card group relative rounded-2xl px-3.5 py-3.5 mb-2 border transition-[background-color,border-color,box-shadow] ${selected ? 'bg-selected/70 border-accent/40 shadow-[inset_3px_0_0_var(--hn-accent)]' : 'bg-surface border-transparent hover:border-line hover:shadow-[0_4px_16px_rgba(30,48,37,0.06)]'}`}>
               <div className="flex items-start gap-2">
                 <button type="button" onClick={() => onSelect(n)} aria-current={selected ? 'true' : undefined}
                   className="flex-1 min-w-0 min-h-[44px] text-left rounded-lg focus-visible:outline-2 focus-visible:outline-accent">
@@ -111,6 +124,12 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
             </Fragment>
           );
         })}
+        {hasMore && !loading && (
+          <button ref={moreRef} type="button" onClick={onLoadMore} disabled={loadingMore}
+            className="w-full min-h-[44px] mb-3 rounded-xl border border-line text-sm font-medium text-accentink hover:bg-hover disabled:opacity-60">
+            {loadingMore ? 'Đang tải…' : 'Tải thêm ghi chú'}
+          </button>
+        )}
       </div>
       <nav aria-label="Thao tác nhanh" className="hn-mobile-dock hn-safe-bottom lg:hidden">
         <button type="button" onClick={onLibrary}><Library size={20}/>Thư viện</button>
@@ -120,4 +139,4 @@ export default function NoteList({ notes, notebooks, notebookFilter, onSelectNot
       </nav>
     </section>
   );
-}
+});

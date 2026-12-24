@@ -14,10 +14,19 @@ assert.equal(interpolate(pts, 100, 'line'), 1000);
 
 const dom = new JSDOM('<!doctype html><body></body>');
 Object.assign(globalThis, { window: dom.window, document: dom.window.document });
-const { renderMarkdown } = await import('../client/src/lib/markdown.ts');
+const { loadMarkdownExtras, renderMarkdown } = await import('../client/src/lib/markdown.ts');
 const fence = String.fromCharCode(96).repeat(3);
 const fixture = ['# Intro', '', 'First paragraph', '', '| A | B |', '|---|---|', '| x | y |', '', fence+'mermaid', 'graph TD', 'A-->B', fence, '', '> [!NOTE] Title', '> body', '', '$$', 'x^2', '$$', '', '# End', '', 'Final paragraph'].join('\n');
 const root = dom.window.document.createElement('div');
+// Math and rare grammars load on first use: source first, then rendered.
+root.innerHTML = renderMarkdown(fixture);
+assert.ok(!root.querySelector('.katex') && root.textContent?.includes('x^2'), 'math stays readable until KaTeX loads');
+const rare = fence + 'dockerfile\nFROM debian\n' + fence;
+assert.ok(!renderMarkdown(rare).includes('hljs-keyword'));
+assert.equal(loadMarkdownExtras('# Plain\n\n' + fence + 'rust\nfn main(){}\n' + fence), null, 'common notes need nothing extra');
+await loadMarkdownExtras(fixture + '\n' + rare);
+assert.equal(loadMarkdownExtras(fixture + '\n' + rare), null, 'extras load once');
+assert.ok(renderMarkdown(rare).includes('hljs-keyword'));
 root.innerHTML = renderMarkdown(fixture);
 const lines = Array.from(root.querySelectorAll('[data-hn-source-line]'), e => Number(e.getAttribute('data-hn-source-line')));
 for (const l of [1,3,5,9,14,17,21,23]) assert.ok(lines.includes(l), 'missing source line ' + l + ': ' + lines.join(','));

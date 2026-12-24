@@ -2,12 +2,27 @@ import { Marked, Renderer, type Token, type Tokens } from 'marked';
 import { mapTaskLines } from './taskSource';
 import { MarkdownSource, lineStarts, lineAtOffset } from './markdownSource';
 import DOMPurify from 'dompurify';
-import hljs from 'highlight.js';
-import katex from 'katex';
+import hljs from 'highlight.js/lib/common';
 import { CALLOUT_META, calloutIconSvg, type CalloutType } from './callout';
 
 function escapeHtml(t: string): string {
   return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// KaTeX and the rare highlight.js grammars are large and most notes use
+// neither. They load on first use; until then math shows as source and code
+// is plain. Callers render again when the returned promise resolves.
+let katex: typeof import('katex').default | null = null;
+let allLanguages = false;
+export function loadMarkdownExtras(src: string): Promise<unknown> | null {
+  const jobs: Promise<unknown>[] = [];
+  if (!katex && /\$\$[\s\S]+?\$\$/.test(src)) jobs.push(import('katex').then(m => { katex = m.default; }));
+  if (!allLanguages && [...src.matchAll(/^[ \t>]*(?:`{3,}|~{3,})[ \t]*([^\s`]+)/gm)]
+    .some(([, lang]) => lang !== 'mermaid' && !hljs.getLanguage(lang))) {
+    // The full build registers its languages on the same hljs instance.
+    jobs.push(import('highlight.js').then(() => { allLanguages = true; }));
+  }
+  return jobs.length ? Promise.all(jobs) : null;
 }
 
 // GitHub Alert: `> [!NOTE] Title` + `> body` lines -> a callout div with
@@ -64,6 +79,7 @@ export function renderMarkdown(src: string): string {
   });
   // KaTeX block $$...$$
   s = s.replaceRegex(/\$\$([\s\S]+?)\$\$/g, (_m, tex) => {
+    if (!katex) return _m;
     try { return katex.renderToString(tex, { displayMode: true, throwOnError: false }); } catch { return tex; }
   });
   const taskLines = new WeakMap<object, number>();

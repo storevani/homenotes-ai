@@ -639,6 +639,15 @@ app.post('/api/notes/from-template', requireAuth, requireCsrf, (req, res) => {
 const NOTE_LIST_COLUMNS = `n.id, n.notebook_id, n.parent_note_id, n.title, substr(n.content,1,1000) content,
   n.icon, n.cover_attachment_id, n.sort_order, n.properties_json, n.is_pinned, n.is_favorite,
   n.deleted_at, n.user_id, n.revision, n.created_at, n.updated_at`;
+function parseNoteCursor(raw: unknown, scope: string): { pin: number; time: string; id: number } | null {
+  if (typeof raw !== 'string' || raw.length > 512 || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
+  try {
+    const key = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (key?.scope !== scope || (key.pin !== 0 && key.pin !== 1) ||
+        typeof key.time !== 'string' || !key.time || !Number.isSafeInteger(key.id) || key.id <= 0) return null;
+    return key;
+  } catch { return null; }
+}
 app.get('/api/notes', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
   const q = String(req.query.q || '').trim();
@@ -646,30 +655,62 @@ app.get('/api/notes', requireAuth, (req, res) => {
   const notebook = req.query.notebook_id ? Number(req.query.notebook_id) : null;
   const unfiled = req.query.unfiled === '1';
   const filter = String(req.query.filter || ''); // favorites | pinned | trash | recent
-  let notes: any[];
+  const max = q ? 100 : 200;
+  const rawLimit = req.query.limit;
+  if (rawLimit !== undefined && (typeof rawLimit !== 'string' || !/^[1-9]\d{0,2}$/.test(rawLimit) || Number(rawLimit) > max)) {
+    return res.status(400).json({ error: 'invalid limit' });
+  }
+  const limit = rawLimit === undefined ? max : Number(rawLimit);
+  // Preserve the existing modes: search is live and ordered by freshness,
+  // trash by deletion time, and regular lists put pinned notes first.
+  const trash = !q && filter === 'trash';
+  const pinnedFirst = !q && !trash;
+  const timestamp = trash ? 'deleted_at' : 'updated_at';
+  const scope = sha256(JSON.stringify([a.user.id, q, tag, notebook, unfiled, filter]));
+  const params: unknown[] = [a.user.id];
+  let sql = `SELECT ${NOTE_LIST_COLUMNS}`;
+  if (q) sql += ", snippet(notes_fts, -1, '', '', ' … ', 24) search_snippet";
+  sql += ' FROM notes n';
+  if (q) sql += ' JOIN notes_fts f ON f.rowid=n.id';
+  sql += ` WHERE n.user_id=? AND n.deleted_at IS ${trash ? 'NOT ' : ''}NULL`;
   if (q) {
-    const ftsQuery = buildFtsPrefixQuery(q);
-    notes = ftsQuery
-      ? all(`SELECT ${NOTE_LIST_COLUMNS}, snippet(notes_fts, -1, '', '', ' … ', 24) search_snippet
-          FROM notes n JOIN notes_fts f ON f.rowid=n.id
-          WHERE notes_fts MATCH ? AND n.deleted_at IS NULL AND n.user_id=?
-          ORDER BY n.updated_at DESC LIMIT 100`, ftsQuery, a.user.id)
-      : [];
-  } else if (filter === 'trash') {
-    notes = all(`SELECT ${NOTE_LIST_COLUMNS} FROM notes n WHERE n.deleted_at IS NOT NULL AND n.user_id=? ORDER BY n.deleted_at DESC LIMIT 200`, a.user.id);
-  } else {
-    let sql = `SELECT ${NOTE_LIST_COLUMNS} FROM notes n WHERE n.deleted_at IS NULL AND n.user_id=?`;
-    const params: any[] = [a.user.id];
+    const prefix = buildFtsPrefixQuery(q);
+    if (!prefix) return res.json([]);
+    sql += ' AND notes_fts MATCH ?';
+    params.push(prefix);
+  } else if (!trash) {
     if (unfiled) sql += ' AND n.notebook_id IS NULL';
     else if (notebook !== null) { sql += ' AND n.notebook_id=?'; params.push(notebook); }
     if (filter === 'favorites') sql += ' AND n.is_favorite=1';
     if (filter === 'pinned') sql += ' AND n.is_pinned=1';
-    sql += ' ORDER BY n.is_pinned DESC, n.updated_at DESC LIMIT 200';
-    notes = all(sql, ...params);
   }
-  let out = serializeNotes(notes);
-  if (tag) out = out.filter(n => n.tags.includes(tag));
-  res.json(out);
+  // Filter before the page boundary. serializeNotes will still hydrate
+  // every tag on each matching note, not just the one being searched.
+  if (tag) {
+    sql += ` AND n.id IN (SELECT nt.note_id FROM note_tags nt JOIN tags t ON t.id=nt.tag_id WHERE t.name=?)`;
+    params.push(tag);
+  }
+  // The cursor is a position, never a source of user identity or raw SQL.
+  if (req.query.cursor !== undefined) {
+    const key = parseNoteCursor(req.query.cursor, scope);
+    if (!key) return res.status(400).json({ error: 'invalid cursor' });
+    if (pinnedFirst) {
+      sql += ' AND (n.is_pinned, n.updated_at, n.id) < (?, ?, ?)';
+      params.push(key.pin, key.time, key.id);
+    } else {
+      sql += ` AND (n.${timestamp}, n.id) < (?, ?)`;
+      params.push(key.time, key.id);
+    }
+  }
+  sql += ` ORDER BY ${pinnedFirst ? 'n.is_pinned DESC, ' : ''}n.${timestamp} DESC, n.id DESC LIMIT ?`;
+  const notes = all<any>(sql, ...params, limit + 1);
+  if (notes.length > limit) {
+    notes.pop();
+    const last = notes[limit - 1];
+    const key = { scope, pin: last.is_pinned, time: last[timestamp], id: last.id };
+    res.set('X-Next-Cursor', Buffer.from(JSON.stringify(key)).toString('base64url'));
+  }
+  res.json(serializeNotes(notes));
 });
 
 app.get('/api/tasks', requireAuth, (req, res) => {
@@ -691,7 +732,7 @@ app.get('/api/tasks', requireAuth, (req, res) => {
 app.get('/api/notes/tree', requireAuth, (req, res) => {
   const a = (req as any).auth as Authed;
   res.json(all(`SELECT id, notebook_id, parent_note_id, title, icon, sort_order, is_pinned, is_favorite, updated_at
-    FROM notes WHERE deleted_at IS NULL AND user_id=? ORDER BY sort_order ASC, id ASC LIMIT 1000`, a.user.id)
+    FROM notes WHERE deleted_at IS NULL AND user_id=? ORDER BY sort_order ASC, id ASC LIMIT 20000`, a.user.id)
     .map((n: any) => ({ ...n, is_pinned: !!n.is_pinned, is_favorite: !!n.is_favorite })));
 });
 app.get('/api/notes/:id/ancestors', requireAuth, (req, res) => {
@@ -1783,7 +1824,10 @@ app.use('/api', (_req, res) => res.status(404).json({ error: 'not found' }));
 // ---- static frontend (production build) ----
 const CLIENT = path.resolve(process.cwd(), 'dist-client');
 if (fs.existsSync(CLIENT)) {
-  app.use(express.static(CLIENT));
+  app.use(express.static(CLIENT, { setHeaders(res, file) {
+    // Vite puts a content hash in every /assets/ name.
+    if (path.relative(CLIENT, file).startsWith('assets' + path.sep)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  } }));
   app.get('*', (req, res) => {
     // Real static files were handled above. Do not turn scanner probes such as
     // /.env, /backup.sql or missing asset names into misleading HTTP 200 pages.

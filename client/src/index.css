@@ -469,3 +469,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .hn-preview pre { font-size: 0.85em; }
 .hn-find-match { background: #facc1566; color: inherit; }
 .hn-find-current { background: #f59e0b99; outline: 1px solid #b45309; color: inherit; }
+
+/* Long lists: skip layout and paint for cards outside the viewport. */
+.hn-note-card { content-visibility: auto; contain-intrinsic-size: auto 122px; }

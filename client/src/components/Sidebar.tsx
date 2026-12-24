@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import {
   NotebookPen, Search, Plus, Folder, FolderOpen, ChevronRight, ChevronDown, MoreHorizontal,
   Star, Pin, Trash2, Clock, FileText, Hash, Shield, Sparkles, HardDrive, X, LogOut, Pencil,
@@ -215,7 +215,7 @@ function SidebarBody(props: SidebarProps) {
   );
 }
 
-export default function Sidebar(props: SidebarProps & { desktop: boolean }) {
+export default memo(function Sidebar(props: SidebarProps & { desktop: boolean }) {
   const { mobileOpen, onCloseMobile, collapsed, width, desktop } = props;
   const drawerRef = useRef<HTMLElement>(null);
   useDialogFocus(mobileOpen, drawerRef, onCloseMobile);
@@ -240,4 +240,4 @@ export default function Sidebar(props: SidebarProps & { desktop: boolean }) {
       </aside>}
     </>
   );
-}
+});

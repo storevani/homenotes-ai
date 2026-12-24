@@ -1,6 +1,6 @@
 import { submitQuickCaptureSafely } from './lib/uxSafety';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, api, apiGet, apiPost, apiPut, apiDel, setCsrf, setExpectedScope } from './lib/api';
+import { ApiError, api, apiGet, apiPost, apiPut, apiDel, getNotesPage, setCsrf, setExpectedScope } from './lib/api';
 import type { Note, Notebook, TagCount, ViewMode, SaveState, TreeNote, Template, Ancestor, TaskItem, NoteVersion } from './lib/types';
 import { sortNotes } from './lib/types';
 import {
@@ -89,6 +89,27 @@ function ResizeHandle({ onResize }: { onResize: (dx: number) => void }) {
   );
 }
 
+// Children wrapped in memo() must not re-render on every key press only because
+// their callbacks are new closures. The returned functions keep one identity
+// and always call the newest version.
+function useStableHandlers<T extends Record<string, (...args: any[]) => any>>(handlers: T): T {
+  const latest = useRef(handlers);
+  useLayoutEffect(() => { latest.current = handlers; });
+  const [stable] = useState(() => Object.fromEntries(Object.keys(handlers).map(name =>
+    [name, (...args: any[]) => latest.current[name](...args)])) as T);
+  return stable;
+}
+
+function noteListParams(tag: string, notebook: NotebookFilter, filter: Filter): URLSearchParams {
+  const params = new URLSearchParams();
+  if (tag) params.set('tag', tag);
+  if (notebook === 'unfiled') params.set('unfiled', '1');
+  else if (notebook !== null) params.set('notebook_id', String(notebook));
+  if (filter && filter !== 'recent') params.set('filter', filter);
+  return params;
+}
+const noteListCacheKey = (params: URLSearchParams) => 'notes-' + (params.toString() || 'all');
+
 export default function App() {
   const { theme, setTheme, dark } = useTheme();
   const [user, setUser] = useState<any>(null);
@@ -140,6 +161,13 @@ export default function App() {
   const [searchTarget, setSearchTarget] = useState<SearchTarget | null>(null);
   const [toast, setToast] = useState<{ msg: string; kind: 'ok' | 'err' }>({ msg: '', kind: 'ok' });
   const [notesLoading, setNotesLoading] = useState(true);
+  const nextCursor = useRef<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const loadingMoreRef = useRef(false);
+  const listLoads = useRef(0);
+  const notesRef = useRef(notes); notesRef.current = notes;
+  const setCursor = (cursor: string | null) => { nextCursor.current = cursor; setHasMore(!!cursor); };
   const [notesError, setNotesError] = useState('');
   const [notesCached, setNotesCached] = useState(false);
   const [openingNote, setOpeningNote] = useState<number | null>(null);
@@ -374,12 +402,12 @@ export default function App() {
     const request = listGate.current.begin();
     const epoch = sessionEpochRef.current;
     const current = () => listGate.current.isCurrent(request) && listKeyRef.current === listKey && epoch === sessionEpochRef.current;
-    const params = new URLSearchParams();
-    if (tagFilter) params.set('tag', tagFilter);
-    if (notebookFilter === 'unfiled') params.set('unfiled', '1');
-    else if (notebookFilter !== null) params.set('notebook_id', String(notebookFilter));
-    if (filter && filter !== 'recent') params.set('filter', filter);
-    const cacheKey = 'notes-' + (params.toString() || 'all');
+    const params = noteListParams(tagFilter, notebookFilter, filter);
+    const cacheKey = noteListCacheKey(params);
+    const order = filter === 'recent' ? 'updated' : sort;
+    // A refresh keeps as many notes on screen as the user already scrolled to.
+    const shown = loadedListKey.current === listKey ? notesRef.current.length : 0;
+    listLoads.current++;
     if (loadedListKey.current !== listKey) { setNotesLoading(true); setNotes([]); }
     setNotesError(''); setNotesCached(false);
     const tryAutoOpen = async (sorted: Note[], cached: boolean) => {
@@ -401,12 +429,23 @@ export default function App() {
       }
     };
     try {
-      const data = await apiGet('/api/notes?' + params.toString());
+      const first = await getNotesPage(params);
       if (!current()) return;
-      const sorted = sortNotes(data, filter === 'recent' ? 'updated' : sort);
+      const found = new Map(first.notes.map(note => [note.id, note]));
+      let cursor = first.nextCursor;
+      // The server pages by last edit. Other orders are only right once every
+      // note is here (Vietnamese title order is not available in SQLite).
+      while (cursor && (order !== 'updated' || found.size < shown)) {
+        params.set('cursor', cursor);
+        const page = await getNotesPage(params);
+        if (!current()) return;
+        for (const note of page.notes) if (!found.has(note.id)) found.set(note.id, note);
+        cursor = page.nextCursor;
+      }
+      const sorted = sortNotes([...found.values()], order);
       loadedListKey.current = listKey;
-      setNotes(sorted);
-      if (userId) cacheOfflineData(userId, cacheKey, sorted);
+      setNotes(sorted); setCursor(cursor);
+      if (userId) cacheOfflineData(userId, cacheKey, sortNotes(first.notes, order));
       void tryAutoOpen(sorted, false);
     } catch (error: any) {
       if (!current()) return;
@@ -428,13 +467,56 @@ export default function App() {
         }
       }
       if (cached) {
-        const sorted = sortNotes(cached, filter === 'recent' ? 'updated' : sort);
+        const sorted = sortNotes(cached, order);
         loadedListKey.current = listKey;
-        setNotes(sorted); setNotesCached(true);
+        setNotes(sorted); setCursor(null); setNotesCached(true);
         void tryAutoOpen(sorted, true);
       } else setNotesError('Không tải được ghi chú: ' + (error?.message || 'Lỗi kết nối'));
-    } finally { if (current()) setNotesLoading(false); }
+    } finally { listLoads.current--; if (current()) setNotesLoading(false); }
   }, [tagFilter, notebookFilter, filter, sort, userId, listKey, user]);
+
+  const loadMoreNotes = useCallback(async () => {
+    const cursor = nextCursor.current;
+    if (!cursor || loadingMoreRef.current || listLoads.current || loadedListKey.current !== listKey) return;
+    const request = listGate.current.snapshot(), epoch = sessionEpochRef.current;
+    // Any refresh or filter change replaces the list and its cursor.
+    const current = () => listGate.current.isCurrent(request) && listKeyRef.current === listKey && epoch === sessionEpochRef.current;
+    const params = noteListParams(tagFilter, notebookFilter, filter);
+    params.set('cursor', cursor);
+    loadingMoreRef.current = true; setLoadingMore(true);
+    try {
+      const page = await getNotesPage(params);
+      if (!current()) return;
+      // An edit between requests may move a note across the page boundary.
+      setNotes(previous => {
+        const ids = new Set(previous.map(note => note.id));
+        return sortNotes([...previous, ...page.notes.filter(note => !ids.has(note.id))], filter === 'recent' ? 'updated' : sort);
+      });
+      setCursor(page.nextCursor);
+    } catch {
+      if (current()) toastMsg('Không tải được thêm ghi chú. Hãy thử lại.', 'err');
+    } finally { loadingMoreRef.current = false; setLoadingMore(false); }
+  }, [tagFilter, notebookFilter, filter, sort, listKey, toastMsg]);
+
+  // After a save the server returned the whole note: update its own row
+  // instead of downloading the list, tree, notebooks and tags again.
+  const showSavedNote = useCallback((note: Note, tagsChanged: boolean) => {
+    if (tagsChanged) void loadAll();
+    setTreeNotes(tree => tree.map(item => item.id === note.id
+      ? { ...item, title: note.title, icon: note.icon, updated_at: note.updated_at } : item));
+    if (listKeyRef.current !== listKey) return;
+    // A list request already on its way may hold the old text, and a note
+    // outside the loaded rows has no row to update. Reload in those cases.
+    if (listLoads.current || loadingMoreRef.current || loadedListKey.current !== listKey ||
+        !notesRef.current.some(item => item.id === note.id) || (tagFilter && !note.tags.includes(tagFilter))) {
+      void loadNotes(); return;
+    }
+    const row = { ...note, content: note.content.slice(0, 1000) };
+    const order = filter === 'recent' ? 'updated' : sort;
+    const next = sortNotes(notesRef.current.map(item => item.id === note.id ? row : item), order);
+    setNotes(next);
+    if (userId) cacheOfflineData(userId, noteListCacheKey(noteListParams(tagFilter, notebookFilter, filter)), next.slice(0, 200));
+  }, [tagFilter, notebookFilter, filter, sort, listKey, userId, loadNotes, loadAll]);
 
   useEffect(() => {
     const sessionEpoch = sessionEpochRef.current;
@@ -468,6 +550,20 @@ export default function App() {
   }, []);
   useEffect(() => { if (user) { loadAll(); loadTree(); loadTemplates(); } }, [user, loadAll, loadTree, loadTemplates]);
   useEffect(() => { if (userId) { const t = setTimeout(loadNotes, 250); return () => clearTimeout(t); } }, [userId, loadNotes]);
+  // Saves no longer reload the lists, so pick up edits from other devices when
+  // the user comes back to this tab.
+  useEffect(() => {
+    if (!userId) return;
+    let hiddenAt = 0;
+    const visible = () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      if (!hiddenAt || Date.now() - hiddenAt < 60000 || !navigator.onLine) return;
+      hiddenAt = 0;
+      void loadNotes(); void loadTree(); void loadAll();
+    };
+    document.addEventListener('visibilitychange', visible);
+    return () => document.removeEventListener('visibilitychange', visible);
+  }, [userId, loadNotes, loadTree, loadAll]);
   useEffect(() => {
     if (!user?.joplinSync || !online) return;
     let active = true;
@@ -613,7 +709,8 @@ export default function App() {
           setRecovery(remaining ? { noteId, backup: remaining } : null);
           toastMsg('Máy chủ đã lưu nhưng còn bản nháp dự phòng hoặc không thể kiểm tra việc xóa. Hãy kiểm tra lại.', 'err');
         } else setRecovery(null);
-        loadNotes(); loadAll(); loadTree(); loadMeta(noteId);
+        showSavedNote(updated, updated.tags.join('\n') !== selected.tags.join('\n'));
+        loadMeta(noteId);
         return true;
       } catch (e: any) {
         // A later edit owns persistence. Never queue this older snapshot.
@@ -630,7 +727,7 @@ export default function App() {
     const promise = saveQueue.current.then(run, run);
     saveQueue.current = promise.then(() => undefined, () => undefined);
     return await promise;
-  }, [selected, draft, localDraft, loadNotes, loadAll, loadTree, toastMsg, userId]);
+  }, [selected, draft, localDraft, showSavedNote, toastMsg, userId]);
 
   const syncOfflineDrafts = useCallback(async () => {
     if (!userId || syncRunning.current || syncConflictBlocked.current || !navigator.onLine) return;
@@ -895,6 +992,7 @@ export default function App() {
     setSyncPending(0); setSyncing(false);
     setSelected(null); setListRequested(false); setDraft({ title: '', content: '', tags: '' });
     setDirty(false); setSaveState('idle'); setLastSaved(null);
+    setCursor(null);
     setNotes([]); setTreeNotes([]); setNotebooks([]); setTags([]); setTemplates([]);
     setVersions([]); setBacklinks([]); setAttachments([]);
     setSecStatus(null); setSecSessions([]); setRecoveryCodes(null); setSetupData(null);
@@ -1390,6 +1488,30 @@ export default function App() {
     toastMsg('Mở menu trình duyệt rồi chọn “Thêm vào màn hình chính”. PWA cần HTTPS hoặc localhost.', 'err');
   }
 
+  const sidebarHandlers = useStableHandlers({
+    onSelectNotebook: (id: NotebookFilter) => { setNotebookFilter(id); setFilter(''); setTagFilter(''); showNoteList(); },
+    setNewNotebook, onCreateNotebook: createNotebook,
+    setFilter: (value: Filter) => { setFilter(value); if (value) { setNotebookFilter(null); setTagFilter(''); } showNoteList(); },
+    setTagFilter: (value: string) => { setTagFilter(value); setFilter(''); showNoteList(); },
+    onCreateNote: createNote, onOpenSecurity: openSecurity, onImport: importMd, onImportFolder: importMdFolder,
+    onLogout: doLogout, onCloseMobile: () => setSidebarOpen(false),
+    onRenameNotebook: (nb: Notebook) => setRenameNb({ nb, title: nb.title }),
+    onDeleteNotebook: (nb: Notebook) => setConfirm({ type: 'delete-notebook', nb }),
+    onOpenBackup: () => setBackupOpen(true), onOpenAI: () => setAiOpen(true), onOpenTasks: () => setTaskCenterOpen(true),
+    onSelectNote: (n: TreeNote) => { void selectNoteById(n.id); },
+    onMoveNote: moveNote, onCreateChildNote: createChildNote, onOpenMoveMenu: (n: TreeNote) => setMoveTarget(n),
+    onCreateFromTemplate: createFromTemplate, onOpenTemplates: () => setTemplatesOpen(true), onInstallApp: installApp,
+  });
+  const listHandlers = useStableHandlers({
+    onSearch: () => setPaletteOpen(true), onLibrary: () => setSidebarOpen(true), onCapture: openCapture,
+    onSelectNotebook: (id: NotebookFilter) => { setNotebookFilter(id); setFilter(''); setTagFilter(''); },
+    onRetry: () => { void loadNotes(); }, onLoadMore: () => { void loadMoreNotes(); },
+    onSelect: (n: Note) => { void selectNoteById(n.id); }, onCreateNote: createNote,
+    onTogglePin: (n: Note) => { void toggleNoteFlag(n, 'is_pinned'); },
+    onToggleFav: (n: Note) => { void toggleNoteFlag(n, 'is_favorite'); },
+    onTrash: (n: Note) => { void trashNote(n); }, onCollapse: () => setNoteListCollapsed(true),
+  });
+
   const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
   const filterLabel = filter === 'recent' ? 'Gần đây' : filter === 'favorites' ? 'Yêu thích' : filter === 'pinned' ? 'Đã ghim' : filter === 'trash' ? 'Thùng rác'
     : notebookFilter === 'unfiled' ? 'Chưa phân loại'
@@ -1474,22 +1596,11 @@ export default function App() {
       <div className="hn-workspace-body flex-1 min-h-0 flex overflow-hidden">
         {!focusMode && (
           <>
-            <Sidebar notebooks={notebooks} notebookFilter={notebookFilter} onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); showNoteList(); }}
-              newNotebook={newNotebook} setNewNotebook={setNewNotebook} onCreateNotebook={createNotebook}
-              filter={filter} setFilter={value => { setFilter(value); if (value) { setNotebookFilter(null); setTagFilter(''); } showNoteList(); }} tags={tags} tagFilter={tagFilter} setTagFilter={value => { setTagFilter(value); setFilter(''); showNoteList(); }}
-              onCreateNote={createNote} onOpenSecurity={openSecurity} onImport={importMd}
-              onImportFolder={importMdFolder} folderImportBusy={folderImportBusy}
-              user={user} onLogout={doLogout} mobileOpen={sidebarOpen && !wideWorkspace} onCloseMobile={() => setSidebarOpen(false)} collapsed={sidebarCollapsed} desktop={wideWorkspace}
-              width={sidebarCollapsed ? 68 : sidebarWidth}
-              onRenameNotebook={nb => setRenameNb({ nb, title: nb.title })}
-              onDeleteNotebook={nb => setConfirm({ type: 'delete-notebook', nb })}
-              onOpenBackup={() => setBackupOpen(true)}
-              onOpenAI={() => setAiOpen(true)}
-              onOpenTasks={() => setTaskCenterOpen(true)}
-              treeNotes={treeNotes} selectedNoteId={selected?.id ?? null} onSelectNote={n => selectNoteById(n.id)}
-              onMoveNote={moveNote} onCreateChildNote={createChildNote} onOpenMoveMenu={n => setMoveTarget(n)}
-              templates={templates} onCreateFromTemplate={createFromTemplate} onOpenTemplates={() => setTemplatesOpen(true)}
-              onInstallApp={installApp} installAvailable={!standalone} syncPending={syncPending} syncing={syncing} />
+            <Sidebar {...sidebarHandlers} notebooks={notebooks} notebookFilter={notebookFilter}
+              newNotebook={newNotebook} filter={filter} tags={tags} tagFilter={tagFilter} folderImportBusy={folderImportBusy}
+              user={user} mobileOpen={sidebarOpen && !wideWorkspace} collapsed={sidebarCollapsed} desktop={wideWorkspace}
+              width={sidebarCollapsed ? 68 : sidebarWidth} treeNotes={treeNotes} selectedNoteId={selected?.id ?? null}
+              templates={templates} installAvailable={!standalone} syncPending={syncPending} syncing={syncing} />
             {wideWorkspace && !sidebarCollapsed && <ResizeHandle onResize={dx => {
               if (sidebarCollapsed) return;
               setSidebarWidth(prev => {
@@ -1503,14 +1614,10 @@ export default function App() {
         {!focusMode && (
           <>
             <div className={`${selected && !listRequested ? 'hidden' : 'contents'} ${noteListCollapsed ? 'lg:hidden' : 'lg:contents'}`}>
-              <NoteList notes={notes} notebooks={notebooks} notebookFilter={notebookFilter}
-                onSearch={() => setPaletteOpen(true)} onLibrary={() => setSidebarOpen(true)}
-                onCapture={openCapture}
-                onSelectNotebook={id => { setNotebookFilter(id); setFilter(''); setTagFilter(''); }}
-                loading={notesLoading || (loadedListKey.current !== listKey && !notesError)} error={notesError} cached={notesCached} onRetry={() => void loadNotes()} selectedId={selected?.id ?? null} width={noteListWidth}
-                onSelect={n => { selectNoteById(n.id); }} filterLabel={filterLabel} sort={sort} setSort={setSort}
-                onCreateNote={createNote} onTogglePin={n => toggleNoteFlag(n, 'is_pinned')} onToggleFav={n => toggleNoteFlag(n, 'is_favorite')}
-                onTrash={n => trashNote(n)} onCollapse={() => setNoteListCollapsed(true)} />
+              <NoteList {...listHandlers} notes={notes} notebooks={notebooks} notebookFilter={notebookFilter}
+                hasMore={hasMore && loadedListKey.current === listKey} loadingMore={loadingMore}
+                loading={notesLoading || (loadedListKey.current !== listKey && !notesError)} error={notesError} cached={notesCached} selectedId={selected?.id ?? null} width={noteListWidth}
+                filterLabel={filterLabel} sort={sort} setSort={setSort} />
             </div>
             {!noteListCollapsed && <div className="hidden lg:contents"><ResizeHandle onResize={dx => {
               setNoteListWidth(prev => {

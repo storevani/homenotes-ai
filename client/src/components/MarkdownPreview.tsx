@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fmtFileSize } from '../lib/types';
 import { searchCandidates } from '../lib/search';
-import { renderMarkdown } from '../lib/markdown';
+import { loadMarkdownExtras, renderMarkdown } from '../lib/markdown';
 import { previewScrollPort, type ScrollPort } from '../lib/scrollSync';
 
 let mermaidModule: Promise<typeof import('mermaid')> | null = null;
@@ -25,12 +25,34 @@ function fileKindLabel(mime: string, name: string): string {
   return 'File';
 }
 
-export default function MarkdownPreview({ markdown, dark, attachments = [], onToggleTask, searchRequest, onScrollPort }: {
+export default function MarkdownPreview({ markdown: source, dark, attachments = [], onToggleTask, searchRequest, onScrollPort }: {
   markdown: string; dark: boolean; attachments?: AttachmentMeta[]; onToggleTask?: (line: number, snapshot: string) => boolean;
   searchRequest?: { query: string; nonce: number; literal?: boolean; noAutoScroll?: boolean } | null;
   onScrollPort?: (port: ScrollPort | null) => void;
 }) {
-  const html = useMemo(() => renderMarkdown(markdown), [markdown]);
+  // Rendering a long note takes longer than a key press. Wait for a pause in
+  // typing, scaled to what the previous render cost. Everything below uses
+  // the rendered text, so a checkbox click on an outdated preview is refused.
+  const [markdown, setMarkdown] = useState(source);
+  const renderCost = useRef(0);
+  useEffect(() => {
+    if (source === markdown) return;
+    const timer = setTimeout(() => setMarkdown(source), Math.min(500, 80 + renderCost.current * 4));
+    return () => clearTimeout(timer);
+  }, [source, markdown]);
+  const [extras, setExtras] = useState(0);
+  useEffect(() => {
+    let active = true;
+    // Offline without the chunk: keep the plain version, retry on next edit.
+    loadMarkdownExtras(markdown)?.then(() => { if (active) setExtras(n => n + 1); }, () => {});
+    return () => { active = false; };
+  }, [markdown]);
+  const html = useMemo(() => {
+    const start = performance.now();
+    const result = renderMarkdown(markdown);
+    renderCost.current = performance.now() - start;
+    return result;
+  }, [markdown, extras]);
   const ref = useRef<HTMLDivElement>(null);
   const lineCount = useMemo(() => markdown.split(/\r\n?|\n/).length, [markdown]);
   const lineCountRef = useRef(lineCount); lineCountRef.current = lineCount;

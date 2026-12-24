@@ -1,5 +1,11 @@
 # CHANGELOG — HomeNotes AI
 
+## [Chưa đánh số] — 2026-12-24 — Tăng tốc giao diện
+> Không đổi `user_version`. Xem `docs/TEST-REPORT-speed.md`.
+- Mở lần đầu tải 600 KB thay vì 5,6 MB; gõ ghi chú dài ở chế độ chia đôi khoảng 40 ms/phím thay vì 250 ms (CPU giả lập chậm 4 lần).
+- Danh sách không còn dừng ở 200 ghi chú: cuộn để tải tiếp; lọc theo thẻ tìm trên toàn bộ ghi chú.
+- Tự lưu không còn tải lại toàn bộ danh sách, cây, sổ và thẻ.
+
 ## [1.0.0] — 2026-11-09 — Stable Release
 > Phiên bản ổn định 1.0.0. Toàn bộ tính năng cốt lõi hoàn tất, kiểm thử an toàn dữ liệu, bảo mật và trải nghiệm mobile PWA.
 ### UI & Mobile PWA

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'homenotes-shell-v7';
+const CACHE_VERSION = 'homenotes-shell-v8';
 const SHELL_FILES = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png', /* bundled assets */];
 
 async function cacheCurrentShell() {
@@ -11,7 +11,8 @@ async function cacheCurrentShell() {
   // may be the only way to open the local archive during a server outage.
   if (!assets.some(url => url.endsWith('.js'))) throw new Error('app script missing');
   await Promise.all([...new Set([...SHELL_FILES.slice(1), ...assets])].map(async url => {
-    const asset = await fetch(url, { cache: 'no-store' });
+    // Hashed names never change content, so reuse what the page just loaded.
+    const asset = await fetch(url, { cache: url.startsWith('/assets/') ? 'default' : 'no-store' });
     if (!asset.ok) throw new Error('shell asset unavailable');
     await cache.put(url, asset);
   }));
