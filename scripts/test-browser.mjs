@@ -318,6 +318,8 @@ try {
   await page.getByRole('dialog',{name:'Điều hướng ghi chú'}).waitFor();
   await page.setViewportSize({width:1440,height:900});
   await page.getByRole('dialog',{name:'Điều hướng ghi chú'}).waitFor({state:'hidden'});
+  // CSS hides the drawer first; wait until the app itself has switched layout.
+  await page.getByRole('button',{name:'Thu gọn sidebar'}).waitFor();
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.getByRole('button',{name:'Mở menu',exact:true}).getAttribute('aria-expanded'),'false');
   await context.close();
